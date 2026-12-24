@@ -729,6 +729,33 @@ supprimées pendant l'erreur, sans couleur perdue. Dans un tableau ou une
 citation, Q2 signale l'erreur en fin de bloc : au pire une ligne reste
 temporairement sans couleur.
 
+### Qualification de l'extraction (24 décembre 2026)
+
+Sur un clone, dans un bac à sable Bubblewrap où tout `/home` est masqué (ni les
+dotfiles, ni leurs caches), avec un `HOME` vide et `q2` absent du `PATH` :
+
+- `./install` : téléchargement et contrôle de `q2`, compilation et chargement
+  des deux plugins ;
+- 68 tests purs, 51 tests de l'assistant (1 ignoré : classeur XLS non fourni),
+  64 tests des fichiers, contexte de l'assistant ;
+- scénario d'interface complet avec les plugins (couleurs, repli, deux shells) ;
+- lanceur : état migré rouvert et rendu, double lancement refusé, plugin périmé
+  signalé ;
+- `tests/install.sh` : relance sans effet, migration sans perte ni écrasement,
+  compilation en échec, fichier étranger, paquets manquants (simulés).
+
+Captures comparées à celles du commit source : identiques hors noms temporaires
+aléatoires et un bandeau temporaire, émis par les deux versions au même moment
+du scénario. La référence elle-même n'est verte qu'avec un plugin recompilé
+depuis ce commit.
+
+Écarts volontaires avec la source : chemins propres à l'application ; lanceur qui
+signale des plugins périmés ; lecteur de tableurs isolé réparé. Les tests de la
+barre seule (import Agenda, Knowledge, Proton Drive) n'ont pas été repris.
+
+Le système et ses paquets étaient ceux de la machine : une installation d'Arch
+neuve n'a pas été essayée. Les cours réels n'ont pas été rejoués.
+
 ### Vérifications en session graphique
 
 - Souris, clavier et pavé tactile réels sous Hyprland, mosaïque,

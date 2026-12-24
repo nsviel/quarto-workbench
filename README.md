@@ -30,3 +30,5 @@ tests/
 ```
 
 Licence des composants repris : voir [LICENSE](LICENSE) (GPL-3.0).
+
+- Bascule depuis les dotfiles : [docs/dotfiles-cleanup.md](docs/dotfiles-cleanup.md).
