@@ -1,0 +1,360 @@
+"""Render the whole deck with q2 and capture its slides with one persistent Chromium.
+
+The sources are never touched: the project is mirrored into the cache and rendered there.
+"""
+
+import base64
+import difflib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import subprocess
+import time
+import unicodedata
+
+from project import RENDER_EXCLUDED, project_root
+import qmd
+
+CAPTURE_WIDTH = 960
+CAPTURE_VERSION = "1"
+
+
+class RenderError(RuntimeError):
+    pass
+
+
+def image_format():
+    """WebP when this Qt can show it (qt6-imageformats), else JPEG, which every Qt reads."""
+    plugins = ("/usr/lib/qt6/plugins", "/usr/lib64/qt6/plugins", "/usr/lib/x86_64-linux-gnu/qt6/plugins")
+    found = any(os.path.isfile(f"{directory}/imageformats/libqwebp.so") for directory in plugins)
+    return ("webp", "webp") if found else ("jpeg", "jpg")
+
+
+# --- Mirror and q2 -------------------------------------------------------------------------------
+
+def sync(source, target, limit=3 << 30):
+    """Copy the changed files of a project and drop the ones that disappeared."""
+    wanted, size = set(), 0
+    for directory, names, files in os.walk(source, followlinks=True):
+        names[:] = [name for name in names if name not in RENDER_EXCLUDED]
+        relative = Path(directory).relative_to(source)
+        (target / relative).mkdir(parents=True, exist_ok=True)
+        for name in files:
+            origin, copy = Path(directory) / name, target / relative / name
+            try:
+                status = origin.stat()
+            except OSError:
+                continue
+            size += status.st_size
+            if size > limit:
+                raise RenderError("This project is too large to be mirrored for rendering.")
+            wanted.add(relative / name)
+            try:
+                current = copy.stat()
+                if current.st_size == status.st_size and current.st_mtime_ns == status.st_mtime_ns:
+                    continue
+            except OSError:
+                pass
+            shutil.copy2(origin, copy)
+    for directory, names, files in os.walk(target):
+        relative = Path(directory).relative_to(target)
+        names[:] = [name for name in names if name not in RENDER_EXCLUDED and name != ".quarto"]
+        for name in files:
+            if relative / name not in wanted:
+                (Path(directory) / name).unlink()
+
+
+def executable_cells(text):
+    return bool(re.search(r"(?m)^\s*(?:`{3,}|~{3,})\s*\{[A-Za-z]", text))
+
+
+def q2_render(document, mirrors, execute=False, on_start=lambda: None):
+    """Return (html path, log). Raise RenderError with the log on failure."""
+    command = shutil.which("q2") or str(Path.home() / ".local/bin/q2")
+    if not os.access(command, os.X_OK):
+        raise RenderError("Quarto 2 (q2) is not installed: expected it on PATH or in ~/.local/bin.")
+    root = project_root(document)
+    target = mirrors / hashlib.sha256(str(root).encode()).hexdigest()[:16]
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    relative = document.relative_to(root)
+    if (root / "_quarto.yml").is_file():
+        sync(root, target)
+    else:
+        # A lone document: mirror only itself and the folders it can reasonably refer to.
+        shutil.copy2(document, target / relative)
+        for name in ("content", "image", "images", "_extensions", "style"):
+            if (root / name).is_dir():
+                sync(root / name, target / name)
+        for item in root.iterdir():
+            if item.is_file() and item.suffix in (".css", ".scss", ".js", ".png", ".jpg", ".svg"):
+                shutil.copy2(item, target / item.name)
+    output = target / "_qwb"
+    page = output / relative.with_suffix(".html")
+    previous = page.stat().st_mtime_ns if page.is_file() else 0
+    arguments = [command, "render", str(relative), "--color", "never"]
+    if (root / "_quarto.yml").is_file():
+        arguments += ["--output-dir", "_qwb"]
+    else:
+        page = target / relative.with_suffix(".html")
+        previous = page.stat().st_mtime_ns if page.is_file() else 0
+    if not execute:
+        arguments.append("--no-execute")
+    on_start()
+    try:
+        process = subprocess.run(arguments, cwd=target, capture_output=True, text=True,
+                                 errors="replace", timeout=600 if execute else 120)
+    except subprocess.TimeoutExpired:
+        raise RenderError("The render took too long and was stopped.")
+    log = (process.stdout + process.stderr).replace(str(target), str(root)).strip()
+    if process.returncode or not page.is_file() or page.stat().st_mtime_ns == previous:
+        raise RenderError(log or "q2 did not produce a page.")
+    return page, log
+
+
+# --- Chromium over the DevTools pipe --------------------------------------------------------------
+
+class Browser:
+    def __init__(self, profile, log):
+        chromium = shutil.which("chromium") or shutil.which("chromium-browser")
+        if not chromium:
+            raise RenderError("Chromium is not installed; thumbnails are unavailable.")
+        profile.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.log = open(log, "w")
+        arguments = [chromium, "--headless=new", "--remote-debugging-pipe", "--no-first-run",
+                     "--no-default-browser-check", f"--user-data-dir={profile}",
+                     "--allow-file-access-from-files", "--mute-audio", "--hide-scrollbars",
+                     "--disable-extensions", "--disable-sync", "--enable-unsafe-swiftshader",
+                     "--disable-background-timer-throttling", "about:blank"]
+        # The DevTools pipe uses descriptors 3 (commands) and 4 (replies).
+        self.process = subprocess.Popen(
+            ["sh", "-c", 'exec "$@" 3<&0 4>&1 </dev/null >&2', "sh", *arguments],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log)
+        self.buffer = b""
+        self.identifier = 0
+        self.session = ""
+        target = self.call("Target.createTarget", url="about:blank")["targetId"]
+        self.session = self.call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+        self.call("Page.enable")
+
+    def alive(self):
+        return self.process.poll() is None
+
+    def message(self, deadline):
+        while b"\0" not in self.buffer:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([self.process.stdout], [], [], remaining)[0]:
+                raise RenderError("Chromium stopped answering.")
+            data = os.read(self.process.stdout.fileno(), 1 << 20)
+            if not data:
+                raise RenderError("Chromium exited.")
+            self.buffer += data
+        line, self.buffer = self.buffer.split(b"\0", 1)
+        return json.loads(line)
+
+    def call(self, method, timeout=30, **params):
+        self.identifier += 1
+        request = {"id": self.identifier, "method": method, "params": params}
+        if self.session:
+            request["sessionId"] = self.session
+        try:
+            self.process.stdin.write(json.dumps(request).encode() + b"\0")
+            self.process.stdin.flush()
+        except OSError:
+            raise RenderError("Chromium exited.")
+        deadline = time.monotonic() + timeout
+        while True:
+            reply = self.message(deadline)
+            if reply.get("id") == self.identifier:
+                if "error" in reply:
+                    raise RenderError(f"{method}: {reply['error'].get('message')}")
+                return reply.get("result", {})
+
+    def evaluate(self, expression, timeout=30):
+        result = self.call("Runtime.evaluate", timeout=timeout, expression=expression,
+                           awaitPromise=True, returnByValue=True)
+        if "exceptionDetails" in result:
+            raise RenderError(result["exceptionDetails"].get("exception", {}).get("description", "script error"))
+        return result["result"].get("value")
+
+    def close(self):
+        if self.alive():
+            try:
+                self.session = ""
+                self.call("Browser.close", timeout=3)
+                self.process.wait(3)
+            except (RenderError, subprocess.TimeoutExpired):
+                self.process.kill()
+                self.process.wait()
+        self.log.close()
+
+
+READY = """new Promise((resolve, reject) => {
+  const start = Date.now();
+  (function poll() {
+    if (document.readyState === 'complete' && window.Reveal && Reveal.isReady()) return resolve(true);
+    if (Date.now() - start > 15000) return reject(new Error('Reveal did not start'));
+    setTimeout(poll, 20);
+  })();
+})"""
+
+DESCRIBE = """(() => {
+  const clean = slide => {
+    const copy = slide.cloneNode(true);
+    for (const node of [copy, ...copy.querySelectorAll('*')]) {
+      node.classList.remove('past', 'present', 'future', 'visible', 'current-fragment');
+      for (const name of ['hidden', 'aria-hidden', 'data-fragment-index', 'data-previous-indices',
+                          'data-loaded', 'data-lazy-loaded']) node.removeAttribute(name);
+    }
+    copy.removeAttribute('style');
+    // Identifiers of untitled slides depend on their position, not on what is shown.
+    copy.removeAttribute('id');
+    return copy.outerHTML;
+  };
+  let legend = '';
+  return Reveal.getSlides().map(slide => {
+    const at = Reveal.getIndices(slide);
+    const heading = slide.querySelector(':scope > h1, :scope > h2') || slide.querySelector('h1, h2');
+    legend = slide.getAttribute('legend') || slide.dataset.legend || legend;
+    return {h: at.h, v: at.v || 0, id: slide.id || '', title: heading ? heading.textContent : '',
+            quiz: slide.dataset.quizNumber || '', html: clean(slide), legend,
+            fragments: slide.querySelectorAll('.fragment').length};
+  });
+})()"""
+
+
+# A capture shows the slide as it settles: transitions end at once, and what an effect draws over the
+# whole page, such as confetti, is not part of it.
+STILL = """(() => {
+  const style = document.createElement('style');
+  style.textContent = '*, *::before, *::after { transition: none !important; } '
+    + 'body > canvas { display: none !important; }';
+  document.head.appendChild(style);
+})()"""
+
+
+def show(h, v, fragment):
+    return """(async () => {
+  Reveal.slide(%d, %d, %d);
+  const slide = Reveal.getCurrentSlide();
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  const media = [...slide.querySelectorAll('img')].filter(image => !image.complete)
+    .map(image => new Promise(done => { image.onload = image.onerror = done; }));
+  const background = Reveal.getSlideBackground(slide);
+  const painted = background?.querySelector('.slide-background-content')?.style.backgroundImage ?? '';
+  for (const found of painted.matchAll(/url\\("([^"]*)"\\)/g)) {
+    const image = new Image();
+    image.src = found[1];
+    media.push(image.decode().catch(() => {}));
+  }
+  await Promise.race([Promise.all([document.fonts.ready, ...media]), wait(3000)]);
+  for (const video of slide.querySelectorAll('video')) video.pause();
+  // What draws itself after loading gets a moment; a slide of text and pictures is ready.
+  const live = 'video, iframe, canvas';
+  await wait(slide.querySelector(live) || background?.querySelector(live) ? 180 : 30);
+  await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+})()""" % (h, v, fragment)
+
+
+class Deck:
+    """One loaded presentation in the persistent browser."""
+
+    def __init__(self, browser, page):
+        self.browser, self.page = browser, page
+        self.size = (0, 0)
+        self.load(1920, 1080)
+        config = browser.evaluate("[Reveal.getConfig().width, Reveal.getConfig().height]")
+        width, height = (value if isinstance(value, int) and 200 <= value <= 8000 else default
+                         for value, default in zip(config, (1050, 700)))
+        if (width, height) != (1920, 1080):
+            self.load(width, height)
+        browser.evaluate("Reveal.configure({transition: 'none', backgroundTransition: 'none', "
+                         "controls: false, progress: false, autoAnimate: false, autoSlide: 0, "
+                         "slideNumber: false, "
+                         "hash: false, history: false})")
+        browser.evaluate(STILL)
+        self.slides = browser.evaluate(DESCRIBE)
+
+    def load(self, width, height):
+        self.size = (width, height)
+        self.browser.call("Emulation.setDeviceMetricsOverride", width=width, height=height,
+                          deviceScaleFactor=CAPTURE_WIDTH / width, mobile=False)
+        self.browser.call("Page.navigate", url="about:blank")
+        self.browser.call("Page.navigate", url=self.page.as_uri())
+        self.browser.evaluate(READY)
+
+    def capture(self, index, path, fragment=999):
+        slide = self.slides[index]
+        self.browser.evaluate(show(slide["h"], slide["v"], fragment))
+        data = self.browser.call("Page.captureScreenshot", format=image_format()[0], quality=85)["data"]
+        temporary = path.with_suffix(".part")
+        temporary.write_bytes(base64.b64decode(data))
+        temporary.replace(path)
+
+    def keys(self):
+        """Cache key of each slide: what the page declares plus the files the slide shows."""
+        head = self.page.read_text(errors="replace").split("</head>")[0]
+        shared = hashlib.sha256(f"{CAPTURE_VERSION}{self.size}{head}".encode()).digest()
+        result = []
+        for slide in self.slides:
+            digest = hashlib.sha256(shared + slide["html"].encode() + slide["legend"].encode())
+            for name in re.findall(r"(?:src|data-src|data-background(?:-image|-video)?)=\"([^\"]+)\"|"
+                                   r"url\((?:&quot;|['\"])?([^'\")&]+)", slide["html"]):
+                path = self.page.parent / (name[0] or name[1]).split("?")[0]
+                try:
+                    status = path.stat()
+                    digest.update(f"{path.name}:{status.st_size}:{status.st_mtime_ns}".encode())
+                except (OSError, ValueError):
+                    pass
+            result.append(digest.hexdigest()[:24])
+        return result
+
+
+# --- Matching rendered slides with source slides --------------------------------------------------
+
+def normalized(title):
+    text = unicodedata.normalize("NFKC", title).lower()
+    return "".join(character for character in text if character.isalnum())
+
+
+def align(document, rendered):
+    """Map rendered slide indexes to source node ids. Return (mapping, exact)."""
+    groups = []
+    for index, slide in enumerate(rendered):
+        if slide["quiz"] and groups and rendered[groups[-1][-1]]["quiz"] == slide["quiz"]:
+            groups[-1].append(index)
+        else:
+            groups.append([index])
+    mapping = {}
+    if groups and rendered[groups[0][0]]["id"] == "title-slide":
+        mapping["title"] = groups.pop(0)
+    nodes = [node for node in document.slides() if not node.hidden]
+
+    def source_key(node):
+        return "quiz" if node.marker == "quiz" else normalized(node.title)
+
+    def deck_key(group):
+        first = rendered[group[0]]
+        return "quiz" if first["quiz"] else normalized(first["title"])
+
+    matcher = difflib.SequenceMatcher(None, [source_key(node) for node in nodes],
+                                      [deck_key(group) for group in groups], autojunk=False)
+    exact = len(nodes) == len(groups)
+    if exact:
+        pairs = list(zip(nodes, groups))
+    else:
+        pairs = []
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == "equal" or tag == "replace" and i2 - i1 == j2 - j1:
+                pairs += zip(nodes[i1:i2], groups[j1:j2])
+    for node, group in pairs:
+        mapping[node.id] = group
+    # q2 renders comments written before the first slide as an empty one; that is not a mismatch.
+    if not exact and qmd.leading_comment(document):
+        exact = len(groups) == len(nodes) + 1
+        if exact:
+            mapping.update({node.id: group for node, group in zip(nodes, groups[1:])})
+    return mapping, exact

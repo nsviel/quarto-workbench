@@ -1,0 +1,818 @@
+"""Quarto Workbench: structure parsing, exact-source edits, guarded writes and resources.
+
+Pure tests, no Chromium; those of the syntax tokens also ask `q2 lsp` when q2 is installed. tests/integration/workbench/run.py drives the whole application.
+"""
+
+from pathlib import Path
+import json
+import os
+import random
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/core/workbench"))
+
+import backend  # noqa: E402
+import project  # noqa: E402
+import qmd
+import selection  # noqa: E402
+import render  # noqa: E402
+import syntax  # noqa: E402
+
+DECK = """---
+pagetitle: Deck
+format: revealjs
+---
+
+## Title slide
+
+
+<!-- BLOC: First -->
+
+## Alpha {.center}
+
+```python
+## not a heading
+<!-- /BLOC -->
+```
+
+::: {.columns}
+## inside a div
+:::
+
+
+---
+
+[no heading]{.big}
+
+
+<!-- BLOC: Nested -->
+
+## Beta {#beta}
+
+text
+
+
+<!-- /BLOC -->
+
+<!-- /BLOC -->
+
+<!-- note about quizzes -->
+::: {.quiz}
+
+## Question?
+
+- [yes]{.correct}
+
+## Answer
+
+:::
+
+## [[Span]{.green} title]{.bold} {image=pic.svg .slide_white}
+"""
+
+
+def titles(document):
+    return [slide.title for slide in document.slides()]
+
+
+def shape(node):
+    if node.kind == "slide":
+        return node.title
+    return {node.title or node.kind: [shape(child) for child in node.children]}
+
+
+def block(document, name):
+    return next(node.id for node in document.root.walk() if node.kind == "block" and node.title == name)
+
+
+def slide(document, title):
+    return next(node.id for node in document.slides() if node.title == title)
+
+
+class Parsing(unittest.TestCase):
+    def test_slides_blocks_and_course_constructions(self):
+        document = qmd.parse(DECK)
+        self.assertEqual(shape(document.root), {"document": [
+            "Title slide",
+            {"First": ["Alpha", "", {"Nested": ["Beta"]}]},
+            "Question?", "Span title"]})
+        self.assertEqual([node.marker for node in document.slides()],
+                         ["heading", "heading", "rule", "heading", "quiz", "heading"])
+
+    def test_every_line_belongs_to_at_most_one_slide(self):
+        document = qmd.parse(DECK)
+        spans = [(node.start, node.end) for node in document.slides()]
+        for (_, end), (start, _) in zip(spans, spans[1:]):
+            self.assertLessEqual(end, start)
+
+    def test_document_without_markers(self):
+        document = qmd.parse("intro\n\n# Part\n\n## A\n\n***\n\nb\n# Other\n\n## C\n")
+        self.assertEqual(shape(document.root),
+                         {"document": ["", {"Part": ["Part", "A", ""]}, {"Other": ["Other", "C"]}]})
+
+    def test_slide_level_and_hidden_slides(self):
+        document = qmd.parse('---\nslide-level: 3\n---\n\n## S\n\n### A {visibility="hidden"}\n')
+        self.assertEqual(document.slide_level, 3)
+        self.assertEqual([node.hidden for node in document.slides()], [False, True])
+
+    def test_indented_headings_start_slides_outside_lists(self):
+        text = ("## A\n\ntext\n\n ## B\n\n   ## C\n\n- item\n\n  ## In a list\n\nafter\n\n"
+                "  <!-- title: named -->\n  ## {.center}\n")
+        slides = qmd.parse(text).slides()
+        self.assertEqual([slide.title for slide in slides], ["A", "B", "C", ""])
+        self.assertEqual(slides[-1].name, "named")
+
+    def test_unbalanced_markers_are_tolerated(self):
+        document = qmd.parse("## A\n\n<!-- /BLOC -->\n\n<!-- BLOCK: Open -->\n\n## B\n")
+        self.assertEqual(shape(document.root), {"document": ["A", {"Open": ["B"]}]})
+
+
+class Editing(unittest.TestCase):
+    def assert_same_slides(self, before, after):
+        self.assertEqual(qmd.fingerprints(qmd.parse(before)), qmd.fingerprints(qmd.parse(after)))
+
+    def test_move_keeps_source_and_markers(self):
+        document = qmd.parse(DECK)
+        text, selection = qmd.move(document, [block(document, "Nested")], slide(document, "Title slide"), "after")
+        moved = qmd.parse(text)
+        self.assertEqual(titles(moved)[:3], ["Title slide", "Beta", "Alpha"])
+        self.assertIn("<!-- BLOC: Nested -->\n\n## Beta {#beta}\n\ntext\n", text)
+        self.assertEqual(selection, [block(moved, "Nested")])
+        self.assert_same_slides(DECK, text)
+
+    def test_slide_without_heading_stays_a_slide_when_moved(self):
+        document = qmd.parse("## A\n\n---\n\nbare\n\n## B\n")
+        bare = document.slides()[1].id
+        text, _ = qmd.move(document, [bare], slide(document, "B"), "after")
+        self.assertEqual(titles(qmd.parse(text)), ["A", "B", ""])
+        preamble = qmd.parse("## Top\n\n<!-- BLOC: x -->\n\nbare\n\n<!-- /BLOC -->\n\n## B\n")
+        text, _ = qmd.move(preamble, [block(preamble, "x")], slide(preamble, "B"), "after")
+        self.assertEqual(len(qmd.parse(text).slides()), 3)
+
+    def test_random_moves_never_change_slide_contents(self):
+        random.seed(7)
+        document = qmd.parse(DECK)
+        identifiers = [node.id for node in document.root.walk() if node.kind != "document"]
+        for _ in range(400):
+            source, target = random.choice(identifiers), random.choice(identifiers)
+            try:
+                text, _selection = qmd.move(document, [source], target, random.choice(["before", "after"]))
+            except qmd.EditError:
+                continue
+            self.assert_same_slides(DECK, text)
+
+    def test_branch_cannot_contain_itself(self):
+        document = qmd.parse(DECK)
+        with self.assertRaises(qmd.EditError):
+            qmd.move(document, [block(document, "First")], block(document, "Nested"), "inside")
+
+    def test_comment_is_never_generated_before_the_first_slide(self):
+        document = qmd.parse(DECK)
+        with self.assertRaisesRegex(qmd.EditError, "empty slide"):
+            qmd.group(document, [slide(document, "Title slide")], "Start")
+        with self.assertRaisesRegex(qmd.EditError, "empty slide"):
+            qmd.move(document, [block(document, "First")], slide(document, "Title slide"), "before")
+
+    def test_hide_and_show_slides(self):
+        source = ("---\ntitle: T\nformat: revealjs\n---\n\n## A\n\na\n\n<!-- above B -->\n## B\n\n"
+                  "<!-- note -->\n```{.mermaid}\nx --> y\n```\n\n## C\n\nc\n\n::: {.quiz}\n## Q\n:::\n")
+        document = qmd.parse(source)
+        ids = [slide(document, "B"), slide(document, "C"), slide(document, "Q")]
+        text, selection = qmd.toggle_hidden(document, ids)
+        hidden = qmd.parse(text)
+        self.assertEqual(selection, ids)
+        self.assertEqual([(s.title, s.hidden) for s in hidden.slides()],
+                         [("A", False), ("B", True), ("C", True), ("Q", True)])
+        self.assertIn("<!-- above B -->\n<!--\n## B\n\n<!~~ note ~~>\n```{.mermaid}\nx ~~> y\n```\n-->\n", text)
+        self.assertEqual(qmd.toggle_hidden(hidden, ids)[0], source)
+        # A mixed selection hides what is still shown, without commenting twice.
+        half = qmd.parse(qmd.toggle_hidden(document, ids[:1])[0])
+        self.assertEqual(qmd.toggle_hidden(half, ids)[0], text)
+        # Commented by hand counts too; a comment inside a slide does not.
+        self.assertIsNotNone(qmd.parse("## A\n\n<!--\n## Old\n-->\n\n## C\n").slides()[1].opening)
+        self.assertEqual(len(qmd.parse("## A\n\n<!--\n## Old\n-->\nstill A\n").slides()), 1)
+        with self.assertRaisesRegex(qmd.EditError, "empty slide"):
+            qmd.toggle_hidden(document, [slide(document, "A")])
+
+    def test_expand_selection_levels(self):
+        source = ("## Intro\n\n<!-- BLOC: B -->\n\n## T\n\nDu **gras [lien](u.html)** é😀 [mot]{.green}.\nSuite.\n\n"
+                  "::::: {.columns}\n:::: {.column}\n- un deux\n  suite\n- trois\n::::\n:::::\n\n"
+                  "```python\ny = f(\"a b\", (1, 2))\n```\n\n<!-- /BLOC -->\n")
+        document = qmd.parse(source)
+
+        def chain(line, needle, tokens=()):
+            raw = document.lines[line]
+            low = high = [line, selection.units(raw[:raw.index(needle)])]
+            found = []
+            while (wider := selection.expand(document, 0, tokens, low, high)):
+                low, high = wider["from"], wider["to"]
+                first, last = document.lines[low[0]], document.lines[high[0]]
+                text = "".join(document.lines[low[0]:high[0] + 1])
+                text = text[selection.index_of(first, low[1]):len(text) - len(last) + selection.index_of(last, high[1])]
+                found.append((text, wider["node"]))
+            return found
+
+        paragraph = "Du **gras [lien](u.html)** é😀 [mot]{.green}.\nSuite."
+        levels = chain(6, "mot")
+        self.assertEqual([text for text, _ in levels[:4]], ["mot", "[mot]", "[mot]{.green}", paragraph])
+        self.assertEqual([node for _, node in levels[4:]], ["s2", "b1"])
+        self.assertTrue(levels[-1][0].startswith("<!-- BLOC: B -->") and levels[-1][0].endswith("<!-- /BLOC -->"))
+        # Q2's punctuation tokens delimit emphasis.
+        tokens = [[]] * 6 + [[[2, 3, "qmdPunctuation"], [24, 2, "qmdPunctuation"]]]
+        self.assertIn("**gras [lien](u.html)**", [text for text, _ in chain(6, "lien", tokens)])
+        self.assertEqual([text for text, _ in chain(11, "deux")[:5]],
+                         ["deux", "- un deux\n  suite", "- un deux\n  suite\n- trois",
+                          ":::: {.column}\n- un deux\n  suite\n- trois\n::::",
+                          "::::: {.columns}\n:::: {.column}\n- un deux\n  suite\n- trois\n::::\n:::::"])
+        self.assertEqual([text for text, _ in chain(18, "2)")[:6]],
+                         ["2", "1, 2", "(1, 2)", "\"a b\", (1, 2)", "(\"a b\", (1, 2))", "y = f(\"a b\", (1, 2))"])
+
+    def test_structures_of_the_shown_lines(self):
+        source = ("## A\n\ntext\nmore\n\n<!-- one line -->\n::: {.fragment}\ninside\n:::\n\n"
+                  "```{python}\nx = 1\n```\n\n## B\n")
+        document = qmd.parse(source)
+        found = selection.structures(document, 0, 13)
+        self.assertEqual([(s["first"], s["last"], s["label"], s["node"]) for s in found],
+                         [(0, 12, "slide", "s1"), (2, 3, "paragraph", ""), (6, 8, "fragment", ""),
+                          (7, 7, "paragraph", ""), (10, 12, "code · python", ""), (11, 11, "paragraph", "")])
+        # Only what is wholly shown, and the same ranges as the keyboard selects.
+        self.assertEqual([s["label"] for s in selection.structures(document, 6, 3)], ["fragment", "paragraph"])
+        grown = selection.expand(document, 0, [], [7, 0], [7, 6])
+        self.assertEqual((grown["from"][0], grown["to"][0]), (6, 8))
+
+    def test_group_rename_ungroup(self):
+        document = qmd.parse("## T\n\n## A\n\n## B\n\n## C\n")
+        text, selection = qmd.group(document, [slide(document, "A"), slide(document, "B")], "Pair")
+        grouped = qmd.parse(text)
+        self.assertEqual(shape(grouped.root), {"document": ["T", {"Pair": ["A", "B"]}, "C"]})
+        renamed, _ = qmd.rename(grouped, selection[0], "Couple")
+        self.assertIn("<!-- BLOC: Couple -->", renamed)
+        flat, _ = qmd.ungroup(qmd.parse(renamed), selection[0])
+        self.assertNotIn("BLOC", flat)
+        self.assert_same_slides(document.text, flat)
+        with self.assertRaises(qmd.EditError):
+            qmd.group(document, [slide(document, "A"), slide(document, "C")], "Gap")
+        with self.assertRaises(qmd.EditError):
+            qmd.group(document, [slide(document, "A")], "bad --> name")
+
+    def test_duplicate_gets_new_identifiers_and_delete_removes(self):
+        document = qmd.parse(DECK)
+        text, selection = qmd.duplicate(document, [slide(document, "Beta")])
+        self.assertIn("## Beta {#beta-2}", text)
+        self.assertEqual(titles(qmd.parse(text)).count("Beta"), 2)
+        self.assertEqual(len(selection), 1)
+        text, _ = qmd.delete(document, [block(document, "First")])
+        self.assertEqual(titles(qmd.parse(text)), ["Title slide", "Question?", "Span title"])
+
+    def test_slide_rename_writes_a_title_comment_and_keeps_the_heading(self):
+        document = qmd.parse(DECK)
+        text, _ = qmd.rename(document, slide(document, "Alpha"), "Editorial")
+        self.assertIn("## Alpha {.center}\n<!-- title: Editorial -->\n", text)
+        document = qmd.parse(text)
+        node = document.nodes()[slide(document, "Alpha")]
+        self.assertEqual((node.title, node.name), ("Alpha", "Editorial"))
+        text, _ = qmd.rename(document, node.id, "Again")
+        self.assertEqual(text.count("<!-- title:"), 1)
+        self.assertIn("<!-- title: Again -->", text)
+        self.assertEqual(qmd.rename(qmd.parse(text), node.id, "")[0], DECK)
+        with self.assertRaises(qmd.EditError):
+            qmd.rename(document, node.id, "bad --> title")
+
+    def test_title_comment_places_and_structural_edits(self):
+        def names(text):
+            return [node.name for node in qmd.parse(text).slides()]
+
+        source = ("## A\n<!-- title: one -->\n\na\n\n---\n\nruled\n\n<!-- title: above -->\n## C\n\nc\n\n"
+                  "## D\n\n```\n<!-- title: code -->\n```\n\ntext\n<!-- title: late -->\n")
+        self.assertEqual(names(source), ["one", "", "above", ""])
+        document = qmd.parse(source)
+        ruled = document.slides()[1].id
+        text, _ = qmd.rename(document, ruled, "two")
+        self.assertIn("---\n\n<!-- title: two -->\n\nruled", text)
+        self.assertEqual(names(text), ["one", "two", "above", ""])
+        document = qmd.parse(text)
+        first, second = [node.id for node in document.slides()[:2]]
+        self.assertEqual(names(qmd.move(document, [first], document.slides()[2].id, "after")[0]),
+                         ["two", "above", "one", ""])
+        self.assertEqual(names(qmd.duplicate(document, [second])[0]), ["one", "two", "two", "above", ""])
+        self.assertEqual(names(qmd.delete(document, [first])[0]), ["two", "above", ""])
+        # Commented out, a slide keeps its title, which can still change.
+        document = qmd.parse("## Z\n\nz\n\n## A\n<!-- title: one -->\n\na\n")
+        hidden = qmd.parse(qmd.toggle_hidden(document, [document.slides()[1].id])[0])
+        self.assertEqual(hidden.slides()[1].name, "one")
+        renamed = qmd.parse(qmd.rename(hidden, hidden.slides()[1].id, "uno")[0])
+        self.assertIn("<!~~ title: uno ~~>", renamed.text)
+        self.assertIn("## A\n<!-- title: uno -->", qmd.toggle_hidden(renamed, [renamed.slides()[1].id])[0])
+
+    def test_title_comment_of_a_first_slide_without_heading(self):
+        document = qmd.parse("---\nformat: revealjs\n---\n\ntext\n\n## B\n")
+        text, _ = qmd.rename(document, document.slides()[0].id, "Intro")
+        self.assertIn("---\n\n<!-- title: Intro -->\n\ntext", text)
+        self.assertEqual(qmd.parse(text).slides()[0].name, "Intro")
+        self.assertFalse(qmd.leading_comment(qmd.parse(text)))
+        self.assertTrue(qmd.leading_comment(qmd.parse("<!-- title: x -->\n## A\n")))
+
+    def test_new_slide_has_an_empty_title_comment(self):
+        document = qmd.parse("## A\n\na\n")
+        text, _ = qmd.new_slide(document, document.slides()[0].id, "New")
+        self.assertIn("## New\n<!-- title: -->\n", text)
+        self.assertEqual([node.name for node in qmd.parse(text).slides()], ["", ""])
+
+    def test_crlf_and_missing_final_newline_survive(self):
+        source = "## T\r\n\r\n## A\r\n\r\ntext\r\n\r\n## B\r\nlast"
+        document = qmd.parse(source)
+        text, _ = qmd.move(document, [slide(document, "B")], slide(document, "A"), "before")
+        self.assertNotIn("\n", text.replace("\r\n", ""))
+        self.assertIn("## B\r\nlast\r\n\r\n## A", text)
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def lecture(self, name, text, configuration="project:\n  type: default\n"):
+        directory = self.root / "CM" / name
+        (directory / "content/image").mkdir(parents=True)
+        (directory / "_quarto.yml").write_text(configuration)
+        (directory / "index.qmd").write_text(text)
+        return directory / "index.qmd"
+
+    def test_history_refuses_to_overwrite_outside_changes(self):
+        path = str(self.root / "a.qmd")
+        Path(path).write_text("one\n")
+        history = project.History()
+        history.apply({path: ("one\n", "two\n")}, "edit")
+        with self.assertRaises(qmd.EditError):
+            history.apply({path: ("one\n", "three\n")}, "stale")
+        Path(path).write_text("outside\n")
+        with self.assertRaises(qmd.EditError):
+            history.step()
+        self.assertEqual(Path(path).read_text(), "outside\n")
+        Path(path).write_text("two\n")
+        history.step()
+        self.assertEqual(Path(path).read_text(), "one\n")
+        history.step(redo=True)
+        self.assertEqual(Path(path).read_text(), "two\n")
+        self.assertEqual([item.name for item in self.root.iterdir()], ["a.qmd"])
+
+    def test_typing_bursts_share_one_step(self):
+        path = str(self.root / "a.qmd")
+        Path(path).write_text("a")
+        history = project.History()
+        history.apply({path: ("a", "ab")}, "typing", merge="x")
+        history.apply({path: ("ab", "abc")}, "typing", merge="x")
+        history.step()
+        self.assertEqual(Path(path).read_text(), "a")
+
+    def test_discovery_and_labels(self):
+        self.lecture("CM2", "## a\n")
+        self.lecture("CM10", "## a\n")
+        (self.root / "archive").mkdir()
+        (self.root / "archive/old.qmd").write_text("## old\n")
+        labels = [project.label(self.root, path) for path in project.documents(self.root)]
+        self.assertEqual(labels, ["CM2", "CM10"])
+
+    def test_dependencies_are_copied_without_overwriting(self):
+        source = self.lecture(
+            "CM1", "## T\n\n## {image=scale.svg}\n\n![](content/image/a.png)\n\n![](gone.png)\n",
+            "resources:\n  - content/image/scale.svg\n\nformat: revealjs\n")
+        destination = self.lecture("CM2", "## D\n", "resources:\n  - content/image/other.svg\n")
+        images = source.parent / "content/image"
+        (images / "scale.svg").write_text("<svg/>")
+        (images / "a.png").write_text("source image")
+        (destination.parent / "content/image/a.png").write_text("another image")
+        before = qmd.parse(source.read_text())
+        needs = project.Dependencies(source, destination)
+        _, text, _ = qmd.transfer(before, [before.slides()[1].id], qmd.parse(destination.read_text()),
+                                  "doc", "after", needs.rewrite)
+        needs.copy()
+        self.assertIn("{image=scale.svg}", text)
+        self.assertIn("![](content/image/a-2.png)", text)
+        self.assertEqual((destination.parent / "content/image/a.png").read_text(), "another image")
+        self.assertEqual((destination.parent / "content/image/a-2.png").read_text(), "source image")
+        self.assertEqual(needs.missing, ["gone.png"])
+        _, old, new = needs.configuration()
+        self.assertEqual(project.declared_resources(destination.parent / "_quarto.yml"),
+                         ["content/image/other.svg"])
+        self.assertIn("  - content/image/other.svg\n  - content/image/scale.svg\n", new)
+
+    def test_markup_and_import(self):
+        document = self.lecture("CM1", "## a\n")
+        image = document.parent / "content/image/my plot.png"
+        image.write_text("x")
+        self.assertEqual(project.markup(document, image), "![](<content/image/my plot.png>){width=100%}")
+        self.assertEqual(project.markup(document, document.parent / "content/v.mp4"),
+                         "{{< video content/v.mp4 >}}")
+        outside = self.root / "my plot.png"
+        outside.write_text("y")
+        imported = project.import_files([outside], document.parent / "content/image")
+        self.assertEqual(Path(imported[0]).name, "my plot-2.png")
+        self.assertEqual(image.read_text(), "x")
+
+
+class Saving(unittest.TestCase):
+    """The edit command of the backend: what the editor relies on to lose nothing."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "index.qmd"
+        self.path.write_text("## A\n\none\n\n## B\n\ntwo\n")
+        self.events = []
+        patches = [mock.patch.object(backend, "emit", lambda kind, **values: self.events.append((kind, values))),
+                   mock.patch.object(backend, "STATE", Path(temporary.name) / "state")]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.workbench = backend.Workbench()
+        self.workbench.refresh(self.path)
+
+    def edit(self, start, base, text):
+        self.workbench.command_edit(str(self.path), start, base, text, token=1)
+        return [kind for kind, _ in self.events]
+
+    def test_lines_moved_outside_are_followed(self):
+        self.path.write_text("## New\n\n## A\n\none\n\n## B\n\ntwo\n")
+        self.assertIn("saved", self.edit(4, "## B\n\ntwo\n", "## B\n\nmine\n"))
+        self.assertEqual(self.path.read_text(), "## New\n\n## A\n\none\n\n## B\n\nmine\n")
+
+    def test_a_snippet_is_an_undo_step_of_its_own(self):
+        original = self.path.read_text()
+        typed, expanded = "## A\n\nfrag\n", "## A\n\n::: {.fragment}\n\n:::\n"
+        self.workbench.command_edit(str(self.path), 0, "## A\n\none\n", expanded, token=1, before=typed)
+        self.assertEqual([kind for kind, _ in self.events].count("saved"), 1)
+        self.assertTrue(self.path.read_text().startswith(expanded))
+        # What is typed in the fields afterwards does not merge into the expansion.
+        self.edit(0, expanded, expanded.replace("\n\n:::", "\nx\n:::"))
+        for text in (expanded, typed):
+            self.workbench.command_undo()
+            self.assertTrue(self.path.read_text().startswith(text), self.path.read_text())
+        self.workbench.command_undo()
+        self.assertEqual(self.path.read_text(), original)
+
+    def test_conflict_keeps_the_file_and_saves_a_copy(self):
+        self.path.write_text("## A\n\ntheirs\n\n## B\n\ntwo\n")
+        kinds = self.edit(0, "## A\n\none\n", "## A\n\nmine\n")
+        self.assertIn("conflict", kinds)
+        self.assertNotIn("saved", kinds)
+        self.assertIn("theirs", self.path.read_text())
+        recovery = next(values["recovery"] for kind, values in self.events if kind == "conflict")
+        self.assertEqual(Path(recovery).read_text(), "## A\n\nmine\n")
+
+
+class Safety(unittest.TestCase):
+    """What a structural edit must never do: take other lines than those of its slides."""
+
+    def kept(self, text):
+        """Deleting the first slide leaves the two others, or the edit is refused."""
+        document = qmd.parse(text)
+        try:
+            result, _ = qmd.delete(document, [document.slides()[0].id])
+        except qmd.EditError:
+            return
+        self.assertEqual(titles(qmd.parse(result)), ["B", "C"], result)
+
+    def test_marks_q2_reads_as_text_swallow_nothing(self):
+        for first in ("``` x ``` text", "- ```\n  x\n  ```", "1. ```bash\n   x\n   ```", "a \\<!-- b",
+                      '[x]{data-a="<!--"}', "a `code\n<!-- ` b"):
+            self.kept(f"## A\n\n{first}\n\n## B\n\nb\n\n## C\n\nc\n")
+
+    def test_what_only_looks_like_a_boundary_starts_no_slide(self):
+        for body in ("$$\na\n\n---\n\nb\n## q\n$$", "para\n___\nmore", "- a\n\n  ---\n\nz",
+                     "text\u2028## not a heading\x0cstill the line"):
+            self.assertEqual(titles(qmd.parse(f"## A\n\n{body}\n\n## B\n")), ["A", "B"], body)
+        self.assertEqual(titles(qmd.parse("## A\n\n---\nfoo: 1\n---\n\n## B\n")), ["A", "B"])
+
+    def test_an_indented_fence_closes_only_where_q2_closes_it(self):
+        for closer, expected in (("   ```", ["A", "B"]), ("    ```", ["A"])):
+            self.assertEqual(titles(qmd.parse(f"## A\n\n```\ncode\n{closer}\n\n## B\n")), expected)
+
+    def test_front_matter_after_a_mark_or_blank_lines(self):
+        for head in ("\ufeff", "\n\n"):
+            text = head + "---\nformat: revealjs\n---\n\n## A\n\n## B\n"
+            document = qmd.parse(text)
+            self.assertEqual(titles(document), ["A", "B"])
+            result, _ = qmd.move(document, [document.slides()[1].id], document.slides()[0].id, "before")
+            self.assertTrue(result.startswith(head + "---\nformat: revealjs\n---\n\n## B\n"), repr(result))
+
+    def test_unsure_documents_are_not_reorganised(self):
+        for text, reason in (("## A\n\n```\ncode\n", "code block"), ("## A\n\n<!--\nx\n", "comment"),
+                             ("<!-- BLOC: x -->\n\n## A\n\n<!-- /BLOC -->\n\ntail\n\n## B\n", "closing block")):
+            document = qmd.parse(text)
+            for operation in (lambda: qmd.delete(document, [document.slides()[0].id]),
+                              lambda: qmd.new_slide(document, "doc"),
+                              lambda: qmd.rename(document, document.slides()[0].id, "n")):
+                with self.assertRaisesRegex(qmd.EditError, reason):
+                    operation()
+
+    def test_copies_leave_code_as_written(self):
+        code = "```css\n.x { color: #fff; }\n```\n\n`f { #abc }`"
+        document = qmd.parse(f"## A {{#alpha}}\n\n{code}\n")
+        result, _ = qmd.duplicate(document, [document.slides()[0].id])
+        self.assertEqual(result.count(code), 2, result)
+        self.assertIn("{#alpha-2}", result)
+
+    def test_a_title_comment_never_touches_the_content(self):
+        document = qmd.parse("## B\n| a |\n|---|\n| 1 |\n")
+        result, _ = qmd.rename(document, document.slides()[0].id, "Table")
+        self.assertEqual(result, "## B\n<!-- title: Table -->\n\n| a |\n|---|\n| 1 |\n")
+
+    def test_comments_between_slides_do_not_block_removal(self):
+        text = "## B\ntext\n<!-- one -->\n## F\n\nn\n\n<!-- two -->\n## G\n\nz\n"
+        document = qmd.parse(text)
+        result, _ = qmd.delete(document, [document.slides()[1].id])
+        self.assertEqual(titles(qmd.parse(result)), ["B", "G"])
+        result, _ = qmd.move(document, [document.slides()[1].id], document.slides()[0].id, "before")
+        self.assertEqual(titles(qmd.parse(result)), ["F", "B", "G"])
+
+    def test_slide_level_of_the_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "_quarto.yml").write_text("format:\n  revealjs:\n    slide-level: 3 # deeper\n")
+            level = project.slide_level(Path(directory, "index.qmd"))
+        self.assertEqual((level, titles(qmd.parse("### C\n", default_level=level))), (3, ["C"]))
+
+
+class Writing(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def files(self, **contents):
+        for name, text in contents.items():
+            (self.root / name).write_text(text)
+        return [str(self.root / name) for name in contents]
+
+    def test_a_death_between_two_files_duplicates_and_never_loses(self):
+        source, destination = self.files(a="kept\nmoved\n", b="other\n")
+        real, order = project.write, []
+
+        def write(path, text, expected=None):
+            real(path, text, expected)
+            order.append(str(path))
+            if len(order) == 1:
+                raise KeyboardInterrupt
+
+        changes = {source: ("kept\nmoved\n", "kept\n"), destination: ("other\n", "other\nmoved\n")}
+        with mock.patch.object(project, "write", write), self.assertRaises(KeyboardInterrupt):
+            project.commit(changes)
+        self.assertEqual(order, [destination])
+
+    def test_a_failed_multidocument_step_is_taken_back(self):
+        source, destination = self.files(a="one two\n", b="x\n")
+        real = project.write
+
+        def write(path, text, expected=None):
+            if str(path) == source:
+                raise qmd.EditError("changed meanwhile")
+            real(path, text, expected)
+
+        history = project.History()
+        with mock.patch.object(project, "write", write), self.assertRaises(qmd.EditError):
+            history.apply({source: ("one two\n", "one\n"), destination: ("x\n", "x two\n")}, "move")
+        self.assertEqual((Path(destination).read_text(), history.done), ("x\n", []))
+
+    def test_recovery_copies_never_replace_one_another(self):
+        copies = {project.recover(self.root / "r", self.root / "a.qmd", text) for text in ("1", "2", "3")}
+        self.assertEqual(sorted(copy.read_text() for copy in copies), ["1", "2", "3"])
+
+    def test_two_pictures_of_one_name_keep_their_references(self):
+        source = self.root / "s"
+        for folder in ("a-2", "sub"):
+            (source / folder).mkdir(parents=True, exist_ok=True)
+        (source / "a.png").write_text("top")
+        (source / "sub/a.png").write_text("below")
+        destination = self.root / "d"
+        destination.mkdir()
+        (destination / "a.png").write_text("taken")
+        needs = project.Dependencies(source / "index.qmd", destination / "index.qmd")
+        text = needs.rewrite("![](a.png) ![](sub/a.png)")
+        needs.copy()
+        self.assertEqual(text, "![](a-2.png) ![](sub/a.png)")
+        self.assertEqual((destination / "a-2.png").read_text(), "top")
+
+
+class Resilience(Saving):
+    def test_mixed_line_endings_do_not_read_as_a_conflict(self):
+        self.path.write_bytes(b"## A\r\n\r\none\n\n## B\n\ntwo\n")
+        self.workbench.refresh(self.path)
+        self.assertIn("saved", self.edit(4, "## B\n\ntwo\n", "## B\n\nmine\n"))
+
+    def test_a_file_replaced_in_two_steps_stays_open(self):
+        text = self.path.read_text()
+        self.path.unlink()
+        self.workbench.watch()
+        self.path.write_text(text + "\nmore\n")
+        self.workbench.watch()
+        self.assertIn("external", [kind for kind, _ in self.events])
+        self.assertIn("more", self.workbench.document(str(self.path)).text)
+
+    def test_a_failed_write_is_answered_and_kept(self):
+        with mock.patch.object(project, "write", side_effect=OSError("read-only")):
+            self.edit(0, "## A\n\none\n", "## A\n\nmine\n")
+        kind, values = self.events[-1]
+        self.assertEqual((kind, values["token"]), ("unsaved", 1))
+        self.assertEqual(Path(values["recovery"]).read_text(), "## A\n\nmine\n")
+
+    def test_a_write_already_done_is_not_done_twice(self):
+        base, sent = "## A\n\none\n", "## A\n\none\nmore\n"
+        self.path.write_text(self.path.read_text().replace(base, sent))
+        self.workbench.command_edit(str(self.path), 0, base, sent + "last\n", token=1, sent=sent)
+        self.assertTrue(self.path.read_text().startswith(sent + "last\n\n## B"), self.path.read_text())
+
+    def test_a_defect_answers_instead_of_stopping(self):
+        with mock.patch.object(backend.Workbench, "command_completions", side_effect=IndexError("x")), \
+                mock.patch("traceback.print_exc"):
+            self.workbench.handle(json.dumps({"cmd": "completions", "doc": str(self.path)}))
+        self.assertEqual(self.events[-1][0], "error")
+
+
+class Alignment(unittest.TestCase):
+    def deck(self, *slides):
+        return [{"id": identifier, "title": title, "quiz": quiz} for identifier, title, quiz in slides]
+
+    def test_quiz_groups_and_hidden_slides(self):
+        document = qmd.parse('## A\n\n## H {visibility="hidden"}\n\n::: {.quiz}\n## Q\n\n## R\n:::\n\n## B\n')
+        mapping, exact = render.align(document, self.deck(
+            ("a", "A", ""), ("q", "Question 1", "1"), ("r", "Answer 1", "1"), ("b", "B", "")))
+        self.assertTrue(exact)
+        self.assertEqual(sorted(mapping.values()), [[0], [1, 2], [3]])
+
+    def test_extra_rendered_slide_does_not_shift_the_others(self):
+        document = qmd.parse("## A\n\n## B\n")
+        mapping, exact = render.align(document, self.deck(("a", "A", ""), ("x", "Generated", ""), ("b", "B", "")))
+        self.assertFalse(exact)
+        self.assertEqual([mapping[node.id] for node in document.slides()], [[0], [2]])
+
+
+Q2 = shutil.which("q2") or os.access(Path.home() / ".local/bin/q2", os.X_OK)
+
+
+class Presenting(unittest.TestCase):
+    """Present opens the deck of what the document holds now, never an older one."""
+
+    def setUp(self):
+        self.events, self.pages = [], []
+        patcher = mock.patch.object(backend, "emit", lambda kind, **values: self.events.append((kind, values)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.renderer = backend.Renderer()
+        self.renderer.show = self.pages.append
+
+    def rendered(self, source):
+        self.renderer.decks["/c.qmd"] = {"page": "/c.html", "key": (source, False)}
+
+    def states(self):
+        return [values["state"] for kind, values in self.events if kind == "present"]
+
+    def test_an_up_to_date_deck_opens_without_rendering(self):
+        self.renderer.request(Path("/c.qmd"), "a", False)
+        self.renderer.take("render")
+        self.rendered("a")
+        self.renderer.present(Path("/c.qmd"), "a", False)
+        self.assertEqual((self.pages, self.states()), (["/c.html"], ["open"]))
+        self.assertIsNone(self.renderer.next_render)
+
+    def test_an_outdated_deck_is_rendered_first(self):
+        self.rendered("a")
+        self.renderer.present(Path("/c.qmd"), "b", False)
+        self.assertEqual((self.pages, self.states()), ([], ["waiting"]))
+        self.assertIsNotNone(self.renderer.take("render"))
+        self.renderer.presentation_failed("/c.qmd")
+        self.assertEqual((self.pages, self.states()), ([], ["waiting", "failed"]))
+
+    def test_opening_another_document_gives_up_the_wait(self):
+        self.renderer.present(Path("/c.qmd"), "a", False)
+        self.renderer.request(Path("/d.qmd"), "d", False)
+        self.assertEqual((self.states(), self.renderer.presenting), (["waiting", "failed"], None))
+
+
+class SyntaxProjection(unittest.TestCase):
+    def test_where_slides_end_in_the_lines_shown(self):
+        source = "## A\n\na\n\n## B\n<!--\n## H\n\nh\n-->\n\n## C\nc\n"
+        document = qmd.parse(source)
+
+        def gaps(start, end):
+            return [(gap["line"], gap["apart"]) for gap in qmd.gaps(document, start, end)]
+
+        # Before the next slide, inside the commented-out one, at the end of the file.
+        self.assertEqual(gaps(0, 13), [(4, True), (5, True), (9, False), (13, False)])
+        self.assertEqual(gaps(0, 3), [(3, False)])
+        self.assertEqual(gaps(11, 13), [(13, False)])
+        # One slide shown alone, with the next one touching it.
+        self.assertEqual(gaps(4, 5), [(5, True)])
+
+    def test_the_file_may_hold_the_buffer_without_its_unused_lines(self):
+        self.assertEqual(syntax.compose("a\nB\nc\n", 1, "b\n", "B\n\n\n", "B\n"),
+                         ("a\nB\n\n\n\nc\n", 1, 4))
+
+    def test_the_buffer_replaces_the_lines_it_came_from(self):
+        source = "a\nb\nc\nd\n"
+        self.assertEqual(syntax.compose(source, 1, "b\n", "B\nnew"), ("a\nB\nnew\nc\nd\n", 1, 2))
+        # The file already holds the buffer: the save was not yet announced to the editor.
+        self.assertEqual(syntax.compose("a\nB\nnew\nc\n", 1, "b\n", "B\nnew")[0], "a\nB\nnew\nc\n")
+
+    def test_tokens_of_the_selection_only(self):
+        lines, fresh = syntax.project([(0, 0, 1, "a"), (2, 1, 3, "b"), (5, 0, 1, "c")], [], 2, 2)
+        self.assertEqual((lines, fresh), ([[[1, 3, "b"]], []], 2))
+
+    def test_lines_after_a_parse_error_are_not_fresh(self):
+        tokens = [(0, 0, 2, "h"), (4, 0, 1, "p")]
+        self.assertEqual(syntax.project(tokens, [(4, "Q-2-13")], 2, 6)[1], 2)
+        self.assertEqual(syntax.project(tokens, [(4, "Q-2-13")], 6, 2)[1], 0)
+        # Bad YAML does not stop the analysis of what follows.
+        self.assertEqual(syntax.project(tokens, [(1, "Q-1-1")], 2, 8)[1], 8)
+
+
+@unittest.skipUnless(Q2, "q2 is not installed")
+class SyntaxServer(unittest.TestCase):
+    SOURCE = ("---\ntitle: x\n---\n\n## One\n\n```{python}\nimport os\n```\n\n## Two é😀 {.a}\n\n"
+              "**b**\n\n## Three\n\n- c\n")
+
+    def setUp(self):
+        self.server = syntax.LanguageServer()
+        self.addCleanup(self.server.stop)
+
+    def shown(self, start, count, text=None):
+        base = "".join(line + "\n" for line in self.SOURCE.splitlines()[start:start + count])
+        return syntax.highlight(self.server, "file:///tmp/qwb-test.qmd", self.SOURCE, start, base,
+                                base[:-1] if text is None else text)
+
+    def types(self, line):
+        return [token[2] for token in line]
+
+    def test_a_partial_selection_keeps_the_context_of_the_document(self):
+        lines, fresh = self.shown(7, 1)
+        self.assertEqual(fresh, 1)
+        self.assertIn("keyword", self.types(lines[0]))
+
+    def test_positions_are_utf16(self):
+        heading = self.shown(10, 1)[0][0]
+        attribute = next(token for token in heading if token[2] == "qmdAttribute")
+        self.assertEqual(attribute[0], len("## Two é😀 ".encode("utf-16-le")) // 2)
+
+    def test_an_error_in_the_selection_stops_the_fresh_lines(self):
+        lines, fresh = self.shown(10, 7, "## Two\n\n**b\n\n## Three\n\n- c")
+        self.assertEqual((len(lines), fresh), (7, 2))
+
+    def test_an_error_above_the_selection_leaves_it_coloured(self):
+        source = self.SOURCE.replace("## One", "a **b")
+        lines, fresh = syntax.highlight(self.server, "file:///tmp/qwb-test.qmd", source, 14,
+                                        "## Three\n\n- c\n", "## Three\n\n- c")
+        self.assertEqual(fresh, 3)
+        self.assertIn("qmdListMarker", self.types(lines[2]))
+
+    def test_what_q2_does_not_tell_apart(self):
+        # Documented differences with Zed. A failure here means q2 became finer: map its new tokens.
+        source = '{{< video a.mp4 n=2 >}}\n\n[span]{.a}\n\n::: {.b}\nx\n:::\n'
+        tokens, _ = self.server.analyse("file:///tmp/qwb-test.qmd", source)
+        self.assertEqual([(line, column, kind) for line, column, _, kind in tokens],
+                         [(0, 0, "qmdShortcode"), (2, 6, "qmdAttribute"), (4, 4, "qmdAttribute")])
+
+    def test_a_dead_server_is_started_again(self):
+        self.shown(4, 1)
+        self.server.process.kill()
+        self.server.process.wait()
+        self.assertIn("qmdHeading", self.types(self.shown(4, 1)[0][0]))
+
+
+class SyntaxWithoutServer(unittest.TestCase):
+    def test_unavailable_is_announced_once_and_given_up(self):
+        events = []
+        worker = syntax.Highlighter(lambda kind, **values: events.append((kind, values)), command=["false"])
+        for token in range(syntax.FAILURES + 2):
+            worker.answer("/tmp/x.qmd", "a\n", 0, "a\n", "a", token)
+        self.assertEqual([kind for kind, _ in events].count("notice"), 1)
+        answers = [values for kind, values in events if kind == "syntax"]
+        self.assertEqual(len(answers), syntax.FAILURES + 2)
+        self.assertTrue(all(values["unavailable"] for values in answers))
+
+
+class SyntaxColours(unittest.TestCase):
+    def test_the_colours_are_those_of_the_bulle_theme(self):
+        # The Bulle theme of Zed, as it was when the Workbench left the dotfiles.
+        expected = {
+            "Title": "#dce1de",
+            "Keyword": "#96cbfe",
+            "LinkText": "#dad085",
+            "Function": "#a8ff60",
+            "Attribute": "#c6c5fe",
+            "Comment": "#7fb069",
+            "Constant": "#ff73fd",
+            "Punctuation": "#c5c8c6"}
+        config = (Path(__file__).resolve().parents[1] / "src/core/ui/Config.qml").read_text()
+        for token, colour in expected.items():
+            found = re.search(rf'syntax{token}: "(#[0-9a-f]{{6}})"', config)
+            self.assertEqual(found[1], colour, token)
+
+
+if __name__ == "__main__":
+    unittest.main()

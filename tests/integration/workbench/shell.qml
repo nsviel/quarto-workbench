@@ -1,0 +1,633 @@
+//@ pragma Env QS_NO_RELOAD_POPUP=1
+pragma ComponentBehavior: Bound
+
+// Test shell copied by run.py next to a copy of the configuration: the real window, driven over IPC.
+import "./src/core/ui/ColorNotation.js" as Notation
+import QtQuick
+import QtTest
+import Quickshell
+import Quickshell.Io
+import "./src/workbench"
+
+ShellRoot {
+    id: shell
+    WorkbenchWindow { id: window }
+    // Real pointer events, delivered to the window as the compositor would.
+    TestCase {
+        id: mouse
+        parent: window.contentItem
+        name: "pointer"
+        when: false
+    }
+    property string reply: ""
+    property int textReports: 0
+    Connections {
+        id: watched
+        target: null
+        function onTextChanged() { shell.textReports++; }
+    }
+
+    function find(item, type) {
+        if (item.toString().startsWith(type))
+            return item;
+        for (const child of item.children) {
+            const found = find(child, type);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function descendant(item, property) {
+        for (const child of item.children) {
+            if (child.hasOwnProperty(property))
+                return child;
+            const found = descendant(child, property);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function named(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = named(child, name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    // The visible item showing this text, tooltip or accessible name.
+    function control(item, label, textOnly) {
+        if (!item.visible)
+            return null;
+        for (const child of item.children) {
+            const found = control(child, label, textOnly);
+            if (found)
+                return found;
+        }
+        return (textOnly ? [item.text] : [item.text, item.tooltip, item.title, item.objectName, item.Accessible?.name])
+            .includes(label)
+            ? item : null;
+    }
+
+    IpcHandler {
+        target: "test"
+
+        function click(label: string): bool {
+            const item = control(window.contentItem, label) ?? control(mouse.Window.window?.contentItem ?? window.contentItem, label);
+            if (!item)
+                return false;
+            mouse.mouseClick(item, Math.min(12, item.width / 2), item.height / 2);
+            return true;
+        }
+
+        // Key events do not reach an offscreen window: the focused field is filled and accepted.
+        function accept_field(text: string): bool {
+            mouse.Window.window.requestActivate();
+            mouse.wait(100);
+            const field = mouse.Window.window.activeFocusItem;
+            if (!field?.accepted)
+                return false;
+            field.text = text;
+            field.accepted();
+            return true;
+        }
+
+        // A menu entry is told by its text: a button elsewhere may have the same tooltip.
+        function pick(menuEntry: string): bool {
+            const item = control(mouse.Window.window.contentItem, menuEntry, true);
+            if (item)
+                mouse.mouseClick(item);
+            return !!item;
+        }
+
+        function dragSplitter(index: int, dx: real, dy: real): void {
+            const found = [];
+            const visit = item => {
+                if (!item.visible)
+                    return;
+                if (item.toString().startsWith("Splitter"))
+                    found.push(item);
+                for (const child of item.children)
+                    visit(child);
+            };
+            visit(window.contentItem);
+            const splitter = found[index];
+            const x = splitter.width / 2, y = splitter.height / 2;
+            const at = splitter.mapToItem(window.contentItem, x, y);
+            mouse.mousePress(window.contentItem, at.x, at.y);
+            for (let step = 1; step <= 5; ++step)
+                mouse.mouseMove(window.contentItem, at.x + dx * step / 5, at.y + dy * step / 5);
+            mouse.mouseRelease(window.contentItem, at.x + dx, at.y + dy);
+        }
+
+        function resources(): string {
+            const pane_ = pane("ResourcePane");
+            const viewer = named(pane_, "resourceViewer");
+            return JSON.stringify({current: pane_.current, selected: pane_.selected, details: viewer.details,
+                shown: viewer.shown, textual: viewer.textual, width: viewer.width, height: viewer.height,
+                tree: named(pane_, "resourceTree").width, split: window.resourceSplit});
+        }
+        // A wheel notch over the tree and over the text shown, then where each of them is.
+        function resourceWheel(name: string): real {
+            const found = named(pane("ResourcePane"), name);
+            const view = name === "resourceTree" ? found : named(found, "viewerText");
+            mouse.mouseWheel(found, found.width / 2, found.height / 2, 0, -240);
+            mouse.wait(50);
+            return view.contentY - view.originY;
+        }
+        // What a drop from another application does over a row: offscreen there is no such drag.
+        function resourceDrop(row: string, file: string): string {
+            const pane_ = pane("ResourcePane");
+            const tree = named(pane_, "resourceTree");
+            const index = pane_.rows.findIndex(item => item.name === row);
+            tree.positionViewAtIndex(index, ListView.Contain);      // the wheel may have left it
+            const at = tree.mapToItem(tree.parent, 8, 22 * index + 11 - tree.contentY + tree.originY);
+            const folder = pane_.folderAt(at.x, at.y);
+            pane_.take(["file://" + encodeURI(file)], folder);
+            return folder;
+        }
+        function resourceKey(key: int): void { pane("ResourcePane").handleKey(key); }
+        function rightClick(label: string): string {
+            const item = control(window.contentItem, label);
+            mouse.mouseClick(item, 4, item.height / 2, Qt.RightButton);
+            return "ok";
+        }
+        // From the viewer or a name of the tree onto the text of the editor.
+        function dragToEditor(label: string): void {
+            const source = label ? control(window.contentItem, label) : named(window.contentItem, "resourceViewer");
+            const from = source.mapToItem(window.contentItem, 6, source.height / 2);
+            const editor = pane("EditorPane");
+            const to = editor.mapToItem(window.contentItem, editor.width / 2, editor.height / 2);
+            mouse.mousePress(window.contentItem, from.x, from.y);
+            for (let step = 1; step <= 5; ++step)
+                mouse.mouseMove(window.contentItem, from.x + (to.x - from.x) * step / 5,
+                    from.y + (to.y - from.y) * step / 5);
+            mouse.mouseRelease(window.contentItem, to.x, to.y);
+        }
+
+        // Zero for a hidden column: a hidden item keeps its last geometry.
+        // The bar under the slide, and the header that carries the messages.
+        function status(): string {
+            const preview = pane("PreviewPane");
+            const bar = named(preview, "slideControls");
+            const parts = [...bar.children].filter(item => item.height > 0 && item.width > 0)
+                .map(item => [item.x, item.x + item.width]).sort((a, b) => a[0] - b[0]);
+            return JSON.stringify({render: preview.renderState, number: named(preview, "slideNumber").text,
+                step: preview.step, width: bar.width, parts,
+                notice: named(window.contentItem, "notice").text});
+        }
+        // No quiz filter in the synthetic course: the slide is given several states by hand.
+        function fakeStates(count: int): void {
+            const preview = pane("PreviewPane");
+            const slide = preview.slide;
+            const backend = preview.backend;
+            const image = backend.thumbs[slide.doc][slide.hash][0];
+            backend.patch("thumbs", slide.doc, Object.assign({}, backend.thumbs[slide.doc],
+                {[slide.hash]: Array(count).fill(image)}));
+        }
+        function widths(): string {
+            const size = name => pane(name).visible ? pane(name).width : 0;
+            return JSON.stringify({window: window.contentItem.width, tree: size("StructurePane"),
+                representation: size("ResourcePane"), implementation: size("Dock")});
+        }
+
+        function pane(name: string): var {
+            return find(window.contentItem, name);
+        }
+
+        function state(): string {
+            const editor = pane("EditorPane");
+            const backend = pane("StructurePane").backend;
+            const data = backend.trees[window.doc];
+            return JSON.stringify({
+                course: backend.course?.path ?? "", doc: window.doc, primary: window.primary, selection: window.selection,
+                editor: editor.current(), startLine: editor.startLine, dirty: editor.dirty,
+                inFlight: editor.inFlight, render: backend.renderStatus.state,
+                thumbs: Object.keys(backend.thumbs[window.doc] ?? {}).length,
+                rows: pane("StructurePane").rows.map(row => [row.kind, row.title, row.id]),
+                notice: window.statusNotice, reply: reply, dock: dockState(), layout: layoutState(),
+                tree: data ? data.tree : null
+            });
+        }
+
+        function openFolder(path: string): void {
+            window.openFolder(path);
+        }
+
+        function picker(): string {
+            const host = named(window.contentItem, "folderPicker");
+            if (!host.item)
+                return "null";
+            const browser = descendant(host.item, "navigation");
+            const navigation = browser.navigation;
+            return JSON.stringify({directory: descendant(host.item, "directory").directory,
+                names: navigation.visible.map(entry => entry.name), back: navigation.back,
+                filter: navigation.filter, selected: navigation.selectedIds(), hidden: navigation.showHidden,
+                favorites: navigation.favorites});
+        }
+        function pickerDo(action: string, value: string): void {
+            const browser = descendant(named(window.contentItem, "folderPicker").item, "navigation");
+            if (action === "open")
+                browser.open(value);
+            else if (action === "filter")
+                browser.navigation.filter = value;
+            else if (action === "select")
+                browser.navigation.select(Number(value), false, false);
+            else if (action === "hidden")
+                browser.navigation.toggleHidden();
+        }
+        function pickFolder(): void {
+            window.pickFolder();
+        }
+
+        function select(title: string, mode: string): void {
+            const row = pane("StructurePane").rows.find(row => row.title === title);
+            window.select(row, mode || "single");
+        }
+
+        function operate(op: string, args: string): void {
+            window.operate(op, JSON.parse(args));
+        }
+
+        function clickName(field: string): void {
+            const item = named(window.contentItem, field);
+            mouse.mouseClick(item, Math.min(8, item.width / 2), item.height / 2);
+        }
+
+        // The name field: what it shows, where the bar puts it and the line range.
+        function nameState(field: string): string {
+            const item = named(window.contentItem, field);
+            return JSON.stringify({text: item.text, editing: !!item.edited, visible: item.visible,
+                height: item.height});
+        }
+
+        // Title of the selected row of the structure.
+        function rowTitle(): string {
+            const tree = pane("StructurePane");
+            return tree.rows[tree.indexOfSelection()]?.title ?? "";
+        }
+
+        function commented(): bool {
+            return window.selectionCommented;
+        }
+
+        function shift(direction: int): void {
+            window.shift(direction);
+        }
+
+        function hover(name: string): void {
+            const target = named(window.contentItem, name);
+            mouse.mouseMove(target, target.width / 2, target.height / 2);
+        }
+
+        function focusTree(): void {
+            pane("StructurePane").focusTree();
+        }
+
+        // The squares, where their value starts, and the picker.
+        function colorState(): string {
+            const editor = pane("EditorPane");
+            const field = editor.textField;
+            const dialog = named(window.contentItem, "colorDialog");
+            return JSON.stringify({squares: editor.colorSquares.map(square => {
+                    const at = field.positionToRectangle(square.position);
+                    return {value: square.value, x: square.x, y: square.y, textX: at.x, textY: at.y};
+                }), open: dialog.visible, value: dialog.picker.value, original: dialog.picker.original,
+                problem: dialog.picker.problem});
+        }
+        function clickSquare(value: string): bool {
+            const item = named(window.contentItem, "colorSquare:" + value);
+            if (item)
+                mouse.mouseClick(item, item.width / 2, item.height / 2);
+            return !!item;
+        }
+        // Presses on a control of the picker, at a share of its width and height.
+        function pickerPress(name: string, x: real, y: real): void {
+            const item = named(named(window.contentItem, "colorDialog"), name);
+            mouse.mouseClick(item, x * (item.width - 1), y * item.height);
+        }
+        function pickerType(text: string): void {
+            const field = named(named(window.contentItem, "colorDialog"), "colorValue");
+            field.text = text;
+            field.textEdited();
+        }
+        function pipette(program: string, argument: string): bool {
+            const picker = named(window.contentItem, "colorDialog").picker;
+            picker.pipetteCommand = argument ? [program, argument] : [program];
+            return click("Pick a colour on the screen");
+        }
+        function notate(model: string, r: real, g: real, b: real, a: real): string {
+            return Notation.format({r: r, g: g, b: b, a: a}, model);
+        }
+        function selectRange(from: int, to: int): void {
+            pane("EditorPane").textField.select(from, to);
+        }
+
+        // Typing and what follows it at once, before the buffer is saved.
+        function editThenOperate(text: string, op: string, then: string): void {
+            pane("EditorPane").insert(text);
+            window.operate(op, {});
+            select(then, "single");
+        }
+
+        function focusEditor(): void {
+            pane("EditorPane").focusEditor();
+        }
+
+        function editorState(): string {
+            const editor = pane("EditorPane");
+            const field = editor.textField;
+            return JSON.stringify({text: editor.current().replace(/\n$/, ""), raw: field.text, cursor: field.cursorPosition, start: field.selectionStart,
+                end: field.selectionEnd, selected: editor.hasSelection() ? editor.selectedString() : "",
+                block: editor.structural, readOnly: field.readOnly, session: editor.snippets.active, loaded: editor.snippets.snippets.length,
+                completions: editor.completions.map(item => item.label)});
+        }
+
+        function structures(): string {
+            const margin = pane("EditorPane").margin;
+            return JSON.stringify(margin.boxes.map(box => ({label: box.label, lane: box.lane,
+                first: box.first, folded: box.folded, away: box.away, foldable: box.foldable,
+                arrowX: margin.guideX(box), headY: box.top + 7 - margin.view.contentY,
+                x: margin.lanesX + box.lane * margin.laneWidth + 2,
+                y: (box.top + box.bottom) / 2 - margin.view.contentY, top: box.top - margin.view.contentY,
+                height: box.bottom - box.top})));
+        }
+
+        // What is folded, and what is left in sight.
+        function folding(): string {
+            const editor = pane("EditorPane");
+            return JSON.stringify({available: editor.folding.available,
+                folds: editor.folding.folds.map(fold => editor.fileLine(editor.positionOf(fold.at)[0]) + 1),
+                chips: editor.folding.chips.map(chip => ({line: chip.line, count: chip.count, y: chip.y,
+                    error: chip.error})),
+                numbers: editor.visibleLines.map(line => line.number), height: editor.textField.implicitHeight,
+                squares: editor.colorSquares.map(square => square.value)});
+        }
+        function clickFold(line: int): bool {
+            const item = named(window.contentItem, "fold:" + line);
+            if (item)
+                mouse.mouseClick(item, item.width / 2, item.height / 2);
+            return !!item;
+        }
+        function findInSource(text: string): void {
+            const editor = pane("EditorPane");
+            editor.findText = text;
+            editor.findNext(false);
+        }
+
+        // The pointer in the margin of the editor; button 0 only moves it.
+        function point(x: real, y: real, button: int): string {
+            const margin = pane("EditorPane").margin;
+            if (button)
+                mouse.mouseClick(margin, x, y, button);
+            else
+                mouse.mouseMove(margin, x, y);
+            return JSON.stringify({hovered: margin.hovered?.label ?? "", contentY: margin.view.contentY});
+        }
+
+        function assistantScope(): string {
+            const dock = pane("Dock");
+            return window.dockKind + " " + (dock.panel(dock.assistant)?.scope ?? "");
+        }
+
+        // The name of the structure pointed at, clicked where it stands.
+        function clickLabel(): void {
+            const label = named(pane("EditorPane").margin, "structureLabel");
+            mouse.mouseMove(label, label.width / 2, label.height / 2);
+            mouse.mouseClick(label, label.width / 2, label.height / 2);
+        }
+
+        // A click in the source, right where the cursor already is.
+        function clickCursor(): void {
+            const field = pane("EditorPane").textField;
+            const at = field.cursorRectangle;
+            mouse.mouseClick(field, at.x, at.y + at.height / 2);
+        }
+
+        function cursor(position: int): void {
+            pane("EditorPane").textField.cursorPosition = position;
+        }
+
+        function keyWith(code: int, modifiers: int): void {
+            mouse.keyClick(code, modifiers);
+        }
+
+        // The focus is on the pane or on something inside it.
+        function keyboardIn(name: string): bool {
+            let item = window.contentItem.Window.window.activeFocusItem;
+            while (item && item !== pane(name))
+                item = item.parent;
+            return !!item;
+        }
+
+        function hasKeyboard(name: string): bool {
+            return pane(name).activeFocus;
+        }
+
+        function key(code: int): void {
+            mouse.keyClick(code);
+        }
+
+        function type(text: string): void {
+            pane("EditorPane").insert(text);
+        }
+
+        // How often the TextEdit reported its text, from the first call of this.
+        function textSignals(): int {
+            watched.target = pane("EditorPane").textField;
+            return shell.textReports;
+        }
+        function painted(line: int): string {
+            return JSON.stringify(pane("EditorPane").painted(line));
+        }
+
+        // Replace `count` lines of the buffer from `first` by the JSON string `text`.
+        function edit(first: int, count: int, text: string): void {
+            const editor = pane("EditorPane");
+            const field = find(editor, "QQuickTextEdit");
+            const starts = editor.lineStarts;
+            const from = first < starts.length ? starts[first] : field.length;
+            field.remove(from, first + count < starts.length ? starts[first + count] : field.length);
+            field.insert(from, JSON.parse(text));
+        }
+
+        // The same calls the pointer handlers make, at a height inside the target row.
+        function drag(from: string, to: string, ratio: real, copy: bool): void {
+            const tree = pane("StructurePane");
+            select(from, "single");
+            tree.dragDoc = window.doc;
+            tree.dragIds = window.selection.slice();
+            const index = tree.rows.findIndex(row => row.title === to);
+            tree.showRow(index);
+            const item = tree.viewOf(index).itemAt(index);
+            tree.dragTo(item.mapToItem(tree, 60, item.height * ratio));
+            tree.drop(copy);
+        }
+
+        // The Overview columns: what each shows and how far it and the board are scrolled.
+        function columns(): string {
+            const tree = pane("StructurePane");
+            return JSON.stringify({board: tree.board.contentX, width: tree.board.width,
+                content: tree.board.contentWidth, views: tree.views().map(view => ({
+                    title: tree.rows[view.head]?.title ?? "", x: view.parent.x, width: view.width,
+                    y: Math.round(view.view.contentY - view.view.originY),
+                    rows: tree.rows.slice(view.first, view.first + view.count).map(row => row.title)}))});
+        }
+
+        // Where a row is in the window, by its title and the column that holds it.
+        function rowPoint(document: string, title: string, ratio: real): var {
+            const tree = pane("StructurePane");
+            const head = tree.rows.findIndex(row => row.kind === "document" && row.title === document);
+            const index = title === document ? head
+                : tree.rows.findIndex((row, at) => at > head && row.title === title);
+            tree.showRow(index);
+            const item = tree.viewOf(index).itemAt(index);
+            return item.mapToItem(window.contentItem, 120, item.height * ratio);
+        }
+
+        function pressRow(document: string, title: string, right: bool): void {
+            const at = rowPoint(document, title, 0.5);
+            mouse.mouseClick(window.contentItem, at.x, at.y, right ? Qt.RightButton : Qt.LeftButton);
+        }
+
+        // A drag by the pointer itself, held by the column it starts in.
+        function pointerDrag(document: string, title: string, to: string, target: string, ratio: real): void {
+            const from = rowPoint(document, title, 0.5);
+            mouse.mousePress(window.contentItem, from.x, from.y);
+            mouse.mouseMove(window.contentItem, from.x + 20, from.y + 4, -1, Qt.LeftButton);
+            const end = rowPoint(to, target, ratio);
+            mouse.mouseMove(window.contentItem, end.x, end.y, -1, Qt.LeftButton);
+            mouse.mouseRelease(window.contentItem, end.x, end.y);
+        }
+
+        function wheel(document: string, x: int, y: int): void {
+            const tree = pane("StructurePane");
+            const view = tree.views().find(view => tree.rows[view.head]?.title === document);
+            mouse.mouseWheel(view, 100, 150, x, y);
+        }
+
+        function complete(text: string): string {
+            const editor = pane("EditorPane");
+            editor.insert(text);
+            editor.complete(false);
+            return JSON.stringify(editor.completions.map(item => item.label));
+        }
+
+        function accept(index: int): void {
+            pane("EditorPane").accept(index);
+        }
+
+        function replaceAll(find: string, replacement: string): void {
+            const editor = pane("EditorPane");
+            editor.findText = find;
+            editor.replaceText = replacement;
+            editor.replaceAll();
+        }
+
+        function resource(path: string): void {
+            pane("EditorPane").insertResource(path);
+        }
+
+        // What the assistant does after a provider answer, without any provider.
+        function propose(text: string): void {
+            window.assistantContext("slide", context => {
+                const assistant = pane("WorkbenchAssistant");
+                assistant.target = {doc: context.doc, start: context.start, base: context.text, title: context.title};
+                window.review(Object.assign({text}, assistant.target), () => {});
+                pane("ReviewDialog").close(true);
+            });
+        }
+
+        // A question about the selected text, then an answer as a provider would give it.
+        function askSelection(): void {
+            const dock = pane("Dock");
+            const assistant = dock.panel(dock.assistant);
+            assistant.scope = "selection";
+            assistant.requested("Rewrite", "", [], "");
+        }
+
+        function answerSelection(replacement: string): string {
+            const dock = pane("Dock");
+            const assistant = dock.panel(dock.assistant);
+            const source = assistant.target;
+            assistant.received({answer: "ok", replacement});
+            return JSON.stringify({source, proposal: assistant.proposal});
+        }
+
+        function undo(redo: bool): void {
+            window.undo(redo);
+        }
+
+        function set(name: string, value: string): void {
+            window[name] = JSON.parse(value);
+        }
+
+        function ask(text: string): void {
+            const dock = pane("Dock");
+            const assistant = dock.panel(dock.assistant);
+            assistant.turnCompleted.connect(answer => reply = answer);
+            assistant.suggestInstruction(text);
+            assistant.send();
+        }
+
+        function dockState(): var {
+            const dock = pane("Dock");
+            return {open: window.dockOpen, maximized: window.dockMaximized, kind: window.dockKind,
+                height: dock.height, header: dock.headerHeight, assistant: dock.assistant,
+                draft: dock.panel(dock.assistant)?.draft ?? "",
+                waiting: dock.panel(dock.assistant)?.waiting === true,
+                terminals: dock.terminalSessions.length,
+                selected: dock.terminals?.selected?.title ?? "",
+                pid: dock.terminals?.selected?.terminal.session.getShellPID() ?? 0};
+        }
+
+        function layoutState(): var {
+            const frame = find(window.contentItem, "PreviewPane");
+            const resources = find(window.contentItem, "ResourcePane");
+            const editor = find(window.contentItem, "EditorPane");
+            const slide = named(frame, "slideFrame");
+            return {editor: editor.visible ? editor.height : 0, resources: resources.height,
+                preview: frame.height, frameWidth: slide.width, frameHeight: slide.height,
+                areaWidth: slide.parent.width, areaHeight: slide.parent.height, ratio: slide.ratio,
+                // Room left above the slide and under its controls.
+                above: slide.mapToItem(slide.parent.parent, 0, 0).y,
+                below: slide.parent.parent.height - named(frame, "slideControls").y
+                    - named(frame, "slideControls").height,
+                // Slide, then its controls, then Resources, from the top down.
+                slideBottom: slide.mapToItem(window.contentItem, 0, slide.height).y,
+                controlsTop: named(frame, "slideControls").mapToItem(window.contentItem, 0, 0).y,
+                resourcesTop: resources.mapToItem(window.contentItem, 0, 0).y};
+        }
+
+        function compose(text: string): void {
+            const dock = pane("Dock");
+            dock.panel(dock.assistant).suggestInstruction(text);
+        }
+
+        function newAssistant(): void { pane("Dock").newAssistant(); }
+        function newTerminal(): void { pane("Dock").newTerminal(); }
+        function showAssistant(key: int): void { pane("Dock").show("assistant", key); }
+        function showTerminal(index: int): void {
+            const dock = pane("Dock");
+            dock.show("terminal", dock.terminalSessions[index]);
+        }
+        function showLog(): void { pane("Dock").show("log"); }
+        function closeAssistant(key: int): void { pane("Dock").closeAssistant(key); }
+        function closeTerminal(index: int): void {
+            const dock = pane("Dock");
+            dock.terminals.close(dock.terminalSessions[index]);
+        }
+        function toggleDock(): void { window.toggleDock(); }
+        function maximizeDock(value: bool): void { window.maximizeDock(value); }
+        function shellText(text: string): void { pane("Dock").terminals.selected.terminal.session.sendText(text); }
+
+        function grab(path: string): void {
+            window.contentItem.children.find(item => item.objectName === "surface").grabToImage(result => result.saveToFile(path));
+        }
+    }
+}

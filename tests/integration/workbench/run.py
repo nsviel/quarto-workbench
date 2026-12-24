@@ -1,0 +1,1935 @@
+#!/usr/bin/env python3
+"""Drive the real Workbench window offscreen on a synthetic course.
+
+Needs q2, chromium and Quickshell. Everything (configuration copy, XDG directories, course) lives in
+a temporary directory. Pass a directory as first argument to keep screenshots of the window there,
+and --plugins DIR to load a built workbench-plugin (syntax highlighting).
+"""
+
+import argparse
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+
+CONFIG = Path(__file__).resolve().parents[3]
+
+DECK = """---
+pagetitle: Test
+format: revealjs
+---
+
+## Welcome
+
+<!-- BLOC: Intro -->
+
+## Alpha
+
+first text
+
+## Beta {.center}
+
+![](content/image/pixel.png)
+
+<!-- /BLOC -->
+
+<!-- BLOC: Second -->
+
+## Gamma
+
+third
+
+## {.center}
+
+[Untitled slide]{.fragment}
+
+<!-- /BLOC -->
+"""
+
+
+def png(path):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = (b"\0" + b"\x3a\x9d\xe9" * 64) * 36
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 36, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+class Session:
+    def __init__(self, directory, plugins):
+        self.directory = directory
+        config = directory / "config"
+        config.mkdir()
+        shutil.copy(Path(__file__).with_name("shell.qml"), config / "shell.qml")
+        # Linked, not copied: the workers resolve the repository libraries from their real location.
+        (config / "src").symlink_to(CONFIG / "src")
+        course = directory / "courses/Synthetic"
+        for name in ("CM1", "CM2"):
+            lecture = course / "CM" / name
+            (lecture / "content/image").mkdir(parents=True)
+            (lecture / "_quarto.yml").write_text("project:\n  type: default\n  output-dir: dist\n")
+            (lecture / "index.qmd").write_text(DECK if name == "CM1" else "---\nformat: revealjs\n---\n\n## Delta\n\nd\n")
+        png(course / "CM/CM1/content/image/pixel.png")
+        (course / "CM/CM1/content/image/drawing.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><path d="M0 0L200 100" '
+            'stroke="black" stroke-width="4"/></svg>')
+        (course / "CM/CM1/content/data.csv").write_text("a,b\n1,2\n")
+        (course / "CM/CM1/content/dot.gif").write_bytes(
+            b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x00\x00\x00\x00\x00"
+            b",\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
+        (course / "CM/CM1/content/notes.pdf").write_bytes(
+            b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj "
+            b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj trailer<</Root 1 0 R>>\n%%EOF\n")
+        self.first = course / "CM/CM1/index.qmd"
+        self.second = course / "CM/CM2/index.qmd"
+        runtime = directory / "run"
+        runtime.mkdir(mode=0o700)
+        # An empty home: no provider login, so a question never leaves the machine.
+        (directory / "home").mkdir(mode=0o700)
+        (directory / "home/.zshrc").write_text("")
+        self.env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
+                        HOME=str(directory / "home"),
+                        XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(directory / "xdg/config"),
+                        XDG_STATE_HOME=str(directory / "xdg/state"), XDG_DATA_HOME=str(directory / "xdg/data"), XDG_CACHE_HOME=str(directory / "xdg/cache"))
+        for name in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"):
+            self.env.pop(name, None)
+        if plugins:
+            self.env["QML_IMPORT_PATH"] = plugins
+        self.path = str(config / "shell.qml")
+        self.log = (directory / "quickshell.log").open("w")
+        self.course = course
+        self.start()
+
+    def start(self):
+        self.process = subprocess.Popen(["qs", "-p", self.path], env=self.env, stdout=self.log, stderr=self.log)
+
+    def restart(self):
+        self.process.terminate()
+        self.process.wait(10)
+        time.sleep(1)
+        self.start()
+
+    def call(self, function, *arguments):
+        result = subprocess.run(["qs", "-p", self.path, "ipc", "call", "test", function, *map(str, arguments)],
+                                env=self.env, capture_output=True, text=True, timeout=10)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
+        return result.stdout
+
+    def state(self):
+        return json.loads(self.call("state"))
+
+    def wait(self, condition, what, timeout=40):
+        end = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < end:
+            if self.process.poll() is not None:
+                break
+            try:
+                last = self.state()
+                if condition(last):
+                    return last
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired):
+                pass
+            time.sleep(0.2)
+        summary = {key: value for key, value in (last or {}).items() if key != "tree"}
+        raise AssertionError(f"timeout: {what}\n{json.dumps(summary, ensure_ascii=False)}\n"
+                             + (self.directory / "quickshell.log").read_text()[-3000:])
+
+    def close(self):
+        self.process.terminate()
+        try:
+            self.process.wait(10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+        self.log.close()
+        # The backend sees the closed pipe and stops its browser.
+        end = time.monotonic() + 15
+        while time.monotonic() < end and self.leftovers():
+            time.sleep(0.2)
+        assert not self.leftovers(), f"processes left behind: {self.leftovers()}"
+
+    def leftovers(self):
+        found = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit() or int(entry.name) == os.getpid():
+                continue
+            try:
+                line = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            if str(self.directory).encode() in line:
+                found.append(int(entry.name))
+        return found
+
+
+def titles(state):
+    return [row[1] for row in state["rows"] if row[0] in ("slide", "block")]
+
+
+def scenario(session, shots):
+    def shot(name):
+        if shots:
+            time.sleep(0.8)
+            session.call("grab", shots / f"{name}.png")
+            time.sleep(0.4)
+
+    original = session.first.read_text()
+    # Nothing is opened until a folder is chosen.
+    time.sleep(2)
+    state = session.wait(lambda s: True, "empty window")
+    assert not state["rows"] and not state["doc"], state["rows"]
+    shot("0-empty")
+    session.call("pickFolder")
+    shot("0-picker")
+    session.call("key", "16777216")      # Escape closes the picker.
+    session.call("openFolder", session.course)
+    state = session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 4, "first render and thumbnails")
+    assert titles(state) == ["Welcome", "Intro", "Alpha", "Beta", "Second", "Gamma", "Untitled slide"], titles(state)
+    kinds = [(row[0], row[1]) for row in state["rows"]]
+    assert kinds[kinds.index(("cover", "Cover")) + 1] == ("slide", "Welcome"), kinds
+    assert state["editor"] == "## Welcome\n", repr(state["editor"])
+    assert not state["notice"], state["notice"]
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    shot("1-open")
+    # The header names the folder by its two last levels and opens the picker.
+    label = json.loads(session.call("nameState", "folderLabel"))["text"]
+    assert label == f"{session.course.parent.name} / {session.course.name}", label
+    assert session.call("click", f"{session.course}\nCtrl+O").strip() == "true", "folder button"
+    end = time.monotonic() + 10
+    while session.call("picker").strip() == "null":
+        assert time.monotonic() < end, "picker from the header"
+        time.sleep(0.2)
+    session.call("key", 0x01000000)     # Qt.Key_Escape
+    while session.call("picker").strip() != "null":
+        assert time.monotonic() < end, "picker closed"
+        time.sleep(0.2)
+
+    # Typing is saved, rendered and undone.
+    session.call("type", "typed ")
+    assert json.loads(session.call("status"))["render"] in ("Outdated", "Rendering"), session.call("status")
+    state = session.wait(lambda s: not s["dirty"] and not s["inFlight"]
+                         and "typed ## Alpha" in session.first.read_text(), "autosave")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original and s["editor"].startswith("## Alpha"),
+                 "undo of typing")
+
+    # A structural edit, then its undo, byte for byte.
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "selection")
+    session.call("shift", "1")
+    state = session.wait(lambda s: titles(s)[2:4] == ["Beta", "Alpha"], "move down")
+    assert session.first.read_text().index("## Beta") < session.first.read_text().index("## Alpha")
+    shot("2-moved")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original, "undo of the move")
+
+    # A block moves into another lecture with the image it needs.
+    session.call("select", "Intro", "single")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro -->"), "block selection")
+    session.call("operate", "move", json.dumps({"dstDoc": str(session.second), "target": "doc", "where": "after"}))
+    session.wait(lambda s: s["doc"] == str(session.second) and "Alpha" in titles(s), "cross-lecture move")
+    assert "## Alpha" in session.second.read_text() and "## Alpha" not in session.first.read_text()
+    assert (session.second.parent / "content/image/pixel.png").is_file()
+    state = session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 3, "render of the destination")
+    shot("3-transferred")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original and "Alpha" not in session.second.read_text(),
+                 "undo of the transfer")
+
+    # Drag and drop, within a lecture and as a copy.
+    session.call("select", "CM1", "single")
+    session.wait(lambda s: s["doc"] == str(session.first), "back to the first lecture")
+    session.call("drag", "Gamma", "Alpha", "0.2", "false")
+    session.wait(lambda s: titles(s)[1:4] == ["Intro", "Gamma", "Alpha"], "drag before a slide")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original, "undo of the drag")
+    session.call("drag", "Alpha", "Gamma", "0.8", "true")
+    session.wait(lambda s: titles(s).count("Alpha") == 2, "copy by drag")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original, "undo of the copy")
+
+    # Completion, search and replace, resource insertion.
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "selection")
+    assert "vgap" not in session.call("complete", "{{< vid")
+    session.call("accept", "0")
+    session.wait(lambda s: "{{< video >}}" in s["editor"], "shortcode completion")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original and s["editor"].startswith("## Alpha"), "undo")
+    session.call("replaceAll", "first", "second")
+    session.wait(lambda s: "second text" in session.first.read_text(), "replace all")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original and s["editor"].startswith("## Alpha"), "undo")
+    session.call("resource", session.first.parent / "content/image/pixel.png")
+    session.wait(lambda s: "![](content/image/pixel.png){width=100%}## Alpha" in session.first.read_text(), "resource markup")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original and s["editor"].startswith("## Alpha"), "undo")
+
+    # A reviewed proposal replaces the slide and can be undone.
+    session.call("propose", "## Alpha\n\nrewritten\n")
+    session.wait(lambda s: "rewritten" in session.first.read_text() and "rewritten" in s["editor"], "proposal")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original, "undo of the proposal")
+
+    # A slide inserted above from outside does not move the selection to another slide.
+    session.call("select", "Gamma", "single")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "selection")
+    session.first.write_text(original.replace("## Welcome", "## Welcome\n\n## Inserted"))
+    session.wait(lambda s: "Inserted" in titles(s) and s["editor"].startswith("## Gamma"), "selection followed")
+    session.first.write_text(original)
+    session.wait(lambda s: "Inserted" not in titles(s) and s["editor"].startswith("## Gamma"), "followed back")
+
+    # The question reaches the isolated assistant worker, which stops for lack of a login.
+    session.call("ask", "shorten this slide")
+    state = session.wait(lambda s: s["reply"], "assistant reply", 60)
+    assert any(word in state["reply"] for word in ("authentication", "login", "missing")), state["reply"]
+    assert session.first.read_text() == original
+
+    pointer(session, shot)
+    dock(session, shot)
+
+    # A change made elsewhere is picked up, and a compile error opens the log.
+    session.first.write_text(original.replace("third", "changed outside"))
+    session.call("select", "CM1", "single")
+    session.wait(lambda s: s["doc"] == str(session.first) and "changed outside" in s["editor"], "external change")
+    # From a folded dock on another tab: the log comes forward and the sessions stay.
+    session.call("showAssistant", "1")
+    session.call("toggleDock")
+    before = session.wait(lambda s: not s["dock"]["open"], "folded dock")["dock"]
+    session.first.write_text("---\nformat: [revealjs\n---\n\n## Broken\n")
+    state = session.wait(lambda s: s["render"] == "error" and s["dock"]["kind"] == "log", "compile error")
+    assert state["thumbs"] >= 5, "the last thumbnails stay after an error"
+    status = json.loads(session.call("status"))
+    assert status["render"] == "Error" and status["notice"].startswith("Render failed"), status
+    assert state["dock"]["open"] and state["dock"]["terminals"] == before["terminals"], state["dock"]
+    shot("4-error")
+    session.first.write_text(original)
+    session.wait(lambda s: s["render"] == "ok", "recovery")
+    # The toolbar: Overview keeps the structure alone, Edit brings the layout back as it was.
+    def press(label):
+        assert session.call("click", label).strip() == "true", label
+        time.sleep(0.5)
+        return json.loads(session.call("widths")), json.loads(session.call("status"))
+
+    edit_widths = press("Edit")[0]
+    assert press("Overview (Ctrl+Shift+O)")[0] != edit_widths
+    assert session.call("click", "Structure").strip() == "true"
+    shot("5-overview")
+    assert press("Edit")[0] == edit_widths
+    assert press("Structure")[0] != edit_widths
+    assert press("Structure")[0] == edit_widths
+
+    # The window comes back where it was left: selection, layout, folds and active tab.
+    session.call("set", "overview", "false")
+    session.call("select", "Gamma", "single")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "last selection")
+    session.call("showTerminal", "0")
+    session.call("set", "dockHeight", "300")
+    session.call("set", "resourcesOpen", "false")
+    session.call("set", "structureShare", "0.25")
+    session.call("set", "implementationShare", "0.4")
+    time.sleep(1.5)
+    kept = json.loads(session.call("widths"))
+    session.restart()
+    state = session.wait(lambda s: s["editor"].startswith("## Gamma") and s["doc"] == str(session.first)
+                         and s["dock"]["terminals"] == 1, "restored session")
+    assert state["dock"]["kind"] == "terminal" and state["dock"]["open"] and not state["dock"]["maximized"], state["dock"]
+    assert abs(state["dock"]["height"] - 300) <= 1, state["dock"]
+    assert json.loads(session.call("widths")) == kept, (kept, session.call("widths"))
+    assert state["layout"]["resources"] < 60 < state["layout"]["preview"], state["layout"]
+    shot("7-restored")
+
+    # Folded and on the log, then maximised: both come back too.
+    for expected, actions in (("folded", [("showLog",), ("toggleDock",), ("set", "previewOpen", "false")]),
+                              ("maximized", [("maximizeDock", "true")]),
+                              ("shared", [("set", "resourcesOpen", "true"),
+                                          ("set", "previewOpen", "true"), ("set", "resourceShare", "0.5")])):
+        for action in actions:
+            session.call(*action)
+        time.sleep(1.5)
+        session.restart()
+        state = session.wait(lambda s: s["editor"].startswith("## Gamma"), f"restored {expected} dock")
+        assert state["dock"]["kind"] == "log" and not state["dock"]["terminals"], state["dock"]
+        if expected == "folded":
+            assert not state["dock"]["open"] and state["dock"]["height"] == state["dock"]["header"], state["dock"]
+            assert state["layout"]["preview"] < 60 and state["layout"]["resources"] < 60, state["layout"]
+            shot("8-folded")
+        elif expected == "maximized":
+            assert state["dock"]["maximized"] and not state["layout"]["editor"], (state["dock"], state["layout"])
+        else:
+            layout = state["layout"]
+            assert abs(layout["resources"] - layout["preview"]) <= 12, layout
+            shot("16-restored-shared")
+    assert session.first.read_text() == original
+
+
+def fits(layout):
+    """The slide frame keeps its ratio and touches the area on one side."""
+    width, height = layout["frameWidth"], layout["frameHeight"]
+    assert abs(width / height - layout["ratio"]) < 0.02, layout
+    assert layout["areaWidth"] - width <= 2 or layout["areaHeight"] - height <= 2, layout
+
+
+def bar(session, click):
+    """The bar under the slide: render state, place in the presentation, playback."""
+    status = lambda: json.loads(session.call("status"))
+
+    def shown(number, editor, what):
+        session.wait(lambda s: status()["number"] == number and s["editor"].startswith(editor), what, 15)
+
+    session.call("select", "Welcome", "single")
+    shown("1 / 5", "## Welcome", "first slide")
+    assert status()["render"] == "Up to date", status()
+    click("Previous slide")
+    time.sleep(0.3)
+    shown("1 / 5", "## Welcome", "nothing before the first slide")
+    click("Next slide")
+    shown("2 / 5", "## Alpha", "next slide, into a block")
+    click("Next slide")
+    shown("3 / 5", "## Beta", "next slide")
+    # The states of a slide come before its neighbour, and are entered from their end going back.
+    session.call("fakeStates", "3")
+    click("Next slide")
+    shown("4 / 5", "## Beta", "second state")
+    assert status()["step"] == 1, status()
+    click("Next slide")
+    click("Next slide")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "past the last state", 15)
+    click("Previous slide")
+    session.wait(lambda s: s["editor"].startswith("## Beta") and status()["step"] == 2,
+                 "back into the last state", 15)
+    session.call("showAssistant", "1")
+    click("renderState")
+    session.wait(lambda s: s["dock"]["kind"] == "log", "render log from the state", 15)
+    session.call("select", "Gamma", "single")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "selection")
+
+
+def pointer(session, shot):
+    """The same layout, driven with the mouse."""
+    def click(label):
+        assert session.call("click", label).strip() == "true", label
+
+    def when(condition, what):
+        return session.wait(condition, what, 15)
+
+    widths = lambda: json.loads(session.call("widths"))
+    before = widths()
+    # Structure, representation and implementation start at 20, 43 and 37 % of the window.
+    for name, share in (("tree", 0.2), ("representation", 0.43), ("implementation", 0.37)):
+        assert abs(before[name] / before["window"] - share) <= 0.03, before
+    layout = session.state()["layout"]
+    fits(layout)
+    assert layout["frameWidth"] >= before["representation"] - 4, (before, layout)
+    assert 0 <= layout["controlsTop"] - layout["slideBottom"] <= 8, layout
+    assert layout["controlsTop"] < layout["resourcesTop"], layout
+    bar(session, click)
+    # The column splitters, then the one of the dock and the one of the representation column.
+    session.call("dragSplitter", "0", "60", "0")
+    time.sleep(0.3)
+    assert abs(widths()["tree"] - before["tree"] - 60) <= 6, (before, widths())
+    state = session.state()
+    order = session.call("dragSplitter", "4", "0", "-80")
+    time.sleep(0.3)
+    moved = session.state()
+    assert abs(moved["dock"]["height"] - state["dock"]["height"] - 80) <= 8, (state["dock"], moved["dock"], order)
+    before = widths()
+    session.call("dragSplitter", "3", "-60", "0")
+    time.sleep(0.3)
+    assert widths()["implementation"] - before["implementation"] >= 50, (before, widths())
+    assert abs(widths()["tree"] - before["tree"]) <= 1, (before, widths())
+    state = session.state()
+    session.call("dragSplitter", "1", "0", "-50")
+    time.sleep(0.3)
+    assert session.state()["layout"]["resources"] - state["layout"]["resources"] >= 40, session.state()["layout"]
+
+    # The divider of Resources, then its tree and its viewer.
+    look = lambda: json.loads(session.call("resources"))
+
+    def seen(condition, what):
+        end = time.monotonic() + 15
+        while not condition(look()):
+            assert time.monotonic() < end, (what, look())
+            time.sleep(0.2)
+        return look()
+
+    before = look()
+    session.call("dragSplitter", "2", "30", "0")
+    seen(lambda r: abs(r["tree"] - before["tree"] - 30) <= 6 and r["split"] > before["split"], "divider")
+    click("pixel.png")
+    seen(lambda r: r["shown"] and r["details"].startswith("64 × 36 · PNG · "), "image and its metadata")
+    shot("11-resource")
+    session.call("resourceKey", str(0x01000013))  # Up
+    seen(lambda r: r["shown"] and r["details"].startswith("200 × 100 · SVG · "), "next image with the arrows")
+    shot("12-drawing")
+    click("data.csv")
+    seen(lambda r: r["textual"] and r["details"].startswith("CSV · "), "text file")
+    shot("13-text")
+
+    # Dragging writes the markup, from the viewer as from the tree.
+    original = session.first.read_text()
+    click("pixel.png")
+    for source, what in (("", "viewer"), ("drawing.svg", "tree")):
+        session.call("dragToEditor", source)
+        link = "content/image/" + (source or "pixel.png")
+        session.wait(lambda s: f"![]({link}){{width=100%}}" in session.first.read_text(), f"drag from the {what}", 15)
+        click("Undo (Ctrl+Z)")
+        session.wait(lambda s: session.first.read_text() == original, f"undo of the {what} drag")
+
+    session.call("rightClick", "pixel.png")
+    time.sleep(0.4)
+    assert session.call("pick", "Insert in the editor").strip() == "true", "resource menu"
+    session.wait(lambda s: session.first.read_text().count("![](content/image/pixel.png)") == 2, "menu insert", 15)
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original, "undo of the menu insert")
+
+    for name, expected in (("dot.gif", "1 × 1 · GIF · "), ("notes.pdf", "PDF · ")):
+        click(name)
+        seen(lambda r: r["shown"] and r["details"].startswith(expected), name)
+    shot("14-pdf")
+
+    # Renaming and trashing are the operations of Files.
+    content = session.first.parent / "content"
+    session.call("rightClick", "data.csv")
+    time.sleep(0.4)
+    assert session.call("pick", "Rename").strip() == "true", "rename entry"
+    time.sleep(0.3)
+    assert session.call("accept_field", "table.csv").strip() == "true", "no name field"
+    session.wait(lambda s: (content / "table.csv").is_file() and not (content / "data.csv").exists(), "rename", 15)
+    time.sleep(0.5)
+    session.call("rightClick", "table.csv")
+    time.sleep(0.4)
+    assert session.call("pick", "Trash").strip() == "true", "trash entry"
+    session.wait(lambda s: not (content / "table.csv").exists(), "trash", 15)
+
+    # Headers fold their panes.
+    click("Resources")
+    when(lambda s: s["layout"]["resources"] < 60, "resources folded")
+    click("Slide")
+    when(lambda s: s["layout"]["preview"] < 60, "preview folded")
+    click("Resources")
+    click("Slide")
+    when(lambda s: s["layout"]["resources"] > 60 and s["layout"]["preview"] > 60, "both unfolded")
+
+    # Dock header: fold, unfold by a tab, maximise, log.
+    click("Fold (Ctrl+`)")
+    when(lambda s: not s["dock"]["open"], "folded by its button")
+    click("Assistant 1")
+    when(lambda s: s["dock"]["open"] and s["dock"]["kind"] == "assistant", "unfolded by a tab")
+    click("Expand")
+    when(lambda s: s["dock"]["maximized"], "maximised by its button")
+    click("Collapse")
+    when(lambda s: not s["dock"]["maximized"], "restored by its button")
+    click("Render log")
+    when(lambda s: s["dock"]["kind"] == "log", "log tab")
+
+    # The + menu, then closing what it made.
+    click("New session")
+    time.sleep(0.4)
+    assert session.call("pick", "New assistant").strip() == "true"
+    when(lambda s: s["dock"]["kind"] == "assistant" and s["dock"]["assistant"] == 2, "new assistant from the menu")
+    click("New session")
+    time.sleep(0.4)
+    assert session.call("pick", "New terminal").strip() == "true"
+    when(lambda s: s["dock"]["kind"] == "terminal" and s["dock"]["terminals"] == 1, "new terminal from the menu")
+    title = session.state()["dock"]["selected"]
+    click("Rename " + title)
+    time.sleep(0.3)
+    assert session.call("accept_field", "build").strip() == "true", "no rename field"
+    when(lambda s: s["dock"]["selected"] == "build", "terminal renamed in its tab")
+    title = "build"
+    click("Close " + title)
+    when(lambda s: s["dock"]["terminals"] == 0, "terminal closed by its button")
+    click("Close Assistant 2")
+    when(lambda s: s["dock"]["assistant"] == 1, "assistant closed by its button")
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def dock(session, shot):
+    """Sessions survive tabs, folding and maximising."""
+    # Two conversations, each with its own unsent text.
+    session.call("compose", "kept in the first")
+    session.call("newAssistant")
+    state = session.wait(lambda s: s["dock"]["assistant"] == 3, "second assistant")
+    assert state["dock"]["draft"] == "", state["dock"]
+    session.call("compose", "second")
+
+    # Two shells in the folder of the document.
+    marker = session.directory / "shell-marker"
+    session.call("newTerminal")
+    first = session.wait(lambda s: s["dock"]["terminals"] == 1 and s["dock"]["pid"] > 0, "terminal", 20)["dock"]
+    session.call("newTerminal")
+    second = session.wait(lambda s: s["dock"]["terminals"] == 2 and s["dock"]["pid"] not in (0, first["pid"]),
+                          "second terminal", 20)["dock"]
+    session.call("showTerminal", "0")
+    session.call("shellText", f"cd . && pwd > {marker}\n")
+    session.wait(lambda s: marker.is_file() and marker.read_text().strip() == str(session.first.parent),
+                 "shell folder", 20)
+    shot("6-terminal")
+
+    session.call("showLog")
+    session.call("toggleDock")
+    state = session.wait(lambda s: not s["dock"]["open"], "folded")
+    assert state["dock"]["height"] == state["dock"]["header"], state["dock"]
+    assert state["layout"]["editor"] > 400, state["layout"]
+    session.call("toggleDock")
+    session.call("maximizeDock", "true")
+    state = session.wait(lambda s: s["dock"]["maximized"], "maximised")
+    assert not state["layout"]["editor"] and state["dock"]["height"] > 600, (state["dock"], state["layout"])
+    session.call("showTerminal", "0")
+    state = session.wait(lambda s: s["dock"]["pid"] == first["pid"], "same shell")
+    assert alive(first["pid"]) and alive(second["pid"])
+    marker.unlink()
+    session.call("shellText", f"echo again > {marker}\n")
+    session.wait(lambda s: marker.is_file(), "shell still answers", 20)
+    session.call("maximizeDock", "false")
+
+    for key, draft in (("1", "kept in the first"), ("3", "second")):
+        session.call("showAssistant", key)
+        session.wait(lambda s: s["dock"]["draft"] == draft, f"draft of assistant {key}")
+
+    # The preview takes the room it is given.
+    state = session.state()
+    fits(state["layout"])
+    session.call("set", "resourcesOpen", "false")
+    taller = session.wait(lambda s: s["layout"]["preview"] > state["layout"]["preview"], "taller preview")
+    fits(taller["layout"])
+    assert taller["layout"]["above"] > 20, taller["layout"]
+    assert abs(taller["layout"]["above"] - taller["layout"]["below"]) <= 2, taller["layout"]
+    shot("17-centred")
+    session.call("set", "resourcesOpen", "true")
+    session.call("set", "implementationShare", "0.55")
+    time.sleep(0.3)
+    fits(session.state()["layout"])
+
+    # Columns as narrow as in a tiled window: the dock and the preview stay usable.
+    for name, structure, editor in (("9-narrow", "0.3", "0.3"), ("10-narrowest", "0.5", "0.2")):
+        session.call("set", "structureShare", structure)
+        session.call("set", "implementationShare", editor)
+        session.call("showAssistant", "1")
+        time.sleep(0.5)
+        status = json.loads(session.call("status"))
+        for (_, end), (start, _) in zip(status["parts"], status["parts"][1:]):
+            assert start >= end - 0.5, status
+        assert status["parts"][-1][1] <= status["width"] + 0.5, status
+        shot(name)
+    session.call("set", "structureShare", "0.2")
+    session.call("set", "implementationShare", "0.37")
+
+    # Closing a session leaves the others.
+    session.call("closeAssistant", "3")
+    session.call("closeTerminal", "1")
+    session.wait(lambda s: s["dock"]["terminals"] == 1 and s["dock"]["assistant"] == 1
+                 and s["dock"]["draft"] == "kept in the first", "closed sessions")
+    assert alive(first["pid"])
+
+
+def arrows_scenario(session):
+    """The arrows browse the slides while the pointer is over the panel, and only then."""
+    keyboard = lambda: session.call("hasKeyboard", "PreviewPane").strip() == "true"
+
+    def on(title):
+        session.wait(lambda s: s["editor"].startswith("## " + title), title, 15)
+
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    session.call("select", "Alpha", "single")
+    on("Alpha")
+    session.call("hover", "slideFrame")
+    assert keyboard()
+    session.call("key", 0x01000012)     # Qt.Key_Left
+    on("Welcome")
+    session.call("key", 0x01000014)     # Qt.Key_Right
+    on("Alpha")
+    # ↑ and ↓ move in the structure from there.
+    session.call("key", 0x01000015)     # Qt.Key_Down
+    on("Beta")
+    session.call("key", 0x01000013)     # Qt.Key_Up
+    on("Alpha")
+    session.call("hover", "notice")
+    assert not keyboard(), "the keyboard stays on the slide once the pointer left"
+
+    # On a slide of the structure, ← and → browse as over Slide.
+    session.call("focusTree")
+    session.call("key", 0x01000014)
+    on("Beta")
+    session.call("key", 0x01000012)
+    on("Alpha")
+
+
+def hide_scenario(session):
+    """Hide slide comments the whole slide out, the deck drops it, Show slide gives the source back."""
+    commented = lambda: session.call("commented").strip() == "true"
+
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    source = session.first.read_text()
+    assert not commented()
+    session.call("operate", "hide", "{}")
+    session.wait(lambda s: s["editor"].startswith("<!--\n## Alpha") and s["render"] == "ok", "hidden slide", 30)
+    assert commented() and "<!--\n## Alpha\n\nfirst text\n-->\n" in session.first.read_text()
+    session.call("operate", "hide", "{}")
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n" and s["render"] == "ok", "shown slide", 30)
+    assert not commented() and session.first.read_text() == source
+
+
+def titles_scenario(session, shots=None):
+    """A slide is named in place, in the bar of the source or in the structure, by the same comment."""
+    bare = "## Alpha\n\nfirst text\n"
+    escape, enter, f2 = 0x01000000, 0x01000004, 0x01000031
+
+    def field(name):
+        return json.loads(session.call("nameState", name))
+
+    def titled(title):
+        session.wait(lambda s: s["editor"].startswith(f"## Alpha\n<!-- title: {title} -->\n")
+                     and s["render"] == "ok", title, 30)
+        assert session.call("rowTitle").strip() == title, session.call("rowTitle")
+        end = time.monotonic() + 5
+        while field("slideName")["text"] != title:
+            assert time.monotonic() < end, field("slideName")
+            time.sleep(0.1)
+
+    def typed(text):
+        for character in text:
+            session.call("key", ord(character.upper()))
+
+    def grab(name):
+        if shots:
+            session.call("grab", shots / f"{name}.png")
+            time.sleep(1)
+
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    session.call("click", "Alpha")
+    session.wait(lambda s: s["editor"] == bare, "slide source")
+    source = session.first.read_text()
+    assert field("slideName")["text"] == "Alpha" and not field("rowName")["visible"]
+    grab("titles-bar")
+
+    # In the bar: a click, the keys, Enter.
+    session.call("clickName", "renameSlide")
+    time.sleep(0.3)
+    assert field("slideNameField")["editing"], field("slideName")
+    typed("one")
+    session.call("key", enter)
+    titled("one")
+
+    # Escape gives the name back.
+    session.call("clickName", "renameSlide")
+    time.sleep(0.3)
+    typed("lost")
+    session.call("key", escape)
+    time.sleep(0.5)
+    assert not field("slideNameField")["visible"] and field("slideName")["text"] == "one"
+    assert "<!-- title: one -->" in session.first.read_text()
+
+    # In the structure: F2 puts the field on the row; leaving it renames.
+    session.call("click", "Gamma")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "another slide")
+    session.call("click", "one")
+    titled("one")
+    time.sleep(0.6)     # not a double click
+    session.call("key", f2)
+    time.sleep(0.3)
+    assert field("rowName")["editing"], field("rowName")
+    typed("two")
+    grab("titles-row")
+    session.call("click", "Gamma")
+    session.wait(lambda s: "<!-- title: two -->" in session.first.read_text(), "renamed on leaving", 15)
+    session.wait(lambda s: s["editor"].startswith("## Gamma") and field("slideName")["text"] == "Gamma",
+                 "the other slide stays selected", 15)
+
+    # The menu, and an empty name.
+    session.call("click", "two")
+    titled("two")
+    time.sleep(0.6)
+    session.call("click", "two")     # the name of the row already selected
+    time.sleep(0.3)
+    assert field("rowName")["editing"], "click on the selected name"
+    session.call("key", escape)
+    time.sleep(0.3)
+    assert not field("rowName")["visible"]
+    session.call("rightClick", "two")
+    time.sleep(0.4)
+    assert session.call("pick", "Rename").strip() == "true", "rename entry"
+    time.sleep(0.3)
+    assert session.call("accept_field", "").strip() == "true", "emptied name"
+    session.wait(lambda s: s["editor"] == bare, "title removed", 15)
+    assert session.first.read_text() == source and session.call("rowTitle").strip() == "Alpha"
+
+
+def room_scenario(session, shots=None):
+    """Three blank lines to write in after each slide, in the file only once written in."""
+    def state():
+        return json.loads(session.call("editorState"))
+
+    def written(expected, what):
+        session.wait(lambda s: session.first.read_text() == expected and not s["dirty"] and not s["inFlight"], what)
+
+    def grab(name):
+        if shots:
+            time.sleep(0.8)
+            session.call("grab", shots / f"{name}.png")
+            time.sleep(1)
+
+    bare = "## Alpha\n\nfirst text"
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"] == bare + "\n", "slide source")
+    source = session.first.read_text()
+    now = state()
+    assert now["raw"] == bare + "\n\n\n" and now["text"] == bare, now
+    time.sleep(1)
+    assert not session.state()["dirty"] and session.first.read_text() == source
+    grab("room-slide")
+
+    # The last of the three lines: it is written with the two above, the file's own gap stays.
+    session.call("focusEditor")
+    session.call("cursor", len(bare) + 3)
+    session.call("key", ord("Z"))
+    written(source.replace("first text\n", "first text\n\n\nz\n"), "written in the room")
+    assert state()["raw"] == bare + "\n\n\nz\n\n\n" and state()["cursor"] == len(bare) + 4, state()
+    session.call("key", 0x01000003)     # Backspace
+    written(source, "emptied again")
+
+    # Several slides: each has its room, and what is added stays apart from the next one.
+    session.call("select", "CM1", "single")
+    session.wait(lambda s: s["editor"] == source, "document source")
+    now = state()
+    assert now["raw"].count("first text\n\n\n\n## Beta") == 1 and now["text"] == source[:-1], now
+    grab("room-document")
+    session.call("focusEditor")
+    at = now["raw"].index("first text") + len("first text\n")
+    session.call("cursor", at)
+    session.call("key", ord("Y"))
+    written(source.replace("first text\n", "first text\ny\n"), "written under the slide")
+    session.call("replaceAll", "y", "x")
+    written(source.replace("first text\n", "first text\nx\n"), "replaced")
+
+
+def selection_scenario(session):
+    """Alt+Shift+arrows grow and shrink the selection, past the lines shown; then act on it."""
+    def state():
+        return json.loads(session.call("editorState"))
+
+    def selected():
+        return state()["selected"]
+
+    def press(key, expected, modifiers=ALT | SHIFT):
+        session.call("keyWith", key, modifiers)
+        end = time.monotonic() + 10
+        while selected() != expected:
+            assert time.monotonic() < end, (selected(), expected, state())
+            time.sleep(0.1)
+
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    session.call("select", "Alpha", "single")
+    slide = "## Alpha\n\nfirst **bold text** here"
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    session.call("focusEditor")
+    session.call("edit", 0, 1000, json.dumps("## Alpha\n\nfirst **bold text** here"))
+    session.wait(lambda s: not s["dirty"] and not s["inFlight"], "saved")
+    time.sleep(0.5)                     # the tokens of the new text
+    session.call("cursor", slide.index("text"))
+    levels = ["text", "bold text", "**bold text**", "first **bold text** here", slide]
+    for level in levels:
+        press(RIGHT, level)
+    for level in reversed(levels[:-1]):
+        press(LEFT, level)
+    press(LEFT, "")
+    assert state()["cursor"] == slide.index("text"), state()
+
+    # The assistant is given the selected text; its answer goes back inside the line.
+    session.call("cursor", slide.index("text"))
+    for level in levels[:3]:
+        press(RIGHT, level)
+    session.call("askSelection")
+    time.sleep(1)
+    answer = json.loads(session.call("answerSelection", "_brave_"))
+    assert answer["proposal"]["base"] == "first **bold text** here\n", answer
+    assert answer["proposal"]["text"] == "first _brave_ here\n", answer
+    session.call("focusEditor")
+
+    # Past the slide: the block is wider than what is shown, and typing just done is kept.
+    session.call("select", "Alpha", "single")
+    session.call("operate", "group", json.dumps({"value": "Part"}))
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Part"), "grouped")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "slide in the block")
+    session.call("focusEditor")
+    session.call("edit", 0, 1000, json.dumps(slide + " typed"))
+    for level in ["typed", "first **bold text** here typed", slide + " typed"]:
+        press(RIGHT, level)
+    session.call("keyWith", RIGHT, ALT | SHIFT)
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Part"), "block shown")
+    block = state()["text"].rstrip("\n")
+    assert selected() == block and slide + " typed" in session.first.read_text(), (selected(), block)
+    assert state()["block"] and state()["start"] == state()["end"], state()
+    press(LEFT, slide + " typed")
+
+    # Ctrl+D on a slide duplicates it through the structure, Delete removes a selected slide.
+    session.call("keyWith", ord("D"), CONTROL)
+    session.wait(lambda s: session.first.read_text().count("here typed") == 2, "duplicated slide")
+    session.wait(lambda s: s["editor"].startswith("## Alpha") and not s["inFlight"], "copy shown")
+    session.call("focusEditor")
+    session.call("cursor", slide.index("here"))
+    for level in ["here", "first **bold text** here typed", slide + " typed"]:
+        press(RIGHT, level)
+    session.call("key", DELETE)
+    session.wait(lambda s: session.first.read_text().count("here typed") == 1, "deleted slide")
+
+
+def margin_scenario(session, shots=None):
+    """The brackets of the margin: hover names one, a click selects it, the menu acts on it."""
+    def state():
+        return json.loads(session.call("editorState"))
+
+    def selected():
+        return state()["selected"]
+
+    def guides():
+        return {item["label"]: item for item in reversed(json.loads(session.call("structures")))}
+
+    def point(x, y, button=0):
+        return json.loads(session.call("point", x, y, button))
+
+    source = ("## Alpha\n\nfirst paragraph\nwith two lines\n\n:::: {.columns}\n::: {.column width=\"50%\"}\n"
+              "::: {.fragment}\ninside\n:::\n:::\n::::\n\n```python\nx = 1\n```")
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    session.call("focusEditor")
+    session.call("edit", 0, 1000, json.dumps(source))
+    session.wait(lambda s: not s["dirty"] and not s["inFlight"], "saved")
+    session.wait(lambda s: "fragment" in guides() and "code · python" in guides(), "guides")
+    found = guides()
+    assert "slide" not in found, "the slide shown as a whole has no bracket"
+    assert [found[name]["lane"] for name in ("columns", "column", "fragment")] == [0, 1, 2], found
+    line = found["fragment"]["height"] / 3
+
+    # Hovering a guide names it; right of the guides, the paragraph shows.
+    fragment = found["fragment"]
+    assert point(fragment["x"], fragment["y"])["hovered"] == "fragment"
+    if shots:
+        session.call("grab", shots / "margin-hover.png")
+        time.sleep(1)
+    paragraph = found["paragraph"] if found["paragraph"]["top"] < found["columns"]["top"] else None
+    assert paragraph, found
+    assert point(fragment["x"], found["columns"]["top"] - 2 * line - 2)["hovered"] == "paragraph"
+
+    # Its name, after the first line, selects it too.
+    point(fragment["x"], fragment["y"])
+    session.call("clickLabel")
+    assert selected() == "::: {.fragment}\ninside\n:::", selected()
+    session.call("keyWith", LEFT, ALT | SHIFT)
+
+    # A click selects all of it, delimiters included, without scrolling; Shrink comes back.
+    cursor = state()["cursor"]
+    before = point(found["column"]["x"], found["column"]["y"])["contentY"]
+    after = point(found["column"]["x"], found["column"]["y"], LEFT_BUTTON)["contentY"]
+    assert selected() == '::: {.column width="50%"}\n::: {.fragment}\ninside\n:::\n:::', selected()
+    assert before == after and state()["text"] == source
+    # Its lines are painted: no text is selected and the cursor has not moved.
+    now = state()
+    assert now["block"] and now["start"] == now["end"] == cursor, now
+    if shots:
+        session.call("grab", shots / "margin-block.png")
+        time.sleep(1)
+    session.call("keyWith", LEFT, ALT | SHIFT)
+    assert selected() == "" and not state()["block"] and state()["cursor"] == cursor, state()
+
+    # A second click on a selected structure leaves it, by its bracket as by its name.
+    point(found["column"]["x"], found["column"]["y"], LEFT_BUTTON)
+    assert state()["block"], state()
+    point(found["column"]["x"], found["column"]["y"], LEFT_BUTTON)
+    assert not state()["block"] and state()["cursor"] == cursor and state()["text"] == source, state()
+    point(fragment["x"], fragment["y"])
+    session.call("clickLabel")
+    assert state()["block"], state()
+    session.call("clickLabel")
+    assert not state()["block"], state()
+
+    # Ctrl+C keeps it, Escape leaves it, typing goes to the cursor, Ctrl+X takes it away.
+    point(found["fragment"]["x"], found["fragment"]["y"], LEFT_BUTTON)
+    session.call("keyWith", ord("C"), CONTROL)
+    assert state()["block"] and state()["cursor"] == cursor, state()
+    session.call("key", ESCAPE)
+    assert not state()["block"] and state()["text"] == source, state()
+    point(found["fragment"]["x"], found["fragment"]["y"], LEFT_BUTTON)
+    session.call("type", "!")
+    assert state()["text"] == source[:cursor] + "!" + source[cursor:] and not state()["block"], state()
+    session.call("key", BACKSPACE)
+    assert state()["text"] == source, state()
+    time.sleep(0.5)
+    point(guides()["fragment"]["x"], guides()["fragment"]["y"], LEFT_BUTTON)
+    session.call("clickCursor")
+    assert not state()["block"] and state()["cursor"] == cursor and state()["text"] == source, state()
+    point(guides()["fragment"]["x"], guides()["fragment"]["y"], LEFT_BUTTON)
+    session.call("keyWith", ord("X"), CONTROL)
+    assert "{.fragment}" not in state()["text"], state()
+    session.call("cursor", len(state()["text"]))
+    session.call("keyWith", ord("V"), CONTROL)
+    assert state()["text"].endswith("::: {.fragment}\ninside\n:::"), state()
+    session.call("edit", 0, 1000, json.dumps(source))
+    session.wait(lambda s: not s["dirty"] and not s["inFlight"], "restored")
+    time.sleep(0.5)
+
+    # Right click: the structure is selected and the menu offers the existing actions.
+    point(found["columns"]["x"], found["columns"]["y"], RIGHT_BUTTON)
+    assert selected().startswith(":::: {.columns}") and selected().endswith("::::"), selected()
+    if shots:
+        session.call("grab", shots / "margin-menu.png")
+        time.sleep(1)
+    session.call("key", DOWN)
+    session.call("key", DOWN)           # Duplicate
+    session.call("key", RETURN)
+    session.wait(lambda s: s["editor"].count("{.columns}") == 2, "duplicated from the menu")
+    time.sleep(0.5)
+
+    # The last entry of the menu hands the selection to the assistant.
+    session.call("focusEditor")
+    code = guides()["code · python"]
+    point(code["x"], code["y"], RIGHT_BUTTON)
+    for _ in range(4):
+        session.call("key", DOWN)
+    session.call("key", RETURN)
+    time.sleep(0.5)
+    assert session.call("assistantScope").strip() == "assistant selection", session.call("assistantScope")
+    assert selected() == "```python\nx = 1\n```", selected()
+
+    # With the block shown, its slide gets the bracket and the block none; the structure removes it.
+    session.call("focusEditor")
+    session.call("select", "Alpha", "single")
+    session.call("operate", "group", json.dumps({"value": "Part"}))
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Part"), "block shown")
+    session.wait(lambda s: "slide" in guides(), "bracket of the slide")
+    assert "bloc · Part" not in guides(), guides()
+    time.sleep(0.5)
+    slide = guides()["slide"]
+    point(slide["x"], slide["y"], LEFT_BUTTON)
+    assert selected().startswith("## Alpha"), selected()
+    session.call("key", DELETE)
+    session.wait(lambda s: "{.columns}" not in session.first.read_text(), "slide deleted")
+
+
+TAB, BACKTAB, ESCAPE, RETURN, SHIFT = 0x01000001, 0x01000002, 0x01000000, 0x01000004, 0x02000000
+HEAD = "## Alpha\n\n"
+LEFT, RIGHT, DELETE, CONTROL, ALT = 0x01000012, 0x01000014, 0x01000007, 0x04000000, 0x08000000
+DOWN, LEFT_BUTTON, RIGHT_BUTTON = 0x01000015, 1, 2
+BACKSPACE = 0x01000003
+UP, KEY_D, KEY_X, KEY_Z = 0x01000013, 0x44, 0x58, 0x5a
+
+
+def snippets_scenario(session):
+    """Every snippet of the file, typed and expanded with real Tab keys, then its fields and undo."""
+    definitions = json.loads((CONFIG / "src/workbench/snippets.json").read_text())
+    by_prefix = {item["prefix"]: item["body"] for item in definitions.values()}
+
+    def state():
+        return json.loads(session.call("editorState"))
+
+    def buffer(text):
+        """Replace the buffer by `text`, the cursor at its end, once the previous one is saved."""
+        session.wait(lambda s: not s["inFlight"], "saved")
+        session.call("edit", 0, 1000, json.dumps(text))
+        assert state()["raw"].startswith(text) and not state()["raw"][len(text):].strip(), state()
+
+    def key(code, modifiers=None):
+        if modifiers is None:
+            session.call("key", code)
+        else:
+            session.call("keyWith", code, modifiers)
+
+    def typed(text):
+        session.call("type", text)
+
+    def check(text, selection=None, cursor=None, what=""):
+        now = state()
+        # The buffer may go on with the room kept to write in.
+        assert now["raw"].startswith(text) and not now["raw"][len(text):].strip(), (what, now["raw"], text)
+        if selection is not None:
+            assert now["text"][now["start"]:now["end"]] == selection, (what, now)
+        if cursor is not None:
+            assert now["cursor"] == cursor, (what, now, cursor)
+
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    session.call("focusEditor")
+    assert state()["loaded"] == len(definitions) == 22, state()
+
+    # Every prefix, indented: the text, the first field, then Tab to the end of the snippet.
+    for prefix, body in by_prefix.items():
+        lines = [body[0]] + ["  " + line if line else "" for line in body[1:]]
+        source = "\n".join(lines)
+        defaults = dict(re.findall(r"\$\{(\d+):([^}]*)\}", source))
+        fields, text, done = {}, "", 0
+        for match in re.finditer(r"\$\{(\d+)(?::[^}]*)?\}", source):
+            text += source[done:match.start()]
+            done = match.end()
+            number = int(match[1])
+            fields.setdefault(number, []).append(len(text))
+            text += defaults.get(match[1], "")
+        text += source[done:]
+        order = sorted(number for number in fields if number) + [0]
+        fields.setdefault(0, [len(text)])
+        base = HEAD + "  "
+        buffer(base + prefix)
+        key(TAB)
+        for place, number in enumerate(order):
+            check(base + text, defaults.get(str(number), ""), None, f"{prefix} field {number}")
+            start = len(base) + fields[number][0]
+            assert state()["start"] == start, (prefix, number, state(), start)
+            if place + 1 < len(order):
+                key(TAB)
+        assert not state()["session"], (prefix, state())
+
+    # Literal expectations, so that the check above is not only the same reading of the file twice.
+    buffer(HEAD + "frag")
+    key(TAB)
+    check(HEAD + "::: {.fragment}\n\n:::", cursor=len(HEAD) + 16)
+    buffer(HEAD + "a ->")
+    key(TAB)
+    check(HEAD + "a {{< arrow >}}")
+
+    # One undo step removes the expansion and keeps what was typed; redo puts it back.
+    buffer(HEAD + "frag")
+    session.wait(lambda s: not s["dirty"] and not s["inFlight"], "trigger saved")
+    key(TAB)
+    session.wait(lambda s: "::: {.fragment}" in session.first.read_text() and not s["inFlight"], "expansion saved")
+    session.call("undo", "false")
+    session.wait(lambda s: s["editor"] == HEAD + "frag\n", "undo of the expansion")
+    assert "::: {.fragment}" not in session.first.read_text()
+    session.call("undo", "true")
+    session.wait(lambda s: s["editor"] == HEAD + "::: {.fragment}\n\n:::\n", "redo of the expansion")
+    session.call("focusEditor")
+    # Not yet saved when Tab comes: still two steps.
+    buffer(HEAD + "fit")
+    key(TAB)
+    session.wait(lambda s: "r-fit-text" in session.first.read_text() and not s["inFlight"], "expansion saved")
+    session.call("undo", "false")
+    session.wait(lambda s: s["editor"] == HEAD + "fit\n", "undo right after typing")
+    session.call("focusEditor")
+
+    # Columns: values replace the defaults, a body takes several lines and a snippet of its own,
+    # then Tab goes on with the outer fields.
+    buffer(HEAD + "cols")
+    key(TAB)
+    typed("30%")
+    key(TAB)
+    typed("- a")
+    key(RETURN)
+    typed("b")
+    key(RETURN)
+    key(RETURN)                         # leaves the list
+    typed("frag")
+    key(TAB)
+    typed("inside")
+    key(TAB)                            # end of the inner snippet: the outer width
+    assert state()["text"][state()["start"]:state()["end"]] == "50%", state()
+    key(BACKTAB, SHIFT)
+    key(TAB)
+    typed("70%")
+    key(TAB)
+    typed("right")
+    key(TAB)
+    check(HEAD + ':::: {.columns}\n::: {.column width="30%"}\n- a\n- b\n\n::: {.fragment}\ninside\n:::\n:::\n\n'
+          '::: {.column width="70%"}\nright\n:::\n::::', what="columns")
+    assert state()["cursor"] == len(state()["text"]) and not state()["session"], state()
+
+    # One field written twice, filled by real key presses.
+    buffer(HEAD + "BLOC")
+    key(TAB)
+    key(0x37)                           # "7", over the selected default
+    key(0x32)
+    mirrored = HEAD + '<!-- BLOC -->\n\n## BLOC 72 {.bloc data-name="Bloc 72"}\n<!-- title:  -->\n\n'
+    session.wait(lambda s: state()["raw"].startswith(mirrored), "mirrored field")
+    key(TAB)                            # the editorial title
+    assert state()["start"] == mirrored.index("title: ") + 7, state()
+    key(TAB)
+    check(mirrored, cursor=len(mirrored))
+
+    # Escape, or moving away, ends the filling: Tab indents again.
+    buffer(HEAD + "cols")
+    key(TAB)
+    key(ESCAPE)
+    assert not state()["session"], state()
+    buffer(HEAD + "gap")
+    key(TAB)
+    assert state()["session"]
+    key(0x01000013)                     # Qt.Key_Up: out of the field
+    time.sleep(0.2)
+    assert not state()["session"], state()
+
+    # Tab keeps its usual job after a longer word or a symbol that is part of something.
+    for text in ("maps", "width=", "a-", "nothing "):
+        buffer(HEAD + text)
+        key(TAB)
+        check(HEAD + text + "  ", what=text)
+
+    # A completion list comes first; inside braces already closed it offers classes, not a new div.
+    buffer(HEAD)
+    session.call("complete", "{{< vi")
+    assert state()["completions"] == ["video"], state()
+    key(TAB)
+    check(HEAD + "{{< video >}}")
+    buffer(HEAD + "bloc")
+    key(TAB)
+    session.call("complete", "frag")          # over the selected "contenu"
+    assert state()["completions"] == ["fragment"], state()
+    key(TAB)
+    check(HEAD + "::: {.fragment}\n\n:::", what="class inside the braces of a snippet")
+    key(TAB)                            # then on to the body
+    check(HEAD + "::: {.fragment}\n\n:::", cursor=len(HEAD) + 16)
+
+
+def colours(session, line):
+    return {colour for _, _, colour in json.loads(session.call("painted", line))}
+
+
+def painted(session, line, colour, what):
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        if colour in colours(session, line):
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"{what}: {session.call('painted', line)}\n{session.state()['editor']!r}")
+
+
+def syntax_scenario(session):
+    """Colours in the real editor; needs the published highlighter."""
+    title, marker, comment = "#dce1de", "#d9a441", "#7fb069"
+
+    def edit(first, count, text):
+        session.call("edit", first, count, json.dumps(text))
+
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    painted(session, 0, title, "heading")
+
+    # A parse error above the heading: it keeps its colour, moved with its line.
+    edit(0, 0, "a **b\n\n")
+    time.sleep(0.5)
+    assert title in colours(session, 2), session.call("painted", 2)
+    # Local marks are painted where nothing was analysed.
+    edit(4, 1, "<!-- BLOC: X -->\n:::\n<!-- typing\nstill")
+    painted(session, 4, marker, "block marker")
+    assert not colours(session, 5), session.call("painted", 5)        # ":::", as in Zed
+    painted(session, 6, comment, "comment being typed")
+    painted(session, 7, comment, "its next line")
+    edit(4, 4, "first text")
+
+    # Removing the lines again, then a line inserted before a correct document.
+    edit(0, 2, "")
+    painted(session, 0, title, "heading after deletion")
+    assert not colours(session, 2), session.call("painted", 2)
+    edit(0, 0, "- item\n\n")
+    painted(session, 0, "#c5c8c6", "inserted list")
+    painted(session, 2, title, "heading after insertion")
+    edit(0, 2, "")
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n" and not s["dirty"], "restored")
+
+    # Colouring many lines reports the text once, not once per line: the editor went through the
+    # whole document each time, and a long one froze the window.
+    time.sleep(1)
+    before = int(session.call("textSignals"))
+    edit(2, 1, "\n".join(f"**line {number}**" for number in range(40)))
+    painted(session, 41, "#96cbfe", "forty lines coloured")
+    time.sleep(1)
+    told = int(session.call("textSignals")) - before
+    assert told <= 8, f"the text was reported {told} times"
+
+
+def picker_scenario(session):
+    """The explorer of the bar, in its own process, beside the folder picker of the Workbench."""
+    def picker():
+        return json.loads(session.call("picker"))
+
+    def explorer(function, *arguments):
+        result = subprocess.run(["qs", "-p", path, "ipc", "call", "explorer", function, *arguments],
+                                env=session.env, capture_output=True, text=True, timeout=10)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
+        return result.stdout
+
+    def until(read, condition, what):
+        end = time.monotonic() + 20
+        value = None
+        while time.monotonic() < end:
+            try:
+                value = read()
+                if condition(value):
+                    return value
+            except (RuntimeError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
+                pass
+            time.sleep(0.2)
+        raise AssertionError(f"timeout: {what}\n{value}")
+
+    def main_state():
+        return json.loads(explorer("state"))
+
+    def stored():
+        return json.loads(preferences.read_text())
+
+    course = session.course
+    other = session.directory / "other"
+    for index in range(60):
+        (other / f"folder{index:02}").mkdir(parents=True)
+    preferences = session.directory / "xdg/state/quarto-workbench/quickshell/files.json"
+    preferences.parent.mkdir(parents=True, exist_ok=True)
+
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", course)
+    session.wait(lambda s: s["doc"], "course open")
+
+    # The explorer starts after the Workbench: what it stores is read when a picker opens.
+    path = str(session.directory / "config/explorer.qml")
+    shutil.copy(Path(__file__).with_name("explorer.qml"), path)
+    preferences.write_text(json.dumps({"favorites": [str(other)]}))
+    log = (session.directory / "explorer.log").open("w")
+    process = subprocess.Popen(["qs", "-p", path], env=session.env, stdout=log, stderr=log)
+    try:
+        until(main_state, lambda s: s["location"], "explorer started")
+        explorer("go", str(other))
+        until(main_state, lambda s: s["location"] == str(other) and len(s["names"]) == 60, "explorer")
+        explorer("work", "folder", "5", "400")
+        before = until(main_state, lambda s: s["contentY"] == 400, "explorer scrolled")
+        saved = preferences.read_bytes()
+
+        session.call("pickFolder")
+        state = until(picker, lambda s: s["directory"] == str(course), "picker in the course")
+        assert state["back"] == [] and state["filter"] == "" and state["selected"] == [], state
+        assert state["favorites"] == [str(other)], state
+        session.call("pickerDo", "open", other)
+        until(picker, lambda s: s["directory"] == str(other) and len(s["names"]) == 60, "picker elsewhere")
+        session.call("pickerDo", "filter", "folder5")
+        session.call("pickerDo", "select", "1")
+        session.call("pickerDo", "hidden", "")
+        assert main_state() == before, (main_state(), before)
+
+        # The explorer moves on; the picker stays where it is.
+        explorer("go", str(course))
+        until(main_state, lambda s: s["location"] == str(course), "explorer in the course")
+        assert picker()["directory"] == str(other) and picker()["filter"] == "folder5", picker()
+        saved = preferences.read_bytes()
+        assert stored()["location"] == str(course), stored()
+
+        # Cancel changes nothing, and the next picker starts over.
+        assert session.call("click", "Cancel").strip() == "true"
+        until(picker, lambda s: s is None, "picker closed")
+        assert session.state()["course"] == str(course), session.state()["course"]
+        assert main_state()["location"] == str(course)
+        session.call("pickFolder")
+        state = until(picker, lambda s: s["directory"] == str(course), "reopened in the course")
+        assert state["back"] == [] and state["filter"] == "" and not state["hidden"], state
+        session.call("key", "16777216")     # Escape cancels too.
+        until(picker, lambda s: s is None, "escape")
+
+        session.call("pickFolder")
+        until(picker, lambda s: s["directory"] == str(course), "third picker")
+        session.call("pickerDo", "open", course / "CM")
+        until(picker, lambda s: s["directory"] == str(course / "CM"), "picker in CM")
+        assert session.call("click", "Open").strip() == "true"
+        session.wait(lambda s: s["course"] == str(course / "CM"), "folder handed to the Workbench")
+        assert picker() is None
+        assert preferences.read_bytes() == saved, preferences.read_text()
+    finally:
+        process.terminate()
+        process.wait(10)
+        log.close()
+
+
+def interruptions_scenario(session):
+    """Nothing typed or asked is lost: a save under way, a change outside, a backend that stops."""
+    def editor():
+        return json.loads(session.call("editorState"))
+
+    def until(condition, what):
+        end = time.monotonic() + 20
+        while not condition():
+            assert time.monotonic() < end, (what, editor(), session.state()["notice"],
+                                            session.first.read_text())
+            time.sleep(0.2)
+
+    def show(title):
+        session.call("select", title, "single")
+        session.wait(lambda s: f"## {title}" in s["editor"] and not s["dirty"], title)
+        session.call("focusEditor")
+        session.call("cursor", len(editor()["text"]))
+
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "course open")
+
+    # An operation asked for while typing is saved applies to what was selected then.
+    show("Alpha")
+    session.call("editThenOperate", " typed", "duplicate", "Gamma")
+    until(lambda: session.first.read_text().count("first text typed") == 2, "typed, then duplicated")
+    session.wait(lambda s: not s["dirty"] and not s["inFlight"], "settled")
+    assert session.first.read_text().count("## Gamma") == 1
+
+    # Ctrl+Z works from the structure, which has the keyboard.
+    session.call("focusTree")
+    session.call("keyWith", KEY_Z, CONTROL)
+    until(lambda: session.first.read_text().count("first text typed") == 1, "undone from the tree")
+
+    # A backend that stops is replaced, and the text it had not saved is written.
+    show("Gamma")
+    workers = [pid for pid in session.leftovers()
+               if b"backend.py" in Path(f"/proc/{pid}/cmdline").read_bytes()]
+    assert len(workers) == 1, workers
+    os.kill(workers[0], 9)
+    session.call("type", " survived")
+    until(lambda: "third survived" in session.first.read_text(), "saved by the new backend")
+    session.wait(lambda s: not s["dirty"] and s["thumbs"] >= 1, "taken up where it was")
+    show("Gamma")
+
+    # A change outside to the lines typed in: nothing is overwritten, the buffer then takes no more.
+    session.call("type", " mine")
+    session.first.write_text(session.first.read_text().replace("third survived", "theirs"))
+    until(lambda: editor()["readOnly"], "conflict")
+    before = editor()["text"]
+    session.call("key", ord("X"))
+    assert editor()["text"] == before and "theirs" in session.first.read_text()
+    assert session.call("click", "Load the file").strip() == "true"
+    until(lambda: "theirs" in editor()["text"] and not editor()["readOnly"], "file loaded")
+
+    # A write that fails is said, keeps the text and is tried again at the next change.
+    session.first.parent.chmod(0o500)
+    try:
+        session.call("cursor", len(editor()["text"]))
+        session.call("type", " held")
+        session.wait(lambda s: s["notice"].startswith("Not saved"), "failed write said")
+    finally:
+        session.first.parent.chmod(0o755)
+    assert "held" not in session.first.read_text() and "held" in editor()["text"]
+    session.call("type", " back")
+    until(lambda: "held back" in session.first.read_text(), "written once possible")
+    session.wait(lambda s: not s["dirty"] and not s["inFlight"], "settled")
+
+    # A colour that starts a line has its square, left of the text.
+    session.call("cursor", len(editor()["text"]))
+    session.call("type", "\n\n#0f0 starts the line")
+    if json.loads(session.call("folding"))["available"]:
+        until(lambda: json.loads(session.call("folding"))["squares"] == ["#0f0"], "square")
+
+
+def resources_scenario(session):
+    """The wheel scrolls the tree of Resources and the text it shows."""
+    content = session.first.parent / "content"
+    content.mkdir(parents=True, exist_ok=True)
+    (content / "0.txt").write_text("".join(f"line {n}\n" for n in range(120)))
+    for n in range(40):
+        (content / f"file{n:02}.csv").write_text("a\n")
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "course open")
+    end = time.monotonic() + 15
+    while session.call("click", "0.txt").strip() != "true":
+        assert time.monotonic() < end, "text file listed"
+        time.sleep(0.2)
+    while not json.loads(session.call("resources"))["textual"]:
+        assert time.monotonic() < end, "text shown"
+        time.sleep(0.2)
+    time.sleep(0.5)
+    for name in ("resourceTree", "resourceViewer"):
+        assert float(session.call("resourceWheel", name)) > 0, f"wheel over {name}"
+
+    # A dropped file goes into the folder it is dropped on, which opens to show it selected.
+    (content / "data").mkdir()
+    outside = session.first.parent / "dropped file.csv"
+    outside.write_text("a\n")
+    session.call("click", "Refresh")
+    end = time.monotonic() + 15
+    while session.call("click", "data").strip() != "true":     # folds it
+        assert time.monotonic() < end, "folder listed"
+        time.sleep(0.2)
+    time.sleep(0.5)
+    assert session.call("resourceDrop", "data", outside).strip() == str(content / "data")
+    target = str(content / "data" / "dropped file.csv")
+    while json.loads(session.call("resources"))["current"] != target:
+        assert time.monotonic() < end, session.call("resources")
+        time.sleep(0.2)
+    assert Path(target).is_file() and outside.is_file()
+
+    # Del trashes the selection while the pointer is over the panel, and only then.
+    delete = 0x01000007
+    session.call("focusEditor")
+    session.call("hover", "notice")
+    session.call("key", delete)
+    time.sleep(0.5)
+    assert Path(target).is_file(), "Del outside the panel"
+    session.call("hover", "resourceTree")
+    assert session.call("keyboardIn", "ResourcePane").strip() == "true", "keyboard over the panel"
+    session.call("key", delete)
+    end = time.monotonic() + 15
+    while Path(target).exists():
+        assert time.monotonic() < end, "Del over the panel"
+        time.sleep(0.2)
+    session.call("hover", "notice")
+    assert session.call("keyboardIn", "EditorPane").strip() == "true", "the editor has the keyboard again"
+
+
+def colors_scenario(session, shots=None):
+    """Squares beside colour values: the source is left alone until the picker is applied."""
+    def state():
+        return json.loads(session.call("colorState"))
+
+    def editor():
+        return json.loads(session.call("editorState"))
+
+    def values():
+        return [square["value"] for square in state()["squares"]]
+
+    def until(condition, what):
+        end = time.monotonic() + 15
+        while not condition():
+            assert time.monotonic() < end, (what, state(), editor())
+            time.sleep(0.2)
+
+    session.wait(lambda s: True, "window")
+    for model, color, expected in (
+            ("#abc", (1, 0, 0, 1), "#f00"), ("#ABCDEF", (0, 0.5, 1, 1), "#0080FF"),
+            ("#abc", (1, 0, 0, 0.5), "#ff000080"), ("#11223344", (1, 0, 0, 1), "#ff0000ff"),
+            ("rgb(0, 128, 255)", (1, 0, 0, 1), "rgb(255, 0, 0)"),
+            ("rgb(0, 128, 255)", (1, 0, 0, 0.5), "rgba(255, 0, 0, 0.5)"),
+            ("rgb(0 128 255)", (1, 0, 0, 0.5), "rgb(255 0 0 / 0.5)"),
+            ("RGBA(10,20,30,50%)", (10 / 255, 20 / 255, 30 / 255, 0.25), "RGBA(10,20,30,25%)"),
+            ("rgb(0%, 50%, 100%)", (1, 0, 0, 1), "rgb(100%, 0%, 0%)"),
+            ("hsl(120, 50%, 40%)", (1, 0, 0, 1), "hsl(0, 100%, 50%)"),
+            ("hsl(120deg 50% 40%)", (0, 0, 1, 1), "hsl(240deg 100% 50%)")):
+        assert session.call("notate", model, *color).strip() == expected, (model, color, expected,
+                                                                          session.call("notate", model, *color))
+
+    source = ('## Alpha\n\n[red]{style="color: #ff0000; background: rgb(0, 128, 255)"} and '
+              'hsl(120, 50%, 40%)\n\n[link](#fab) issue #100 [id]{#add} a#bcd &#123;\n\n'
+              '::: {.fragment}\ncss { color: #0f08 }\n:::\n')
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "course open")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    session.call("focusEditor")
+    session.call("edit", 0, 1000, json.dumps(source.rstrip("\n")))
+    session.wait(lambda s: not s["dirty"] and not s["inFlight"], "saved")
+    expected = ["#ff0000", "rgb(0, 128, 255)", "hsl(120, 50%, 40%)", "#0f08"]
+    until(lambda: values() == expected, "squares")
+    time.sleep(1)
+    written = session.first.read_text()
+    assert editor()["text"] == source.rstrip("\n") and source in written, "the source is untouched"
+    for square in state()["squares"]:       # each in the room just before its value
+        assert abs(square["y"] - square["textY"]) < 14 and 0 < square["textX"] - square["x"] <= 14, square
+    if shots:
+        session.call("grab", shots / "colors.png")
+        time.sleep(1)
+
+    # Opening and cancelling leaves the text, the text selection and the cursor.
+    at = editor()["raw"].index("red")
+    session.call("selectRange", at, at + 3)
+    assert session.call("clickSquare", "#ff0000").strip() == "true"
+    assert state()["open"] and state()["value"] == "#ff0000", state()
+    if shots:
+        session.call("grab", shots / "color-picker.png")
+        time.sleep(1)
+    session.call("pickerPress", "colorSquare", 0.5, 0.5)
+    assert state()["value"] != "#ff0000" and editor()["text"] == source.rstrip("\n"), "preview only"
+    session.call("hover", "slideFrame")
+    assert session.call("keyboardIn", "PreviewPane").strip() == "false", "the panes leave the keyboard"
+    session.call("hover", "notice")     # else Slide takes it once the picker is gone
+    session.call("key", 0x01000000)     # Qt.Key_Escape
+    now = editor()
+    assert not state()["open"] and now["selected"] == "red" and session.first.read_text() == written, now
+    assert session.call("keyboardIn", "EditorPane").strip() == "true", "the editor has the keyboard again"
+
+    # So does it with a structure selected.
+    session.call("selectRange", 0, 0)
+    session.wait(lambda s: True, "structures")
+    until(lambda: any(item["label"] == "fragment" for item in json.loads(session.call("structures"))), "bracket")
+    box = next(item for item in json.loads(session.call("structures")) if item["label"] == "fragment")
+    session.call("point", box["x"], box["y"], 1)
+    assert editor()["block"], editor()
+    session.call("clickSquare", "#0f08")
+    session.call("key", 0x01000000)
+    assert editor()["block"], "the structure stays selected"
+
+    # The controls write in the notation of the value; Apply changes it alone.
+    session.call("clickSquare", "rgb(0, 128, 255)")
+    session.call("pickerPress", "hueSlider", 0, 0.5)
+    assert state()["value"] == "rgb(255, 0, 0)", state()
+    session.call("pickerPress", "alphaSlider", 0.5, 0.5)
+    assert state()["value"].startswith("rgba(255, 0, 0, 0.5"), state()
+    assert session.call("pipette", "echo", "#102030").strip() == "true", "pipette button"
+    until(lambda: state()["value"].startswith("rgba(16, 32, 48, 0.5"), "pipette keeps the opacity")
+    session.call("pipette", "false", "")
+    until(lambda: state()["problem"], "pipette failure is said")
+    session.call("pickerType", "rgb(1, 2, 3)")
+    session.call("click", "Apply")
+    changed = written.replace("rgb(0, 128, 255)", "rgb(1, 2, 3)")
+    until(lambda: session.first.read_text() == changed, "applied")
+    until(lambda: values()[1] == "rgb(1, 2, 3)", "square follows")
+    session.call("undo", "false")
+    until(lambda: session.first.read_text() == written and values() == expected, "one undo")
+    session.call("undo", "true")
+    until(lambda: session.first.read_text() == changed, "redo")
+    session.call("undo", "false")
+    until(lambda: session.first.read_text() == written, "undo again")
+
+    # What was just typed is its own step.
+    time.sleep(0.5)
+    session.call("focusEditor")
+    session.call("cursor", len(editor()["raw"]))
+    session.call("type", "typed")
+    session.call("clickSquare", "#ff0000")
+    session.call("pickerType", "#00ff00")
+    session.call("key", 0x01000004)     # Qt.Key_Return
+    until(lambda: "#00ff00" in session.first.read_text() and "typed" in session.first.read_text(), "both")
+    session.call("undo", "false")
+    until(lambda: "#00ff00" not in session.first.read_text(), "colour undone")
+    assert "typed" in session.first.read_text(), "the typing stays"
+    time.sleep(0.5)
+
+    # Squares follow their value when the text above changes or wraps.
+    before = state()["squares"][0]["y"]
+    session.call("edit", 2, 0, json.dumps("one\ntwo\n\n"))
+    until(lambda: state()["squares"] and state()["squares"][0]["y"] > before + 30, "moved down")
+    session.call("edit", 2, 0, json.dumps("word " * 40 + "#123abc\n\n"))
+    until(lambda: "#123abc" in values(), "wrapped line")
+    time.sleep(0.5)
+    for square in state()["squares"]:
+        assert abs(square["y"] - square["textY"]) < 14 and abs(square["textX"] - square["x"]) <= 14, square
+
+
+def folding_scenario(session, shots=None):
+    """Folding hides lines and nothing else: text, file and operations keep the whole structure."""
+    def editor():
+        return json.loads(session.call("editorState"))
+
+    def folding():
+        return json.loads(session.call("folding"))
+
+    def guides():
+        return {item["label"]: item for item in reversed(json.loads(session.call("structures")))}
+
+    def until(condition, what):
+        end = time.monotonic() + 15
+        while not condition():
+            assert time.monotonic() < end, (what, folding(), editor())
+            time.sleep(0.2)
+
+    def saved():
+        session.wait(lambda s: not s["dirty"] and not s["inFlight"], "saved")
+
+    def arrow(label):
+        item = guides()[label]
+        session.call("point", item["arrowX"], item["headY"], LEFT_BUTTON)
+        time.sleep(0.3)
+
+    def position(line, column=0):
+        return sum(len(part) + 1 for part in source.split("\n")[:line]) + column
+
+    fragment = '::: {.fragment}\none\ncss: #0f08\n:::'
+    source = ('## Alpha\n\nbefore\n\n:::: {.columns}\n::: {.column width="50%"}\n' + fragment
+              + '\n:::\n::::\n\n```python\nx = 1\ny = 2\n```\n\nafter #aabbcc')
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "course open")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    session.call("focusEditor")
+    session.call("edit", 0, 1000, json.dumps(source))
+    saved()
+    until(lambda: "fragment" in guides() and "code · python" in guides() and folding()["squares"], "guides")
+    assert folding()["available"]
+    full = folding()
+    on_disk = session.first.read_text()
+    head = 6                        # line of the fragment, in the buffer
+
+    # The arrow folds: the lines are out of sight, the numbers are those of the file.
+    arrow("fragment")
+    until(lambda: folding()["folds"], "folded")
+    state = folding()
+    start = state["folds"][0]
+    assert state["chips"] == [{"line": start, "count": 3, "y": state["chips"][0]["y"],
+                               "error": False}], state
+    assert state["numbers"] == [n for n in full["numbers"] if not start < n <= start + 3], (state, full)
+    assert state["height"] < full["height"] and state["squares"] == ["#aabbcc"], state
+    assert editor()["text"] == source and not editor()["selected"] and session.first.read_text() == on_disk
+    if shots:
+        session.call("point", guides()["column"]["x"], guides()["column"]["y"], 0)
+        session.call("grab", shots / "folded.png")
+        time.sleep(1)
+
+    # The cursor never steps into hidden lines.
+    session.call("cursor", position(head, len("::: {.fragment}")))
+    session.call("key", RIGHT)
+    assert editor()["cursor"] == position(head + 4), editor()
+    session.call("key", LEFT)
+    assert editor()["cursor"] == position(head, len("::: {.fragment}")), editor()
+    session.call("key", DOWN)
+    assert position(head + 4) <= editor()["cursor"] < position(head + 5) and folding()["folds"], editor()
+    session.call("key", UP)
+    assert editor()["cursor"] < position(head + 1), editor()
+
+    # The count of hidden lines selects the whole structure, and a second click leaves it; only the
+    # triangle opens.
+    assert session.call("clickFold", start).strip() == "true"
+    until(lambda: editor()["selected"] == fragment, "selected from the count")
+    assert editor()["block"] and folding()["folds"] == [start], (editor(), folding())
+    if shots:
+        session.call("grab", shots / "selected.png")
+        time.sleep(1)
+    assert session.call("clickFold", start).strip() == "true"
+    until(lambda: not editor()["selected"], "left by a second click")
+    assert folding()["folds"] == [start], folding()
+    arrow("fragment")
+    until(lambda: not folding()["folds"], "opened")
+    assert folding()["numbers"] == full["numbers"] and folding()["height"] == full["height"], folding()
+
+    # On the first line of an inner structure, the guide of the outer one still selects it, and the
+    # triangle of the inner one still folds.
+    inner, outer = guides()["fragment"], guides()["column"]
+    session.call("point", outer["x"] - 1, inner["headY"], LEFT_BUTTON)
+    assert editor()["selected"].startswith("::: {.column") and not folding()["folds"], (editor(), folding())
+    session.call("key", ESCAPE)
+    arrow("fragment")
+    until(lambda: folding()["folds"] == [start], "the triangle folds beside the outer guide")
+    arrow("fragment")
+    until(lambda: not folding()["folds"], "and opens")
+
+    # Delete at the end of the header and Backspace after the fold open it, and write nothing.
+    for cursor, key in ((position(head, len("::: {.fragment}")), DELETE), (position(head + 4), BACKSPACE)):
+        session.call("cursor", position(2))
+        arrow("fragment")
+        until(lambda: folding()["folds"], "folded again")
+        session.call("cursor", cursor)
+        session.call("key", key)
+        until(lambda: not folding()["folds"], "opened by the key")
+        assert editor()["text"] == source, editor()
+
+    # Nested folds are independent.
+    session.call("cursor", position(2))
+    arrow("fragment")
+    arrow("columns")
+    until(lambda: len(folding()["folds"]) == 2, "both folded")
+    assert [chip["count"] for chip in folding()["chips"]] == [7], folding()
+    arrow("columns")
+    until(lambda: folding()["folds"] == [start], "the inner one stays")
+
+    # The header button folds every structure shown, nested ones included, then opens them all.
+    session.call("cursor", position(head + 2))
+    assert session.call("click", "Fold all code").strip() == "true"
+    until(lambda: len(folding()["folds"]) == 4, "all folded")
+    assert [chip["count"] for chip in folding()["chips"]] == [7, 3], folding()
+    assert editor()["text"] == source and editor()["cursor"] < position(3 + 2), editor()
+    assert session.call("click", "Unfold all code").strip() == "true"
+    until(lambda: not folding()["folds"], "all opened")
+    assert folding()["numbers"] == full["numbers"], folding()
+    session.call("cursor", position(2))
+    arrow("fragment")
+
+    # Lines added above: the fold follows its structure, and the squares their value.
+    session.call("edit", 2, 1, json.dumps("before\nmore\nstill more\n"))
+    until(lambda: folding()["folds"] == [start + 2] and [c["line"] for c in folding()["chips"]] == [start + 2],
+          "followed")
+    saved()
+    time.sleep(1)
+    assert folding()["folds"] == [start + 2], folding()
+    session.call("edit", 2, 3, json.dumps("before\n"))
+    until(lambda: folding()["folds"] == [start], "back")
+    saved()
+
+    # Another slide and back: folded as it was left.
+    session.call("select", "Beta", "single")
+    session.wait(lambda s: "## Beta" in s["editor"], "other slide")
+    assert not folding()["folds"]
+    session.call("select", "Alpha", "single")
+    until(lambda: folding()["folds"] == [start], "restored")
+    assert editor()["text"] == source
+
+    # A search result inside opens it.
+    session.call("focusEditor")
+    session.call("cursor", 0)
+    session.call("findInSource", "one")
+    until(lambda: not folding()["folds"] and editor()["selected"] == "one", "search opens")
+
+    # Commands on a folded header take the whole structure.
+    session.call("cursor", position(2))
+    arrow("fragment")
+    until(lambda: folding()["folds"], "folded")
+    session.call("cursor", position(head, 3))
+    session.call("keyWith", KEY_D, CONTROL)
+    until(lambda: editor()["text"].count(fragment) == 2, "duplicated whole")
+    assert folding()["folds"] == [start], folding()
+    saved()
+    session.call("undo", "false")
+    until(lambda: editor()["text"] == source and folding()["folds"] == [start], "undone, still folded")
+    session.call("focusEditor")
+    session.call("cursor", position(head, 3))
+    session.call("keyWith", KEY_X, CONTROL)
+    until(lambda: "one" not in editor()["text"] and not folding()["folds"], "cut whole")
+    saved()
+    session.call("undo", "false")
+    until(lambda: editor()["text"] == source, "restored by undo")
+    saved()
+
+    # An error Q2 finds in hidden lines is marked; coming back, that structure is left open.
+    broken = source.replace("css: #0f08", "css { color }")
+    session.call("edit", 0, 1000, json.dumps(broken))
+    saved()
+    time.sleep(1.5)
+    session.call("cursor", position(2))
+    arrow("fragment")
+    until(lambda: [chip["error"] for chip in folding()["chips"]] == [True], "marked")
+    session.call("select", "Beta", "single")
+    session.wait(lambda s: "## Beta" in s["editor"], "other slide")
+    session.call("select", "Alpha", "single")
+    until(lambda: editor()["text"] == broken and "fragment" in guides(), "back")
+    time.sleep(1.5)
+    assert not folding()["folds"], folding()
+
+
+def columns_scenario(session):
+    """Overview: one column per document, scrolled and dragged across with the pointer."""
+    def columns():
+        return json.loads(session.call("columns"))
+
+    def column(label):
+        return next(view for view in columns()["views"] if view["title"] == label)
+
+    def until(condition, what):
+        return session.wait(lambda s: condition(s, columns()), what)
+
+    course = session.course
+    long = "---\nformat: revealjs\n---\n" + "".join(f"\n## Slide {n:02}\n\ntext\n" for n in range(40))
+    for name in ("CM3", "CM4", "CM5"):
+        (course / "CM" / name).mkdir()
+        (course / "CM" / name / "index.qmd").write_text(long if name == "CM3" else f"## {name} only\n")
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", course)
+    session.wait(lambda s: s["render"] == "ok", "course open")
+    original = session.first.read_text()
+    edit_rows = session.state()["rows"]
+
+    session.call("set", "overview", "true")
+    until(lambda s, c: len(c["views"]) == 5, "one column per document")
+    board = columns()
+    first, second, third = (view["title"] for view in board["views"][:3])
+    assert board["content"] > board["width"] and board["board"] == 0, board
+    assert [view["x"] for view in board["views"]] == [n * board["views"][1]["x"] for n in range(5)], board
+    assert all(view["width"] >= 419 for view in board["views"]), board
+    # Folded documents show their slides too.
+    assert "Delta" in column(second)["rows"] and "Welcome" in column(first)["rows"], board
+
+    # Each column scrolls by itself; a sideways wheel moves the board.
+    session.call("wheel", third, 0, -480)
+    until(lambda s, c: column(third)["y"] > 0, "vertical wheel")
+    assert column(first)["y"] == 0 and column(second)["y"] == 0 and columns()["board"] == 0, columns()
+    scrolled = column(third)["y"]
+    session.call("wheel", second, -240, 0)
+    until(lambda s, c: c["board"] > 0, "sideways wheel")
+    assert column(third)["y"] == scrolled, columns()
+
+    # Selection, header, context menu and keyboard.
+    session.call("pressRow", first, "Alpha", "false")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "row selected")
+    session.call("pressRow", second, second, "false")
+    session.wait(lambda s: s["doc"] == str(session.second) and s["selection"] == ["doc"], "header selects")
+    session.call("pressRow", first, "Gamma", "true")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "right click selects")
+    assert session.call("click", "Duplicate").strip() == "true", "context menu"
+    session.wait(lambda s: session.first.read_text().count("## Gamma") == 2, "duplicate from the menu")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original, "undo")
+    assert column(third)["y"] == scrolled, "scroll kept over rebuilds"
+
+    # A drag into another column, onto a slide then onto its header.
+    for target, ratio in (("Delta", 0.25), (second, 0.5)):
+        session.call("pointerDrag", first, "Alpha", second, target, ratio)
+        session.wait(lambda s: "## Alpha" in session.second.read_text()
+                     and "## Alpha" not in session.first.read_text(), f"drop on {target}")
+        text = session.second.read_text()
+        assert (text.index("## Alpha") < text.index("## Delta")) == (target == "Delta"), text
+        session.call("undo", "false")
+        session.wait(lambda s: session.first.read_text() == original
+                     and "## Alpha" not in session.second.read_text(), "undo of the drop")
+
+    # The header button folds the branches of every document, then unfolds them.
+    assert session.call("click", "Fold all").strip() == "true", "fold button"
+    until(lambda s, c: "Welcome" not in column(first)["rows"], "all folded")
+    assert "Cover" in column(first)["rows"] and len(columns()["views"]) == 5, columns()
+    assert session.call("click", "Unfold all").strip() == "true", "unfold button"
+    until(lambda s, c: "Welcome" in column(first)["rows"], "all unfolded")
+
+    # Edit shows the single tree again, folds as they were.
+    session.call("set", "overview", "false")
+    state = session.wait(lambda s: len(s["rows"]) < 30, "tree again")
+    assert [row[1] for row in state["rows"] if row[0] == "document"] == [row[1] for row in edit_rows if row[0] == "document"]
+    assert "Slide 00" not in titles(state), "folded documents are folded again"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("screenshots", nargs="?", type=Path)
+    parser.add_argument("--plugins", default="")
+    arguments = parser.parse_args()
+    if arguments.screenshots:
+        arguments.screenshots.mkdir(parents=True, exist_ok=True)
+    for tool in ("qs", "chromium"):
+        if not shutil.which(tool):
+            sys.exit(f"skipped: {tool} is missing")
+    with tempfile.TemporaryDirectory(prefix="qwb-", ignore_cleanup_errors=True) as directory:
+        session = Session(Path(directory), arguments.plugins)
+        try:
+            scenario(session, arguments.screenshots and arguments.screenshots.resolve())
+        finally:
+            session.close()
+            warnings = [line for line in (Path(directory) / "quickshell.log").read_text().splitlines()
+                        if "WARN" in line and "src/workbench" in line]
+            if warnings:
+                print("\n".join(sorted(set(warnings))[:30]))
+    # Each in a fresh window.
+    for extra in [interruptions_scenario, resources_scenario, columns_scenario, picker_scenario, arrows_scenario, hide_scenario, titles_scenario, room_scenario, selection_scenario, margin_scenario, snippets_scenario] + ([syntax_scenario, colors_scenario, folding_scenario] if arguments.plugins else []):
+        with tempfile.TemporaryDirectory(prefix="qwb-", ignore_cleanup_errors=True) as directory:
+            session = Session(Path(directory), arguments.plugins)
+            try:
+                extra(session)
+            finally:
+                session.close()
+    print("workbench UI scenario: ok")
+
+
+if __name__ == "__main__":
+    main()

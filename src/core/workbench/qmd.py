@@ -1,0 +1,990 @@
+"""Slide and block structure of a QMD document, and exact-source structural edits.
+
+The source is split into line ranges. No line is rewritten by a structural edit: ranges are
+cut and pasted as written, only the blank lines at their seams are adjusted. Slide boundaries
+follow what q2 does for Reveal (headings up to slide-level and horizontal rules, outside code
+fences, comments and fenced divs); the renderer checks the result against the real deck.
+"""
+
+from collections import Counter
+from dataclasses import dataclass, field
+import hashlib
+import html
+import io
+import re
+
+# A fence opens at the margin or on the line of a list marker; backticks further on the line make it
+# inline code. As for q2, what closes it is indented three spaces more than its list item at most.
+FENCE = re.compile(r"^(?: {0,3}|[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)+)(`{3,}(?=[^`]*$)|~{3,})")
+FENCE_END = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*$")
+# An escaped opening, or one inside a quoted attribute, starts no comment.
+NOT_COMMENT = re.compile(r"""\\<!--|=[ \t]*("[^"]*<!--[^"]*"|'[^']*<!--[^']*')""")
+METADATA_KEY = re.compile(r"^[A-Za-z_][\w-]*[ \t]*:(?:[ \t]|$)")
+DIV = re.compile(r"^\s*:{3,}(.*)$")
+# Up to three spaces before the marks still make a heading.
+LIST_ITEM = re.compile(r"^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+")
+HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
+RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+BLOCK_OPEN = re.compile(r"^[ \t]*<!--[ \t]*(BLOC|BLOCK)[ \t]*:[ \t]*(.*?)[ \t]*-->[ \t]*$")
+BLOCK_CLOSE = re.compile(r"^[ \t]*<!--[ \t]*/[ \t]*(?:BLOC|BLOCK)[ \t]*-->[ \t]*$")
+# Editorial title of a slide, shown by the structure instead of its heading. Inside a
+# commented-out slide its delimiters are escaped.
+TITLE = re.compile(r"^[ \t]*<!(?:--|~~)[ \t]*title[ \t]*:(.*?)(?:--|~~)>[ \t]*$")
+# A commented-out slide cannot keep comments of its own: HTML comments do not nest.
+ESCAPES = (("<!--", "<!~~"), ("-->", "~~>"))
+INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)*\1")
+
+
+class EditError(ValueError):
+    pass
+
+
+@dataclass
+class Node:
+    kind: str                       # document, block, section, slide
+    start: int                      # first line, 0-based
+    end: int = 0                    # line after the last one
+    title: str = ""
+    level: int = 0
+    attributes: str = ""
+    marker: str = ""                # heading, rule, implicit, title
+    close: int | None = None        # line of the closing block comment
+    keyword: str = "BLOC"
+    hidden: bool = False
+    opening: int | None = None      # line of the comment around a commented-out slide
+    line: int = 0                   # line of the boundary of a slide, else of its first content
+    name: str = ""                  # editorial title
+    name_line: int | None = None    # line of its comment
+    id: str = ""
+    children: list = field(default_factory=list)
+
+    def walk(self):
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+
+@dataclass
+class Document:
+    text: str
+    lines: list
+    body: int                       # first line after the front matter
+    root: Node
+    slide_level: int
+    problem: str = ""               # why structural edits would be unsafe, else empty
+
+    @property
+    def revision(self):
+        return revision(self.text)
+
+    def nodes(self):
+        return {node.id: node for node in self.root.walk()}
+
+    def slides(self):
+        return [node for node in self.root.walk() if node.kind == "slide"]
+
+    def source(self, start, end):
+        return "".join(self.lines[start:end])
+
+    def content_end(self, start, end):
+        """End of a range without its trailing blank lines."""
+        while end > start and not self.lines[end - 1].strip():
+            end -= 1
+        return end
+
+
+def split_lines(text):
+    """Lines as q2 and the editor count them, ends kept: only a line feed breaks a line."""
+    return io.StringIO(text, newline="\n").readlines()
+
+
+def revision(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def plain_title(source):
+    """Readable form of a heading's Markdown: spans, emphasis and shortcodes removed."""
+    text = re.sub(r"\{\{<\s*(equal|nequal|arrow)\b[^>]*>\}\}",
+                  lambda found: {"equal": "=", "nequal": "≠", "arrow": "→"}[found[1]], source)
+    text = re.sub(r"\{\{<.*?>\}\}|<!--.*?-->", "", text)
+    while True:
+        # Innermost spans first: [[a]{.green} b]{.bold}.
+        text, count = re.subn(r"\[([^\[\]]*)\]\{[^{}]*\}", r"\1", text)
+        if not count:
+            break
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(\*\*|__|\*|`)", "", text)
+    return " ".join(html.unescape(text).replace("\\", "").split())
+
+
+def split_attributes(heading):
+    """Separate the trailing {…} attribute block of a heading."""
+    heading = heading.rstrip()
+    if not heading.endswith("}"):
+        return heading, ""
+    depth = 0
+    for index in range(len(heading) - 1, -1, -1):
+        if heading[index] == "}":
+            depth += 1
+        elif heading[index] == "{":
+            depth -= 1
+            if not depth:
+                # [text]{.class} and {{< shortcode >}} belong to the title.
+                if index and heading[index - 1] in "]{":
+                    break
+                return heading[:index].rstrip(), heading[index + 1:-1].strip()
+    return heading, ""
+
+
+def front_matter_end(lines):
+    # q2 accepts a byte order mark and blank lines before it.
+    start = next((i for i, line in enumerate(lines) if line.lstrip("\ufeff").strip()), None)
+    if start is None or lines[start].lstrip("\ufeff").rstrip() != "---":
+        return 0
+    for index in range(start + 1, len(lines)):
+        if lines[index].rstrip() in ("---", "..."):
+            return index + 1
+    return 0
+
+
+def front_matter_value(lines, body, key):
+    for line in lines[:max(0, body - 1)]:
+        found = re.match(rf"^\s*{re.escape(key)}\s*:\s*(.+?)(?:\s+#.*)?\s*$", line)
+        if found:
+            return found[1].strip("\"'")
+    return ""
+
+
+def boundary_kind(line, slide_level):
+    """"heading", "rule" or "quiz" when the line starts a slide."""
+    found = HEADING.match(line)
+    if found:
+        return "heading" if len(found[1]) <= slide_level else ""
+    if RULE.match(line):
+        return "rule"
+    found = DIV.match(line)
+    return "quiz" if found and re.search(r"(?<![\w-])\.quiz(?![\w-])", found[1]) else ""
+
+
+def in_list_item(lines, index):
+    """Whether an indented line belongs to a list item above it: its heading starts no slide."""
+    indent = len(lines[index]) - len(lines[index].lstrip(" "))
+    if not indent:
+        return False
+    for above in range(index - 1, -1, -1):
+        line = lines[above]
+        if not line.strip():
+            continue
+        item = LIST_ITEM.match(line)
+        if item:
+            if len(item[0]) <= indent:
+                return True
+        elif not line[0].isspace() and (not above or not lines[above - 1].strip()):
+            break
+    return False
+
+
+def commented_slide(lines, index, slide_level):
+    """Closing line of the comment opened at `index` when it holds whole slides, else None."""
+    close = next((i for i in range(index + 1, len(lines)) if "-->" in lines[i]), None)
+    if close is None or lines[close].strip() != "-->":
+        return None
+    inner = next((line.rstrip("\r\n") for line in lines[index + 1:close] if line.strip()), "")
+    if not boundary_kind(inner, slide_level):
+        return None
+    # Text following the comment would be part of the slide above: then it is only a comment.
+    after, comment = close + 1, False
+    while after < len(lines):
+        line = lines[after].strip()
+        if comment or line.startswith("<!--") and not BLOCK_OPEN.match(line) and not BLOCK_CLOSE.match(line):
+            comment = "-->" not in line
+        elif line:
+            return close if BLOCK_OPEN.match(line) or BLOCK_CLOSE.match(line) \
+                or boundary_kind(lines[after].rstrip("\r\n"), slide_level) else None
+        after += 1
+    return close
+
+
+def metadata_end(lines, index):
+    """Closing line of the YAML block that starts at `index`, inside the document, else None."""
+    if lines[index].rstrip() != "---" or index and lines[index - 1].strip() \
+            or index + 1 >= len(lines) or not METADATA_KEY.match(lines[index + 1]):
+        return None
+    return next((i for i in range(index + 2, len(lines)) if lines[i].rstrip() in ("---", "...")), None)
+
+
+def classify(lines, body, slide_level=2, spans=None, unclosed=None):
+    """Return (kind, data) per body line: blank, comment, open, close, heading, rule or text.
+
+    `spans` receives (kind, first line, last line) of every code fence, div, formula and comment;
+    `unclosed` the kind and first line of what nothing closes.
+    """
+    spans = [] if spans is None else spans
+    divs, fence_at, comment_at, math_at = [], 0, 0, None
+    result = [("front", None)] * body
+    fence, fence_indent = "", 3
+    comment = False
+    depth = 0
+    quiz = False
+    hidden_until = -1
+    for index in range(body, len(lines)):
+        line = lines[index].rstrip("\r\n")
+        if index <= hidden_until:
+            result.append(("hiddenbody", None))
+            continue
+        if fence:
+            found = FENCE_END.match(line)
+            if found and found[1][0] == fence[0] and len(found[1]) >= len(fence) \
+                    and found.start(1) <= fence_indent:
+                fence = ""
+                spans.append(("code", fence_at, index))
+            result.append(("text", None))
+            continue
+        if math_at is not None:
+            if "$$" in line:
+                spans.append(("math", math_at, index))
+                math_at = None
+            result.append(("text", None))
+            continue
+        if comment:
+            if "-->" in line:
+                comment = "<!--" in line.rsplit("-->", 1)[1]
+                spans.append(("comment", comment_at, index))
+                comment_at = index
+            result.append(("comment", None))
+            continue
+        if not line.strip():
+            result.append(("blank", None))
+            continue
+        if depth == 0 and line.strip() == "<!--":
+            close = commented_slide(lines, index, slide_level)
+            if close is not None:
+                hidden_until = close
+                spans.append(("comment", index, close))
+                result.append(("hidden", close))
+                continue
+        found = FENCE.match(line)
+        if found:
+            fence, fence_at = found[1], index
+            fence_indent = found.start(1) + 3 if found[0][:found.start(1)].strip() else 3
+            result.append(("text", None))
+            continue
+        if line.lstrip().startswith("$$") and line.count("$$") == 1:
+            math_at = index
+            result.append(("text", None))
+            continue
+        end = metadata_end(lines, index)
+        if end is not None:
+            # It shows nothing: like a comment, it goes with the slide it precedes.
+            hidden_until = end
+            result.append(("comment", None))
+            continue
+        if depth == 0:
+            found = BLOCK_OPEN.match(line)
+            if found:
+                result.append(("open", (found[1], found[2])))
+                continue
+            if BLOCK_CLOSE.match(line):
+                result.append(("close", None))
+                continue
+        bare = NOT_COMMENT.sub("", INLINE_CODE.sub("", line))
+        if bare.lstrip().startswith("<!--"):
+            comment = "-->" not in bare.rsplit("<!--", 1)[1]
+            tail = bare.rsplit("-->", 1)[1] if "-->" in bare else ""
+            if comment:
+                comment_at = index
+            else:
+                spans.append(("comment", index, index))
+            result.append(("text" if tail.strip() else "comment", None))
+            continue
+        if "<!--" in bare:
+            comment = "-->" not in bare.rsplit("<!--", 1)[1]
+            comment_at = index
+        found = DIV.match(line)
+        if found:
+            kind = "text"
+            if found[1].strip().strip(":"):
+                # The quiz filter expands such a div into its own question and answer slides.
+                if depth == 0 and re.search(r"(?<![\w-])\.quiz(?![\w-])", found[1]):
+                    quiz, kind = True, "quiz"
+                depth += 1
+                divs.append(index)
+            else:
+                depth = max(0, depth - 1)
+                if divs:
+                    spans.append(("div", divs.pop(), index))
+                if quiz and depth == 0:
+                    quiz, kind = False, "quizend"
+            result.append((kind, None))
+            continue
+        if depth == 0:
+            found = HEADING.match(line)
+            if found and not in_list_item(lines, index):
+                result.append(("heading", (len(found[1]), found[2] or "")))
+                continue
+            # In a list, or right under text for underscores, a rule is only drawn.
+            if RULE.match(line) and not in_list_item(lines, index) and not (
+                    line.lstrip().startswith("_") and index > body and lines[index - 1].strip()
+                    and result[index - 1][0] == "text"):
+                result.append(("rule", None))
+                continue
+        result.append(("text", None))
+    spans.extend(("div", start, len(lines) - 1) for start in divs)
+    for kind, open_, start in (("code block", fence, fence_at), ("comment", comment, comment_at),
+                               ("formula", math_at is not None, math_at)):
+        if open_:
+            spans.append(({"code block": "code", "formula": "math"}.get(kind, kind), start, len(lines) - 1))
+            if unclosed is not None:
+                unclosed.append((kind, start))
+    return result
+
+
+def title_comment(lines, slide):
+    """(line, title) of the comment at the head of a slide: around its boundary, above any content."""
+    comment = False
+    for index in range(slide.start, slide.end):
+        line = lines[index].strip()
+        if comment:
+            comment = "-->" not in line
+            continue
+        found = TITLE.match(line)
+        if found:
+            return index, found[1].strip()
+        if line.startswith("<!--") and index != slide.opening:
+            if BLOCK_OPEN.match(line) or BLOCK_CLOSE.match(line):
+                break
+            comment = "-->" not in line
+        elif line and index != slide.opening and (index != slide.line or slide.marker == "implicit"):
+            break
+    return None, ""
+
+
+def parse(text, slide_level=None, default_level=2):
+    lines = split_lines(text)
+    body = front_matter_end(lines)
+    if slide_level is None:
+        value = front_matter_value(lines, body, "slide-level")
+        slide_level = int(value) if value.isdigit() else default_level
+    unclosed = []
+    kinds = classify(lines, body, slide_level, unclosed=unclosed)
+    problem = f"The {unclosed[0][0]} opened at line {unclosed[0][1] + 1} is never closed: close it " \
+        "before reorganising slides." if unclosed else ""
+    root = Node("document", 0, len(lines))
+
+    # Boundaries: (line, kind, data). Comments written right above a boundary move with it.
+    boundaries = []
+    slide_open = False
+    index = body
+    while index < len(lines):
+        kind, data = kinds[index]
+        if kind in ("open", "close"):
+            boundaries.append((index, kind, data))
+            slide_open = False
+        elif kind == "quiz":
+            start = index
+            while start > body and kinds[start - 1][0] == "comment":
+                start -= 1
+            question = ""
+            for inner in range(index + 1, len(lines)):
+                if kinds[inner][0] == "quizend":
+                    break
+                found = HEADING.match(lines[inner].rstrip("\r\n"))
+                if found:
+                    question = split_attributes(found[2] or "")[0]
+                    break
+            boundaries.append((start, "slide", ("quiz", (slide_level, question), index)))
+            slide_open = True
+        elif kind == "hidden":
+            start = index
+            while start > body and kinds[start - 1][0] == "comment":
+                start -= 1
+            if start > body and kinds[start - 1][0] != "blank":
+                start = index
+            first = next(i for i in range(index + 1, data) if lines[i].strip())
+            inner = lines[first].rstrip("\r\n")
+            marker, heading = boundary_kind(inner, slide_level), None
+            title = next((found for found in (HEADING.match(line.rstrip("\r\n"))
+                                              for line in lines[first:data]) if found), None)
+            if marker == "heading":
+                heading = (len(title[1]), title[2] or "")
+            elif marker == "quiz":
+                heading = (slide_level, split_attributes(title[2] or "")[0] if title else "")
+            boundaries.append((start, "slide", (marker, heading, first, index)))
+            slide_open = False
+        elif kind == "quizend":
+            slide_open = False
+        elif kind == "rule" or kind == "heading" and data[0] <= slide_level:
+            start = index
+            while start > body and kinds[start - 1][0] == "comment":
+                start -= 1
+            if start > body and kinds[start - 1][0] != "blank":
+                start = index
+            marker = "rule" if kind == "rule" else "heading"
+            boundaries.append((start, "slide", (marker, data, index)))
+            slide_open = True
+        elif kind in ("text", "heading") and not slide_open:
+            # Nothing but blank lines sets its comments apart from a slide without heading or rule.
+            start = index
+            while start > body and kinds[start - 1][0] in ("comment", "blank"):
+                start -= 1
+            while kinds[start][0] == "blank":
+                start += 1
+            boundaries.append((start, "slide", ("implicit", None, index)))
+            slide_open = True
+        index += 1
+
+    stack = [root]
+    seen_slide = False
+    for position, (start, kind, data) in enumerate(boundaries):
+        end = boundaries[position + 1][0] if position + 1 < len(boundaries) else len(lines)
+        if kind == "open":
+            while stack[-1].kind == "section":
+                stack.pop().end = start
+            node = Node("block", start, title=data[1], keyword=data[0])
+            stack[-1].children.append(node)
+            stack.append(node)
+        elif kind == "close":
+            if not any(item.kind == "block" for item in stack):
+                continue            # An orphan marker stays where it is.
+            while stack[-1].kind == "section":
+                stack.pop().end = start
+            node = stack.pop()
+            node.close, node.end = start, end
+        else:
+            marker, heading, line, *opening = data
+            # Text following a closing marker without a new boundary belongs to the slide before it.
+            if marker == "implicit" and seen_slide and position and boundaries[position - 1][1] == "close":
+                problem = problem or f"Line {line + 1} follows a closing block comment without a " \
+                    "heading: move it inside the block or give it a heading before reorganising slides."
+                continue
+            seen_slide = True
+            title, attributes, level = "", "", 0
+            if marker == "quiz":
+                title = heading[1]
+            elif marker == "heading":
+                level = heading[0]
+                title, attributes = split_attributes(heading[1])
+            slide = Node("slide", start, end, plain_title(title), level, attributes, marker)
+            slide.opening = opening[0] if opening else None
+            slide.hidden = bool(opening) or 'visibility="hidden"' in attributes
+            slide.line = line
+            slide.name_line, slide.name = title_comment(lines, slide)
+            if marker == "heading" and level < slide_level and not opening:
+                while stack[-1].kind == "section" and stack[-1].level >= level:
+                    stack.pop().end = start
+                section = Node("section", start, title=slide.title, level=level, name=slide.name)
+                stack[-1].children.append(section)
+                stack.append(section)
+            stack[-1].children.append(slide)
+    while len(stack) > 1:
+        stack.pop().end = len(lines)
+
+    counter = Counter()
+    for node in root.walk():
+        if node.kind == "document":
+            node.id = "doc"
+            continue
+        counter[node.kind] += 1
+        node.id = f"{node.kind[0]}{counter[node.kind]}"
+    return Document(text, lines, body, root, slide_level, problem)
+
+
+# --- Structural edits ---------------------------------------------------------------------------
+
+def newline_of(text):
+    return "\r\n" if "\r\n" in text else "\n"
+
+
+def ensure_safe(document):
+    """A structural edit cuts ranges of lines: only where they are surely what they look like."""
+    if document.problem:
+        raise EditError(document.problem)
+
+
+def selected_nodes(document, ids):
+    """Outermost selected nodes in source order."""
+    ensure_safe(document)
+    nodes = document.nodes()
+    chosen = []
+    for identifier in ids:
+        node = nodes.get(identifier)
+        if node is None or node.kind == "document":
+            raise EditError("The selection no longer matches the document.")
+        chosen.append(node)
+    chosen.sort(key=lambda node: (node.start, -node.end))
+    result = []
+    for node in chosen:
+        if not result or node.start >= result[-1].end:
+            result.append(node)
+    if not result:
+        raise EditError("Nothing is selected.")
+    return result
+
+
+def padded(chunk, newline):
+    """End a pasted range with a blank line, keeping the ones it already has."""
+    if not chunk.endswith(("\n", "\r")):
+        chunk += newline
+    if not chunk.splitlines()[-1:] or chunk.splitlines()[-1].strip():
+        chunk += newline
+    return chunk
+
+
+def chunk_of(document, node, position):
+    """Source of a node, ready to be pasted at the given line."""
+    chunk = document.source(node.start, node.end)
+    first = next((item for item in node.walk() if item.kind == "slide"), None)
+    # A slide without heading or rule would merge into the slide above it.
+    if node.kind == "slide" and node.marker == "implicit" and position > document.body:
+        newline = newline_of(document.text)
+        chunk = "---" + newline + newline + chunk
+    elif node.kind == "block" and first is not None and first.marker == "implicit" \
+            and position > document.body:
+        newline = newline_of(document.text)
+        lines = chunk.splitlines(keepends=True)
+        lines.insert(first.start - node.start, "---" + newline + newline)
+        chunk = "".join(lines)
+    return chunk
+
+
+def splice(lines, position, chunks, newline):
+    """Insert chunks before a line, with a blank line on each side."""
+    head = "".join(lines[:position])
+    tail = "".join(lines[position:])
+    if head:
+        head = padded(head, newline)
+    pieces = [padded(chunk, newline) for chunk in chunks]
+    return head + "".join(pieces) + tail
+
+
+def restore_ending(original, result):
+    """Keep the trailing blank lines of the original file."""
+    newline = newline_of(original)
+    stripped = result.rstrip("\r\n")
+    ending = original[len(original.rstrip("\r\n")):]
+    return stripped + (ending or newline)
+
+
+def fingerprints(document):
+    """Slide contents regardless of position, used to check that an edit lost nothing."""
+    result = []
+    for slide in document.slides():
+        lines = [line.strip() for line in document.lines[slide.start:slide.end]]
+        while lines and (not lines[0] or RULE.match(lines[0])):
+            lines.pop(0)
+        lines = [line for line in lines
+                 if line and not BLOCK_OPEN.match(line) and not BLOCK_CLOSE.match(line)]
+        result.append("\n".join(lines))
+    return Counter(result)
+
+
+def check(before, after_text, added=(), removed=()):
+    expected = fingerprints(before)
+    for document, nodes, sign in [(item[0], item[1], 1) for item in added] + \
+                                 [(item[0], item[1], -1) for item in removed]:
+        for node in nodes:
+            for slide in (item for item in node.walk() if item.kind == "slide"):
+                key = fingerprints(Document(document.text, document.lines, document.body,
+                                            Node("document", 0, children=[slide]),
+                                            document.slide_level))
+                for name, count in key.items():
+                    expected[name] += sign * count
+    actual = fingerprints(parse(after_text, before.slide_level))
+    if +expected != +actual:
+        raise EditError("This edit would change the content of slides; the document was left as is.")
+
+
+def leading_comment(document):
+    """True when a comment precedes the first slide: q2 then renders an extra, empty slide.
+
+    The title comment of a first slide without heading or rule belongs to that slide.
+    """
+    titled = False
+    for line in document.lines[document.body:]:
+        line = line.strip()
+        if TITLE.match(line):
+            titled = True
+        elif line:
+            return line.startswith("<!--") \
+                or titled and bool(boundary_kind(line, document.slide_level))
+    return False
+
+
+def refuse_leading_comment(before, after_text):
+    if leading_comment(parse(after_text, before.slide_level)) and not leading_comment(before):
+        raise EditError("Keep a slide outside any block at the top: a comment before the first slide "
+                        "would add an empty slide to the presentation.")
+
+
+def target_line(document, target, where):
+    if target is None or target.kind == "document":
+        return len(document.lines) if where != "before" else document.body
+    if where == "before":
+        return target.start
+    if where == "inside":
+        if target.kind == "block" and target.close is not None:
+            return target.close
+        if target.kind in ("block", "section"):
+            return target.end
+        raise EditError("Only blocks and sections can contain slides.")
+    return target.end
+
+
+def cut(document, nodes, position=0):
+    """The lines without the nodes, and where `position` of the document is among them."""
+    lines = list(document.lines)
+    for node in reversed(nodes):
+        removed = node.end - node.start
+        del lines[node.start:node.end]
+        # Lines brought together stay apart, or a comment would pass to the other slide.
+        if 0 < node.start < len(lines) and lines[node.start - 1].strip() and lines[node.start].strip():
+            lines.insert(node.start, newline_of(document.text))
+            removed -= 1
+        if node.end <= position:
+            position -= removed
+    return lines, position
+
+
+def starts_of(document, nodes):
+    """Ids, in the new document, of the nodes whose source starts with the given chunks."""
+    by_source = {}
+    for node in document.root.walk():
+        if node.kind != "document":
+            by_source.setdefault((node.kind, document.source(node.start, node.end).strip()), []) \
+                .append(node.id)
+    result = []
+    for kind, source in nodes:
+        matches = by_source.get((kind, source.strip()))
+        if matches:
+            result.append(matches[-1])
+    return result
+
+
+def move(document, ids, target_id, where):
+    nodes = selected_nodes(document, ids)
+    target = document.nodes().get(target_id)
+    if target is None:
+        raise EditError("The destination no longer exists.")
+    position = target_line(document, target, where)
+    for node in nodes:
+        if node.start < position < node.end or target.id != "doc" and \
+                node.start <= target.start and target.end <= node.end:
+            raise EditError("A branch cannot be moved into itself.")
+    newline = newline_of(document.text)
+    chunks = [chunk_of(document, node, position) for node in nodes]
+    lines, position = cut(document, nodes, position)
+    text = restore_ending(document.text, splice(lines, position, chunks, newline))
+    check(document, text)
+    refuse_leading_comment(document, text)
+    result = parse(text, document.slide_level)
+    return text, starts_of(result, [(node.kind, chunk) for node, chunk in zip(nodes, chunks)])
+
+
+ATTRIBUTES = re.compile(r"(?<=[\]\) \t])\{[^{}<\n]*#[^{}\n]*\}|^:{3,}\s*\{[^{}\n]*#[^{}\n]*\}", re.M)
+
+
+def outside_code(chunk, change):
+    """Apply `change` to the lines of a chunk, leaving code blocks and inline code as written."""
+    lines = split_lines(chunk)
+    spans = []
+    classify(lines, 0, spans=spans)
+    coded = {index for kind, first, last in spans if kind == "code" for index in range(first, last + 1)}
+    for index, line in enumerate(lines):
+        if index in coded:
+            continue
+        pieces, at = [], 0
+        for found in INLINE_CODE.finditer(line):
+            pieces += [change(line[at:found.start()]), found[0]]
+            at = found.end()
+        lines[index] = "".join(pieces) + change(line[at:])
+    return "".join(lines)
+
+
+def unique_identifiers(chunk, text):
+    """Give a copied chunk explicit identifiers that the document does not use yet."""
+    def rename(found):
+        name, number = found[1], 2
+        while f"#{name}-{number}" in text:
+            number += 1
+        return f"#{name}-{number}"
+
+    def attributes(found):
+        return re.sub(r"(?<![\w&])#([A-Za-z][\w-]*)", rename, found[0])
+
+    return outside_code(chunk, lambda part: ATTRIBUTES.sub(attributes, part))
+
+
+def duplicate(document, ids):
+    nodes = selected_nodes(document, ids)
+    position = nodes[-1].end
+    newline = newline_of(document.text)
+    chunks = [unique_identifiers(chunk_of(document, node, position), document.text) for node in nodes]
+    text = restore_ending(document.text, splice(document.lines, position, chunks, newline))
+    result = parse(text, document.slide_level)
+    if sum(fingerprints(result).values()) != sum(fingerprints(document).values()) + \
+            sum(1 for node in nodes for item in node.walk() if item.kind == "slide"):
+        raise EditError("The copy could not be inserted safely.")
+    return text, starts_of(result, [(node.kind, chunk) for node, chunk in zip(nodes, chunks)])
+
+
+def delete(document, ids):
+    nodes = selected_nodes(document, ids)
+    text = restore_ending(document.text, "".join(cut(document, nodes)[0]))
+    check(document, text, removed=[(document, nodes)])
+    return text, []
+
+
+def new_slide(document, target_id, title="Nouvelle slide"):
+    ensure_safe(document)
+    target = document.nodes().get(target_id) or document.root
+    where = "inside" if target.kind == "block" else "after"
+    position = target_line(document, target, where)
+    newline = newline_of(document.text)
+    # The empty title comment changes nothing until it is filled in.
+    chunk = "#" * document.slide_level + " " + title + newline + "<!-- title: -->" + newline + newline
+    text = restore_ending(document.text, splice(document.lines, position, [chunk], newline))
+    result = parse(text, document.slide_level)
+    if len(result.slides()) != len(document.slides()) + 1:
+        raise EditError("A slide written here would stay inside what is above it: close that div first.")
+    return text, starts_of(result, [("slide", chunk)])
+
+
+def valid_name(name):
+    name = " ".join(name.split())
+    if not name or "-->" in name or "<!--" in name:
+        raise EditError("Choose a block name without HTML comment delimiters.")
+    return name
+
+
+def keyword_of(document):
+    return next((node.keyword for node in document.root.walk() if node.kind == "block"), "BLOC")
+
+
+def group(document, ids, name):
+    nodes = selected_nodes(document, ids)
+    parents = {child.id: parent for parent in document.root.walk() for child in parent.children}
+    parent = parents[nodes[0].id]
+    siblings = [child.id for child in parent.children]
+    if any(parents[node.id] is not parent for node in nodes) or \
+            siblings[siblings.index(nodes[0].id):][:len(nodes)] != [node.id for node in nodes]:
+        raise EditError("A block can only group neighbouring items of the same level.")
+    newline = newline_of(document.text)
+    keyword = keyword_of(document)
+    start, end = nodes[0].start, nodes[-1].end
+    inner = padded(document.source(start, end), newline)
+    block = f"<!-- {keyword}: {valid_name(name)} -->{newline}{newline}{inner}<!-- /{keyword} -->{newline}{newline}"
+    lines = document.lines[:start] + document.lines[end:]
+    text = restore_ending(document.text, splice(lines, start, [block], newline))
+    check(document, text)
+    refuse_leading_comment(document, text)
+    result = parse(text, document.slide_level)
+    return text, starts_of(result, [("block", block)])
+
+
+def block_node(document, identifier):
+    node = document.nodes().get(identifier)
+    if node is None or node.kind != "block":
+        raise EditError("Select a block.")
+    return node
+
+
+def ungroup(document, identifier):
+    ensure_safe(document)
+    node = block_node(document, identifier)
+    lines = list(document.lines)
+    for line in ([node.close] if node.close is not None else []) + [node.start]:
+        del lines[line]
+        if line < len(lines) and not lines[line].strip():
+            del lines[line]
+    text = restore_ending(document.text, "".join(lines))
+    check(document, text)
+    return text, []
+
+
+def toggle_hidden(document, ids):
+    """Comment the selected slides out, or restore them when they all are already."""
+    nodes = selected_nodes(document, ids)
+    slides = [item for node in nodes for item in node.walk() if item.kind == "slide"]
+    show = all(slide.opening is not None for slide in slides)
+    targets = [slide for slide in slides if show or slide.opening is None]
+    newline = newline_of(document.text)
+    lines = list(document.lines)
+    kinds = classify(lines, document.body, document.slide_level)
+    for slide in reversed(targets):
+        if show:
+            first, last = slide.opening, kinds[slide.opening][1]
+            inner = "".join(lines[first + 1:last])
+            for plain, escaped in ESCAPES:
+                inner = inner.replace(escaped, plain)
+            lines[first:last + 1] = [inner]
+            continue
+        # Comments written above the slide stay outside, above it.
+        first = next((i for i in range(slide.start, slide.end)
+                      if kinds[i][0] not in ("blank", "comment")), None)
+        if first is None:
+            raise EditError("This slide has nothing to hide.")
+        last = document.content_end(first, slide.end)
+        inner = padded_line("".join(lines[first:last]), newline)
+        for plain, escaped in ESCAPES:
+            if escaped in inner:
+                raise EditError(f"This slide already contains “{escaped}”; comment it by hand.")
+            inner = inner.replace(plain, escaped)
+        # Without heading or rule, nothing would tell the commented text is a slide.
+        if slide.marker == "implicit":
+            inner = "---" + newline + newline + inner
+        lines[first:last] = [f"<!--{newline}{inner}-->{newline}"]
+    text = "".join(lines)
+    if not document.text.endswith(("\n", "\r")):
+        text = text.removesuffix(newline)
+    result = parse(text, document.slide_level)
+    changed = {slide.id for slide in targets}
+    if len(result.slides()) != len(document.slides()) or \
+            any((item.opening is None) != show for item in result.slides() if item.id in changed):
+        raise EditError("This slide cannot be commented out safely; the document was left as is.")
+    if not show:
+        refuse_leading_comment(document, text)
+    if any(node.kind != "block" for node in nodes):
+        return text, [slide.id for slide in slides]
+    return text, [node.id for node in nodes]
+
+
+def padded_line(chunk, newline):
+    return chunk if chunk.endswith(("\n", "\r")) else chunk + newline
+
+
+def rename(document, identifier, name):
+    """Name a block, or set the title comment of a slide; an empty title removes it."""
+    ensure_safe(document)
+    node = document.nodes().get(identifier)
+    if node is None or node.kind == "document":
+        raise EditError("The selection no longer matches the document.")
+    newline = newline_of(document.text)
+    lines = list(document.lines)
+    if node.kind == "block":
+        lines[node.start] = f"<!-- {node.keyword}: {valid_name(name)} -->{newline}"
+        return "".join(lines), [identifier]
+    slide = node if node.kind == "slide" else node.children[0]
+    name = " ".join(name.split())
+    if any(delimiter in name for pair in ESCAPES for delimiter in pair):
+        raise EditError("Choose a title without HTML comment delimiters.")
+    hidden = slide.opening is not None
+    comment = f"<!-- title: {name} -->"
+    if hidden:
+        for plain, escaped in ESCAPES:
+            comment = comment.replace(plain, escaped)
+    at = slide.name_line
+    if at is not None and name:
+        lines[at] = comment + newline
+    elif at is not None:
+        del lines[at]
+        if 0 < at < len(lines) and not lines[at - 1].strip() and not lines[at].strip():
+            del lines[at]
+    elif name:
+        added = [comment + newline]
+        if slide.marker == "quiz":
+            # Inside its div the comment would be handed to the quiz filter.
+            if hidden:
+                raise EditError("Show this slide before naming it.")
+            at = slide.line
+        elif slide.marker == "implicit":
+            at = slide.line
+        else:
+            at = slide.line + 1
+            # Right under a rule, a line would open a metadata block.
+            if slide.marker == "rule":
+                added.insert(0, newline)
+            lines[at - 1] = padded_line(lines[at - 1], newline)
+        if at < len(lines) and lines[at].strip():
+            added.append(newline)
+        lines[at:at] = added
+    text = "".join(lines)
+    if text != document.text:
+        refuse_leading_comment(document, text)
+    return text, [identifier]
+
+
+def transfer(source, ids, destination, target_id, where, rewrite=lambda chunk: chunk, keep=False):
+    """Move or copy branches to another document. Returns (source text, destination text, ids)."""
+    nodes = selected_nodes(source, ids)
+    ensure_safe(destination)
+    target = destination.nodes().get(target_id) or destination.root
+    position = target_line(destination, target, where)
+    newline = newline_of(destination.text)
+    chunks = [unique_identifiers_if_clash(rewrite(chunk_of(source, node, position)), destination.text)
+              for node in nodes]
+    result_text = restore_ending(destination.text,
+                                 splice(destination.lines, position, chunks, newline))
+    result = parse(result_text, destination.slide_level)
+    expected = sum(fingerprints(destination).values()) + \
+        sum(1 for node in nodes for item in node.walk() if item.kind == "slide")
+    if sum(fingerprints(result).values()) != expected:
+        raise EditError("The destination cannot receive this content safely.")
+    refuse_leading_comment(destination, result_text)
+    source_text = source.text if keep else delete(source, ids)[0]
+    return source_text, result_text, starts_of(result, [(node.kind, chunk)
+                                                       for node, chunk in zip(nodes, chunks)])
+
+
+def unique_identifiers_if_clash(chunk, text):
+    found = []
+
+    def note(part):
+        found.extend(re.findall(r"\{[^{}\n]*?(?<![\w&])#([A-Za-z][\w-]*)", part))
+        return part
+
+    outside_code(chunk, note)
+    if any(re.search(rf"\{{[^{{}}\n]*#{re.escape(name)}(?![\w-])", text) for name in found):
+        return unique_identifiers(chunk, text)
+    return chunk
+
+
+def tree(document):
+    def serial(node):
+        return {
+            "id": node.id, "kind": node.kind, "title": node.title, "level": node.level,
+            "start": node.start, "end": node.end,
+            "textEnd": document.content_end(node.start, node.end),
+            "attributes": node.attributes, "marker": node.marker, "hidden": node.hidden,
+            "commented": node.opening is not None, "name": node.name,
+            "excerpt": excerpt(document, node) if node.kind == "slide" and not node.title else "",
+            "children": [serial(child) for child in node.children],
+        }
+    return serial(document.root)
+
+
+def gaps(document, start, end):
+    """Where the slides shown in lines [start, end) end: [{line (of the document), apart}].
+
+    `line` is the first one that is not blank after the slide's content, `end` when there is none
+    shown; inside a commented-out slide or a quiz, it is the line closing it. `apart` says that text
+    added there needs a blank line before what follows.
+    """
+    found = {}
+    lines = document.lines
+    for slide in document.slides():
+        last = document.content_end(slide.start, slide.end)
+        closing = last - 1 > slide.start and (slide.opening is not None and lines[last - 1].strip() == "-->"
+            or slide.marker == "quiz" and re.match(r"\s*:{3,}\s*$", lines[last - 1]))
+        if closing:
+            last -= 1
+        if not start < last <= end or slide.start < start:
+            continue
+        following = last
+        while following < end and not lines[following].strip():
+            following += 1
+        apart = not closing and (following < end or end < len(lines) and bool(lines[end].strip()))
+        found[following] = apart
+    return [{"line": line, "apart": apart} for line, apart in sorted(found.items())]
+
+
+def excerpt(document, node):
+    for line in document.lines[node.start:node.end]:
+        line = line.strip()
+        image = re.search(r"(?:image|data-background-image)\s*=\s*\"?([^\s\"}]+)", line)
+        if image:
+            return image[1]
+        if line and not RULE.match(line) and not line.startswith((":::", "<!--", "{{<", "```")):
+            text = plain_title(split_attributes(line.lstrip("#").strip())[0])
+            if text:
+                return text[:60]
+    return ""

@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Installs Quarto Workbench for the current account, from this checkout. Arch Linux only.
+# Never uses sudo: missing system packages are listed with the command to run.
+# Usage: ./install. Running it again does nothing that is already done.
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)
+source "$repo/bin/common.sh"
+q2_sha256=97ebb5b7f8179c57c16f1c0d3f8ee6df62b2f50d028744e21579c42de09db034
+q2_url=https://github.com/quarto-dev/q2/releases/download/v$q2_version/q2-$q2_version-linux_amd64.tar.gz
+
+packages=(quickshell qt6-base qt6-declarative qt6-wayland qt6-imageformats qt6-webengine chromium
+    python bubblewrap poppler python-xlrd ttf-jetbrains-mono-nerd
+    gcc make cmake ninja git pkgconf curl)
+# The window works without them; one action each does not.
+optional=(hyprpicker:'colour pipette' kitty:'Open in terminal' wl-clipboard:'file clipboard'
+    xdg-utils:'open a resource' glib2:'trash and open in Files operations' libnotify:'launcher messages')
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+scratch=()
+trap 'for path in "${scratch[@]}"; do rm -rf -- "$path"; done' EXIT
+
+(( $# == 0 )) || die 'Usage: ./install'
+(( EUID != 0 )) || die 'run it as your own account, not as root.'
+command -v pacman >/dev/null || die 'only Arch Linux is supported.'
+
+check_packages() {
+    local missing entry
+    missing=$(pacman -T "${packages[@]}") || true
+    [[ -z $missing ]] || die "missing packages. Run:
+    sudo pacman -S --needed $(tr '\n' ' ' <<< "$missing")"
+    for entry in "${optional[@]}"; do
+        pacman -T "${entry%%:*}" >/dev/null || say "Optional: ${entry%%:*} is not installed (${entry#*:})."
+    done
+}
+
+install_q2() {
+    local found version work
+    if found=$(find_q2); then
+        version=$("$found" --version 2>/dev/null) || version=unreadable
+        if [[ $version == *" $q2_version" ]]; then
+            say "q2 $q2_version: $found"
+        else
+            say "Warning: $found is '$version', not the qualified $q2_version. It is kept as it is."
+        fi
+        return
+    fi
+    [[ $(uname -m) == x86_64 ]] || die 'q2 is only pinned for x86_64.'
+    work=$(mktemp -d); scratch+=("$work")
+    say "Downloading q2 $q2_version"
+    curl --fail --location --silent --show-error --output "$work/q2.tar.gz" "$q2_url"
+    printf '%s  %s\n' "$q2_sha256" "$work/q2.tar.gz" | sha256sum --check --quiet ||
+        die 'the q2 archive does not match its pinned SHA-256.'
+    mkdir "$work/content"
+    tar -xzf "$work/q2.tar.gz" -C "$work/content" q2
+    mkdir -p -- "$HOME/.local/bin"
+    [[ ! -e $HOME/.local/bin/q2 && ! -L $HOME/.local/bin/q2 ]] || die "$HOME/.local/bin/q2 exists and cannot run."
+    install -m 755 -- "$work/content/q2" "$HOME/.local/bin/q2"
+    say "q2 $q2_version installed in $HOME/.local/bin/q2"
+}
+
+# Start a minimal shell that loads both plugins, offscreen, in a private runtime.
+probe_plugins() {
+    local imports=$1 directory output status=0
+    directory=$(mktemp -d /tmp/qwb-probe.XXXXXX); scratch+=("$directory")
+    cat > "$directory/shell.qml" <<'QML'
+import QtQuick
+import Quickshell
+import Dotfiles.Workbench
+import QMLTermWidget 2.0
+
+ShellRoot {
+    TextEdit { id: text }
+    QmdHighlighter { editor: text }
+    // linearTextBlending only exists in the patched terminal built here.
+    QMLTermWidget { visible: false; linearTextBlending: true }
+    Component.onCompleted: { console.info("QWB_PROBE_READY"); Qt.callLater(Qt.quit); }
+}
+QML
+    output=$(cd "$directory" && timeout 20 env -u WAYLAND_DISPLAY -u DISPLAY -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH \
+        LC_ALL=C.UTF-8 QT_QPA_PLATFORM=offscreen QML_IMPORT_PATH="$imports" QML2_IMPORT_PATH= HOME="$directory" \
+        XDG_RUNTIME_DIR="$directory" XDG_CONFIG_HOME="$directory" XDG_CACHE_HOME="$directory" \
+        XDG_DATA_HOME="$directory" XDG_STATE_HOME="$directory" "$quickshell_binary" -p "$directory" 2>&1) || status=$?
+    if (( status )) || [[ $output != *QWB_PROBE_READY* || $output =~ (ERROR|FATAL|Failed\ to\ load) ]]; then
+        printf '%s\n' "$output" >&2
+        return 1
+    fi
+}
+
+install_plugins() {
+    local identity build imports previous
+    identity=$(plugins_identity) || die 'Quickshell or its Qt libraries cannot be read.'
+    if plugins_present "$plugins_dir/$identity" &&
+        imports=$(plugins_import_path "$plugins_dir/$identity") && probe_plugins "$imports"; then
+        say 'Plugins: up to date'
+        return
+    fi
+    ( umask 077 && mkdir -p -- "$plugins_dir" "$cache_dir/downloads" )
+    # CMake and Ninja keep their paths: built in place, made visible by a link once it loads.
+    build=$(mktemp -d "$plugins_dir/build.XXXXXXXX"); scratch+=("$build")
+    say "Building the plugins (log: $cache_dir/build.log)"
+    { cmake -S "$repo/plugins" -B "$build" -G Ninja -DTERMINAL_DOWNLOAD_DIR="$cache_dir/downloads" &&
+        cmake --build "$build"; } > "$cache_dir/build.log" 2>&1 ||
+        { tail -n 30 "$cache_dir/build.log" >&2; die 'the plugins did not build.'; }
+    imports=$(plugins_import_path "$build") && plugins_present "$build" && probe_plugins "$imports" ||
+        die 'the built plugins do not load in Quickshell.'
+    rm -rf -- "${plugins_dir:?}/$identity"
+    ln -s -- "${build##*/}" "$plugins_dir/$identity"
+    scratch=("${scratch[@]/#$build}")
+    # An open window keeps reading its build: older ones only go while none runs.
+    if ! "$quickshell_binary" list --json --path "$repo/shell.qml" 2>/dev/null | grep -q '"pid"'; then
+        for previous in "$plugins_dir"/*; do
+            [[ $previous == "$plugins_dir/$identity" || $previous == "$build" ]] || rm -rf -- "$previous"
+        done
+    fi
+    say 'Plugins: built and loaded'
+}
+
+# Copy the data the Workbench had in the dotfiles. Originals stay; nothing here is overwritten.
+copy_once() {
+    local source=$1 destination=$2
+    [[ -f $source && ! -e $destination && ! -L $destination ]] || return 0
+    ( umask 077 && mkdir -p -- "${destination%/*}" )
+    cp --preserve=timestamps -- "$source" "$destination.part"
+    chmod 600 -- "$destination.part"
+    mv -- "$destination.part" "$destination"
+    say "Copied $source -> $destination"
+}
+
+migrate_data() {
+    local old_state old_config file name
+    old_state=$(xdg_base XDG_STATE_HOME .local/state)/dotfiles/quickshell
+    old_config=$(xdg_base XDG_CONFIG_HOME .config)/dotfiles
+    copy_once "$old_state/workbench/state.json" "$state_dir/quickshell/workbench/state.json"
+    for name in ai-models.json ai-provider files.json; do
+        copy_once "$old_state/$name" "$state_dir/quickshell/$name"
+    done
+    copy_once "$old_config/ai/settings.json" "$config_dir/ai/settings.json"
+    # Recovery copies are taken at every run: the Workbench of the dotfiles may still write some.
+    if [[ -d $old_state/workbench/recovery ]]; then
+        while IFS= read -r -d '' file; do
+            copy_once "$file" "$state_dir/quickshell/workbench/recovery/${file#"$old_state/workbench/recovery/"}"
+        done < <(find "$old_state/workbench/recovery" -type f -print0)
+    fi
+}
+
+link() {
+    local target=$1 link=$2
+    if [[ -e $link && ! -L $link ]]; then die "$link exists and is not a link: it is left as it is."; fi
+    [[ $(readlink -- "$link" 2>/dev/null) != "$target" ]] || return 0
+    mkdir -p -- "${link%/*}"
+    ln -sfnT -- "$target" "$link"
+}
+
+check_packages
+install_q2
+install_plugins
+migrate_data
+link "$repo/bin/quarto-workbench" "$HOME/.local/bin/quarto-workbench"
+link "$repo/share/quarto-workbench.desktop" "$data_home/applications/quarto-workbench.desktop"
+say 'Installed. Start with: quarto-workbench [course folder]'

@@ -1,0 +1,177 @@
+{
+  "Fragment": {
+    "prefix": "frag",
+    "body": [
+      "::: {.fragment}",
+      "${0}",
+      ":::"
+    ],
+    "description": "Quarto fragment"
+  },
+  "Fit Text": {
+    "prefix": "fit",
+    "body": [
+      "::: {.r-fit-text}",
+      "${0}",
+      ":::"
+    ],
+    "description": "RevealJS fit text"
+  },
+  "Generic Block": {
+    "prefix": "bloc",
+    "body": [
+      "::: {.${1:contenu}}",
+      "${0}",
+      ":::"
+    ],
+    "description": "Quarto block"
+  },
+  "Python Block": {
+    "prefix": "python",
+    "body": [
+      "```{python}",
+      "${0}",
+      "```"
+    ],
+    "description": "Python code block"
+  },
+  "Equal": {
+    "prefix": "=",
+    "body": [
+      "{{< equal >}}"
+    ]
+  },
+  "Minus": {
+    "prefix": "-",
+    "body": [
+      "{{< minus >}}"
+    ]
+  },
+  "Plus": {
+    "prefix": "+",
+    "body": [
+      "{{< plus >}}"
+    ]
+  },
+  "Dollar": {
+    "prefix": "$",
+    "body": [
+      "{{< dollar >}}"
+    ]
+  },
+  "Arrow": {
+    "prefix": "->",
+    "body": [
+      "{{< arrow >}}"
+    ]
+  },
+  "Braces": {
+    "prefix": "p",
+    "body": [
+      "{${0}}"
+    ]
+  },
+  "Brackets": {
+    "prefix": "s",
+    "body": [
+      "[${0}]"
+    ]
+  },
+  "Chrono": {
+    "prefix": "chrono",
+    "body": [
+      "{{< chrono min=${1:2} sec=0 >}}"
+    ]
+  },
+  "Space": {
+    "prefix": "space",
+    "body": [
+      "{{< space ${1:1} >}}"
+    ]
+  },
+  "Tab": {
+    "prefix": "tab",
+    "body": [
+      "{{< tab ${1:1} >}}"
+    ]
+  },
+  "Vertical Gap": {
+    "prefix": "gap",
+    "body": [
+      "{{< vgap ${1:1} >}}"
+    ]
+  },
+  "Header": {
+    "prefix": "header",
+    "body": [
+      "---",
+      "pagetitle: '${1:xxxx}'",
+      "author: nsv",
+      "date: last-modified",
+      "format: revealjs",
+      "---",
+      "",
+      "${0}"
+    ]
+  },
+  "BLOC": {
+    "prefix": "BLOC",
+    "body": [
+      "<!-- BLOC -->",
+      "",
+      "## BLOC ${1:x} {.bloc data-name=\"Bloc ${1}\"}",
+      "<!-- title: ${2} -->",
+      "",
+      "${0}"
+    ]
+  },
+  "End BLOC": {
+    "prefix": "/BLOC",
+    "body": [
+      "<!-- /BLOC -->"
+    ]
+  },
+  "2 Colonnes": {
+    "prefix": "cols",
+    "body": [
+      ":::: {.columns}",
+      "::: {.column width=\"${1:50%}\"}",
+      "${2}",
+      ":::",
+      "",
+      "::: {.column width=\"${3:50%}\"}",
+      "${4}",
+      ":::",
+      "::::"
+    ]
+  },
+  "Column": {
+    "prefix": "column",
+    "body": [
+      ":::: {.columns}",
+      "::: {.column width=\"50%\"}",
+      "${1}",
+      ":::",
+      "",
+      "::: {.column width=\"50%\"}",
+      "${0}",
+      ":::",
+      "::::"
+    ]
+  },
+  "Comment": {
+    "prefix": "comment",
+    "body": [
+      "<!-- ${0} -->"
+    ],
+    "description": "Commentaire"
+  },
+  "Image": {
+    "prefix": "image",
+    "body": [
+      "![](content/image/${1:image.png}){width=\"${2:80%}\"}",
+      "${0}"
+    ],
+    "description": "Insérer une image Quarto"
+  }
+}

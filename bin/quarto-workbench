@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Starts Quarto Workbench. Usage: quarto-workbench [course folder]
+set -eu
+repo=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+source "$repo/bin/common.sh"
+if (( $# > 1 )); then
+    printf '%s\n' 'Usage: quarto-workbench [course folder]' >&2
+    exit 2
+fi
+if (( $# )); then
+    [[ -d $1 ]] || { printf 'quarto-workbench: %s is not a folder\n' "$1" >&2; exit 2; }
+    QWB_COURSE=$(realpath -e -- "$1")
+    export QWB_COURSE
+fi
+
+notify() {
+    printf 'quarto-workbench: %s\n' "$1" >&2
+    if command -v notify-send >/dev/null 2>&1; then notify-send -a 'Quarto Workbench' 'Quarto Workbench' "$1" || :; fi
+}
+fail() { notify "$1"; exit 1; }
+find_q2 >/dev/null || fail 'Quarto 2 (q2) is not installed. Run ./install.'
+
+entry=$repo/shell.qml
+if LC_ALL=C.UTF-8 "$quickshell_binary" list --json --path "$entry" 2>/dev/null | grep -q '"pid"'; then
+    fail 'The window is already open.'
+fi
+
+# Without the plugins the window still opens: the source stays plain and there is no terminal.
+if build=$(plugins_current) && imports=$(plugins_import_path "$build"); then
+    export QML_IMPORT_PATH=$imports${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
+else
+    notify 'Plugins are missing or outdated: no colouring, folding or terminal. Run ./install.'
+fi
+( umask 077 && mkdir -p -- "$state_dir/quickshell/workbench" )
+exec "$quickshell_binary" --path "$entry" --no-duplicate

@@ -1,0 +1,290 @@
+diff --git a/lib/TerminalDisplay.cpp b/lib/TerminalDisplay.cpp
+index d6c1edf..4555490 100644
+--- a/lib/TerminalDisplay.cpp
++++ b/lib/TerminalDisplay.cpp
+@@ -24,6 +24,7 @@
+ #include "TerminalDisplay.h"
+
+ // C++
++#include <array>
+ #include <cmath>
+
+ // Qt
+@@ -48,6 +49,7 @@
+ #include <QStyle>
+ #include <QTimer>
+ #include <QtDebug>
++#include <QtEndian>
+ #include <QGuiApplication>
+ #include <QQuickWindow>
+ #include <QUrl>
+@@ -862,6 +864,117 @@ void TerminalDisplay::drawCursor(QPainter& painter,
+     }
+ }
+
++namespace {
++
++struct GlyphTransfer
++{
++    std::array<unsigned, 256> toLinear{};
++    std::array<unsigned char, 65536> toSrgb{};
++
++    GlyphTransfer()
++    {
++        for (unsigned i = 0; i < toLinear.size(); ++i) {
++            const double value = i / 255.0;
++            const double linear = value <= 0.04045 ? value / 12.92
++                : std::pow((value + 0.055) / 1.055, 2.4);
++            toLinear[i] = std::lround(linear * 65535);
++        }
++        for (unsigned i = 0; i < toSrgb.size(); ++i) {
++            const double value = i / 65535.0;
++            const double srgb = value <= 0.0031308 ? value * 12.92
++                : 1.055 * std::pow(value, 1 / 2.4) - 0.055;
++            toSrgb[i] = std::lround(srgb * 255);
++        }
++    }
++
++    int blend(int foreground, int background, unsigned alpha) const
++    {
++        return toSrgb[(toLinear[foreground] * alpha
++            + toLinear[background] * (255 - alpha) + 127) / 255];
++    }
++};
++
++void drawDeviceImage(QPainter& painter, const QTransform& transform,
++                     const QPoint& origin, const QImage& image)
++{
++    painter.save();
++    // The scratch image already matches the physical pixels. An integer blit
++    // also avoids Qt's transformed-image path at fractional output scales.
++    painter.setWorldTransform(transform.inverted() * painter.worldTransform());
++    painter.drawImage(origin, image);
++    painter.restore();
++}
++
++template<typename Draw>
++bool drawLinearGlyphs(QPainter& painter, const QRect& rect, Draw draw)
++{
++    // QQuickPaintedItem::Image rasterizes synchronously into this backing image.
++    // Other render targets, and translucent pixels without a known background,
++    // keep the original QPainter composition.
++    const QTransform transform = painter.deviceTransform();
++    if (painter.device()->devType() != QInternal::Image || transform.type() > QTransform::TxScale)
++        return false;
++    const auto& backing = *static_cast<const QImage*>(painter.device());
++    const bool rgba = backing.format() == QImage::Format_RGBA8888_Premultiplied
++        || backing.format() == QImage::Format_RGBX8888;
++    if (!rgba && backing.format() != QImage::Format_ARGB32_Premultiplied
++        && backing.format() != QImage::Format_RGB32)
++        return false;
++
++    // Include overhang from the glyphs (italic, combining marks, and wide text).
++    const int margin = painter.fontMetrics().height();
++    QRect bounds = transform.mapRect(QRectF(rect.adjusted(-margin, -margin, margin, margin)))
++        .toAlignedRect().intersected(backing.rect());
++    if (painter.hasClipping())
++        bounds &= transform.mapRect(painter.clipBoundingRect()).toAlignedRect();
++    if (bounds.isEmpty())
++        return true;
++
++    QImage glyphs(bounds.size(), QImage::Format_ARGB32_Premultiplied);
++    if (glyphs.isNull())
++        return false;
++    glyphs.fill(Qt::transparent);
++    {
++        QPainter mask(&glyphs);
++        mask.setRenderHints(painter.renderHints());
++        mask.setFont(painter.font());
++        mask.setPen(painter.pen());
++        auto offset = transform;
++        offset *= QTransform::fromTranslate(-bounds.x(), -bounds.y());
++        mask.setWorldTransform(offset);
++        draw(mask);
++    }
++
++    static const GlyphTransfer transfer;
++    const QRgb pen = painter.pen().color().rgb();
++    for (int y = 0; y < bounds.height(); ++y) {
++        auto* glyph = reinterpret_cast<QRgb*>(glyphs.scanLine(y));
++        const auto* background = reinterpret_cast<const QRgb*>(backing.constScanLine(bounds.y() + y))
++            + bounds.x();
++        for (int x = 0; x < bounds.width(); ++x) {
++            const unsigned coverage = qAlpha(glyph[x]);
++            if (coverage == 0 || coverage == 255)
++                continue;
++            const quint32 rgbaPixel = rgba ? qFromBigEndian<quint32>(background + x) : 0;
++            const QRgb bg = rgba ? (rgbaPixel >> 8) | (rgbaPixel << 24) : background[x];
++            if (qAlpha(bg) != 255)
++                continue;
++            // Keep the exact pen color for monochrome masks. Color glyphs
++            // supply their own RGB in the premultiplied scratch image.
++            const QRgb expected = qPremultiply((pen & 0x00ffffff) | (coverage << 24));
++            const QRgb foreground = glyph[x] == expected ? pen : qUnpremultiply(glyph[x]);
++            glyph[x] = qRgb(transfer.blend(qRed(foreground), qRed(bg), coverage),
++                transfer.blend(qGreen(foreground), qGreen(bg), coverage),
++                transfer.blend(qBlue(foreground), qBlue(bg), coverage));
++        }
++    }
++
++    drawDeviceImage(painter, transform, bounds.topLeft(), glyphs);
++    return true;
++}
++
++} // namespace
++
+ void TerminalDisplay::drawCharacters(QPainter& painter,
+                                      const QRect& rect,
+                                      const std::wstring& text,
+@@ -884,6 +997,10 @@ void TerminalDisplay::drawCharacters(QPainter& painter,
+     const bool useStrikeOut = style->rendition & RE_STRIKEOUT || font().strikeOut();
+     const bool useOverline = style->rendition & RE_OVERLINE || font().overline();
+
++    if (_linearTextBlending && !useUnderline && !useStrikeOut && !useOverline
++        && text.find_first_not_of(L' ') == std::wstring::npos)
++        return;
++
+     painter.setFont(font());
+
+     QFont font = painter.font();
+@@ -915,31 +1032,35 @@ void TerminalDisplay::drawCharacters(QPainter& painter,
+         drawLineCharString(painter,rect.x(),rect.y(),text,style);
+     else
+     {
+-        // Force using LTR as the document layout for the terminal area, because
+-        // there is no use cases for RTL emulator and RTL terminal application.
+-        //
+-        // This still allows RTL characters to be rendered in the RTL way.
+-        painter.setLayoutDirection(Qt::LeftToRight);
++        const auto draw = [&](QPainter& target) {
++            // Force using LTR as the document layout for the terminal area, because
++            // there is no use cases for RTL emulator and RTL terminal application.
++            //
++            // This still allows RTL characters to be rendered in the RTL way.
++            target.setLayoutDirection(Qt::LeftToRight);
+
+-        if (_bidiEnabled) {
+-            if (tooWide)
+-            {
+-                QRect drawRect(rect.topLeft(), rect.size());
+-                drawRect.setHeight(rect.height() + _drawTextAdditionHeight);
+-                painter.drawText(drawRect, Qt::AlignBottom, QString::fromStdWString(text));
++            if (_bidiEnabled) {
++                if (tooWide)
++                {
++                    QRect drawRect(rect.topLeft(), rect.size());
++                    drawRect.setHeight(rect.height() + _drawTextAdditionHeight);
++                    target.drawText(drawRect, Qt::AlignBottom, QString::fromStdWString(text));
++                }
++                else
++                {
++                    target.drawText(rect.x(), rect.y() + _fontAscent + _lineSpacing,
++                                     QString::fromStdWString(text));
++                }
+             }
+             else
+             {
+-                painter.drawText(rect.x(), rect.y() + _fontAscent + _lineSpacing,
+-                                 QString::fromStdWString(text));
++                QRect drawRect(rect.topLeft(), rect.size());
++                drawRect.setHeight(rect.height() + _drawTextAdditionHeight);
++                target.drawText(drawRect, Qt::AlignBottom, LTR_OVERRIDE_CHAR + QString::fromStdWString(text));
+             }
+-        }
+-        else
+-        {
+-            QRect drawRect(rect.topLeft(), rect.size());
+-            drawRect.setHeight(rect.height() + _drawTextAdditionHeight);
+-            painter.drawText(drawRect, Qt::AlignBottom, LTR_OVERRIDE_CHAR + QString::fromStdWString(text));
+-        }
++        };
++        if (!_linearTextBlending || !drawLinearGlyphs(painter, rect, draw))
++            draw(painter);
+     }
+ }
+
+@@ -1460,6 +1581,42 @@ void TerminalDisplay::focusInEvent(QFocusEvent*)
+
+ // QMLTermWidget version. See the upstream commented version for reference.
+ void TerminalDisplay::paint(QPainter *painter)
++{
++    // The software scene graph paints to a pixmap. Give the same composition
++    // path a raster backing image limited to the dirty rectangle in that case.
++    const QTransform transform = painter->deviceTransform();
++    if (!_linearTextBlending || painter->device()->devType() == QInternal::Image
++        || transform.type() > QTransform::TxScale) {
++        paintTerminal(painter);
++        return;
++    }
++
++    QRegion dirty(contentsRect());
++    if (painter->hasClipping())
++        dirty &= painter->clipRegion();
++    const QRect bounds = transform.mapRect(QRectF(dirty.boundingRect())).toAlignedRect();
++    if (bounds.isEmpty())
++        return;
++
++    QImage backing(bounds.size(), QImage::Format_ARGB32_Premultiplied);
++    if (backing.isNull()) {
++        paintTerminal(painter);
++        return;
++    }
++
++    backing.fill(Qt::transparent);
++    {
++        QPainter imagePainter(&backing);
++        imagePainter.setWorldTransform(transform * QTransform::fromTranslate(-bounds.x(), -bounds.y()));
++        imagePainter.setClipRegion(dirty);
++        imagePainter.setRenderHints(painter->renderHints());
++        imagePainter.setFont(painter->font());
++        paintTerminal(&imagePainter);
++    }
++    drawDeviceImage(*painter, transform, bounds.topLeft(), backing);
++}
++
++void TerminalDisplay::paintTerminal(QPainter *painter)
+ {
+     QRect cr = contentsRect();
+
+diff --git a/lib/TerminalDisplay.h b/lib/TerminalDisplay.h
+index 6f10aef..d0cc612 100644
+--- a/lib/TerminalDisplay.h
++++ b/lib/TerminalDisplay.h
+@@ -112,9 +112,21 @@ class KONSOLEPRIVATE_EXPORT TerminalDisplay : public QQuickPaintedItem
+    Q_PROPERTY(bool blinkingCursor       READ blinkingCursor   WRITE setBlinkingCursor NOTIFY blinkingCursorStateChanged)
+    Q_PROPERTY(bool antialiasText        READ antialias       WRITE setAntialias)
+    Q_PROPERTY(QStringList availableColorSchemes READ availableColorSchemes NOTIFY availableColorSchemesChanged)
++   Q_PROPERTY(bool linearTextBlending READ linearTextBlending WRITE setLinearTextBlending NOTIFY linearTextBlendingChanged)
+    Q_PROPERTY(bool useFBORendering      READ useFBORendering WRITE setUseFBORendering)
+
+ public:
++    bool linearTextBlending() const { return _linearTextBlending; }
++    void setLinearTextBlending(bool enabled)
++    {
++        if (_linearTextBlending != enabled) {
++            _linearTextBlending = enabled;
++            update();
++            emit linearTextBlendingChanged();
++        }
++    }
++    Q_SIGNAL void linearTextBlendingChanged();
++
+     /** Constructs a new terminal display widget with the specified parent. */
+     TerminalDisplay(QQuickItem *parent=0);
+     virtual ~TerminalDisplay();
+@@ -778,6 +790,7 @@ private:
+     void drawCursor(QPainter& painter, const QRect& rect , const QColor& foregroundColor,
+                                        const QColor& backgroundColor , bool& invertColors);
+     // draws the characters or line graphics in a text fragment
++    void paintTerminal(QPainter* painter);
+     void drawCharacters(QPainter& painter, const QRect& rect,  const std::wstring& text,
+                                            const Character* style, bool invertCharacterColor,
+                                            bool tooWide = false);
+@@ -966,6 +979,7 @@ private:
+     };
+     InputMethodData _inputMethodData;
+
++    bool _linearTextBlending = false;
+     static bool _antialiasText;   // do we antialias or not
+
+     //the delay in milliseconds between redrawing blinking text
