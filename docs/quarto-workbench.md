@@ -157,9 +157,29 @@ afterwards the chosen shares are kept.
 
 ### Overview
 
-The centre shows **one column per presentation**, as text: covers, sections,
-blocks and slides, a slide that renders several unfolding into them. No
-thumbnails: they stay in **Structure**.
+The centre shows **one column per presentation**, at one of four levels of
+**semantic zoom**, chosen with the four buttons of its header or with `Ctrl` and
+the wheel:
+
+| Level | A column shows |
+|---|---|
+| **Presentations** | its header only: title, path, slide count, sections and blocks |
+| **Blocks** (default) | cover, sections and blocks, each with its slide count; loose slides in a row gathered as `N slides` |
+| **Slides** | every title in its hierarchy, a slide that renders several unfolding into them |
+| **Previews** | the same rows with thumbnails |
+
+The level is remembered for each project. All levels are views of one structural
+model: selection, menu, keys, drag and drop are the same everywhere.
+
+- In **Blocks** and **Presentations**, `▶` (or a double click, or `←` `→`) opens a
+  row in place. What is opened there lasts as long as the window and is separate
+  from the folds of the two other levels and of Edit mode.
+- Changing level changes neither the active presentation nor the selection. A
+  selection inside a closed row marks that row; the first press of a key that
+  acts on it (`Delete`, `Ctrl+X`, `C`, `V`, `D`, `G`, `F2`, `Alt+↑↓`), or its
+  menu, opens the rows down to it, so that nothing is changed unseen.
+- A row `N slides` stands for those slides: it selects, moves and copies them all,
+  and takes a drop before the first or after the last.
 
 - The header of a column gives the title and path of the presentation and counts
   the slides of its deck (title slide included, hidden slides excluded). The
@@ -167,11 +187,12 @@ thumbnails: they stay in **Structure**.
   for the document: select it, its menu, drop on it to append at the end.
 - Each column scrolls on its own; when they do not all fit (at least 280 px each),
   the horizontal bar, the horizontal wheel or `Shift`+wheel move across the whole.
-- Columns are always unfolded there, without touching the folds of Edit mode;
-  covers, sections and blocks fold in both modes together.
+- Columns are always unfolded there, without touching the folds of Edit mode; in
+  **Slides** and **Previews**, covers, sections and blocks fold in both modes
+  together.
 - [Structural editing](#structural-editing) is that of the tree, moves and copies
   between presentations included; a drag near an edge scrolls.
-- A double click on a slide, on its title or its thumbnail, or `Enter`, opens the
+- A double click on a slide, on its title or its preview, or `Enter`, opens the
   editor on that slide, with the keyboard. A single click on the title of the
   selected slide renames it, once no second click has followed.
 
@@ -286,7 +307,8 @@ successful save.
 In `$XDG_STATE_HOME/quarto-workbench/quickshell/workbench/`: working folder,
 document and selection, for each presentation the slide left and the **Code**
 setting, open branches, Overview mode, widths and folding of the side
-columns, shares, folding and maximising of the panes, share of the resource tree,
+columns, shares, folding and maximising of the panes, level of Overview for each
+project, share of the resource tree,
 type of the active tab, tab and height of the diagnostics.
 
 Conversations and processes do not survive the closing of the window. On
@@ -688,9 +710,19 @@ project of 3,600 files and 2.9 GB, of which 0.5 GB of old output: the first copy
 takes 0.4 s to return and the disk then writes it behind; an up-to-date check
 takes 50 ms. `q2` itself rewrites the declared `resources` into the output at
 every render. The
-render writes nothing in the course. The selection and the visible slides are
-captured first; after an error, the last valid thumbnails remain shown. Code cells
-are not executed by default (**Code: skip/run** toggle of the toolbar). The "live"
+render writes nothing in the course.
+
+**Thumbnails are captured on demand**, one at a time: those of the rows on screen
+(with a few around them), in the tree or in **Previews**, and of the slide shown
+and its neighbours. Each request replaces the previous one, so what has been
+scrolled past is given up. A presentation shown in **Previews** that is not the
+active one is rendered when its slides come into view; with **Code: run**, it
+never is until chosen, and shows what the cache has. Entering **Previews**, or
+`F5`, renders the presentations in view again, which takes up a changed image,
+style or configuration. The cache is keyed by rendered content and the size and
+date of the resources; it keeps 4,000 images and 256 MB at most, the least
+recently asked for going first. After an error, the last valid thumbnails remain
+shown, else `…`. Code cells are not executed by default (**Code: skip/run** toggle of the toolbar). The "live"
 button of the preview, or a double click, opens the slide in an interactive
 Chromium window.
 
@@ -903,8 +935,31 @@ unfold everything 41 → 37 ms, typing 16 → 20 ms, typing in a folded file
 38 → 43 ms, change of document 54 to 76 → 54 to 80 ms. Everything stays under
 100 ms.
 
+### Overview at scale (25 December 2026)
+
+Offscreen window, software rendering, 800 synthetic slides in five presentations
+and a copy of the four Big Data lectures (293 slides):
+
+| Measure | 800 slides | Big Data |
+|---|---|---|
+| Columns shown after opening the folder | 120 to 170 ms | |
+| Change of level, rows rebuilt | 10 to 30 ms | 4 to 15 ms |
+| Change of level, laid out | 15 to 51 ms | 6 to 40 ms |
+| First preview | 35 to 40 ms | 37 ms |
+| The 24 previews on screen | 2 to 4 s | 4 s |
+| Longest interface gap, scrolling / changing level | 28 / 104 ms | 26 ms / — |
+| Window / Chromium memory (PSS) with previews | 200 / 330 to 380 MB | 180 / 600 MB |
+| Thumbnail cache after the run | 67 files, 0.4 MB | 44 files, 1.1 MB |
+
+Synthetic slides are a few lines of text; real ones weigh about 25 KB each.
+
 ## Limits
 
+- **Previews** of a presentation other than the active one need one render and one
+  page load before its first image; the one Chromium page serves them in turn.
+- A column is a list: **Previews** shows one slide per line, and titles are cut
+  short when several columns share a narrow window.
+- A folder with many presentations creates one column for each, on screen or not.
 - No interactive preview built into the window (Qt WebEngine unavailable).
 - References to files outside the Quarto context (without `_quarto.yml`, outside
   the folder of the document) are not followed by the render copy. Nor is, in
@@ -991,7 +1046,9 @@ once what it changed is laid out, so the next one may click on it.
 `central` covers a centralized project: detection, shared context, resources,
 renders and failures per presentation, transfers and restoration. `discovery`
 covers the changes made under an open window, and the way from Overview to a
-slide and back.
+slide and back. `zoom` covers the levels of Overview and the invalidation of
+previews; `scale` generates 800 slides and prints startup, level switching,
+memory, capture and scrolling figures.
 
 Profiles and selections add up: `--profile full --project <folder>`, and the
 project then counts as one more scenario in the total. The folder given is only

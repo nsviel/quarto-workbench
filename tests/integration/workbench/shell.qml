@@ -77,6 +77,20 @@ ShellRoot {
 
     property var marked: []
 
+    // The longest the interface thread went without running, while being watched.
+    property real beatAt: 0
+    property real beatGap: 0
+    Timer {
+        id: beat
+        interval: 4
+        repeat: true
+        onTriggered: {
+            const now = Date.now();
+            shell.beatGap = Math.max(shell.beatGap, now - shell.beatAt);
+            shell.beatAt = now;
+        }
+    }
+
     // The tests' channel: one connection, one request a line, answered in order. A `qs ipc` process
     // for each call cost more than most calls; the functions are those of the handler below.
     SocketServer {
@@ -111,6 +125,71 @@ ShellRoot {
     IpcHandler {
         id: api
         target: "test"
+
+        function watchGaps(): void {
+            shell.beatAt = Date.now();
+            shell.beatGap = 0;
+            beat.start();
+        }
+        function longestGap(): real {
+            beat.stop();
+            return shell.beatGap;
+        }
+
+        function level(name: string): void { window.setLevel(name); }
+        // How long the interface was held by a change of level, the rows rebuilt and laid out.
+        function timedLevel(name: string): real {
+            const start = Date.now();
+            window.setLevel(name);
+            const board = named(window.contentItem, "overview");
+            for (const view of board.views())
+                view.view.forceLayout();
+            return Date.now() - start;
+        }
+        function zoomed(): string {
+            const board = named(window.contentItem, "overview");
+            return JSON.stringify({level: window.overviewLevel, thumbWidth: board.thumbWidth,
+                primary: window.primary, selection: window.selection, doc: window.doc,
+                views: board.views().map(view => ({title: board.rows[view.head]?.heading ?? "",
+                    summary: board.rows[view.head]?.summary ?? "", headSelected: board.isSelected(board.rows[view.head]),
+                    rows: board.rows.slice(view.first, view.first + view.count).map(row => ({kind: row.kind,
+                        title: row.title, count: row.count ?? null, open: row.open,
+                        selected: board.isSelected(row)}))}))});
+        }
+        // The pictures of the rows on screen: how many there should be, and how many are shown.
+        function pictures(): string {
+            const board = named(window.contentItem, "overview");
+            const result = {rows: 0, ready: 0, sources: []};
+            for (const view of board.views()) {
+                const range = view.onScreen ? view.visibleRange() : null;
+                for (let i = range?.first ?? 0; range && i <= range.last; ++i) {
+                    const item = board.rows[i]?.slide ? view.view.itemAtIndex(i - view.first) : null;
+                    const image = item ? named(item, "thumbnail") : null;
+                    if (!image || !image.parent.visible)
+                        continue;
+                    result.rows++;
+                    if (image.status === Image.Ready) {
+                        result.ready++;
+                        result.sources.push(board.rows[i].title + "=" + image.source.toString().split("/").pop());
+                    }
+                }
+            }
+            return JSON.stringify(result);
+        }
+        function focusOverview(): void { named(window.contentItem, "overview").focusTree(); }
+        function openAll(open: bool): void { window.openAll(open); }
+        function toggleHead(column: int): void {
+            const board = named(window.contentItem, "overview");
+            window.toggle(board.rows[board.views()[column].head]);
+        }
+        function wheelBoard(delta: int, modifiers: int): void {
+            const board = named(window.contentItem, "overview");
+            mouse.mouseWheel(board, board.width / 4, board.height / 2, 0, delta, Qt.NoButton, modifiers);
+        }
+        function scrollBoard(column: int, fraction: real): void {
+            const view = named(window.contentItem, "overview").views()[column];
+            view.restore(fraction * view.view.contentHeight);
+        }
 
         function click(label: string): bool {
             const item = control(window.contentItem, label) ?? control(mouse.Window.window?.contentItem ?? window.contentItem, label);

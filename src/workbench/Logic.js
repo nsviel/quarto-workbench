@@ -156,6 +156,92 @@ function overview(course, presentations, trees, expanded) {
     return rows;
 }
 
+// The semantic zoom of the Overview, from the least to the most detailed.
+const LEVELS = ["presentations", "blocks", "slides", "previews"];
+
+// The rows of the Overview below the "slides" level: the presentations, their cover, sections and
+// blocks with what they count, and the loose slides of a presentation gathered in one "run" row.
+// Each is closed unless `opened` holds its key; a null `opened` opens them all.
+function summary(course, presentations, trees, level, opened) {
+    const rows = [];
+    const isOpen = key => opened === null || opened[key] === true;
+    const counted = node => slidesOf(node).filter(slide => !slide.commented).length;
+    for (const presentation of presentations) {
+        const run = overview(course, [presentation], trees, {});
+        const head = run[0];
+        const data = trees[presentation.path];
+        if (level === "presentations") {
+            let sections = 0;
+            let blocks = 0;
+            if (data)
+                walk(data.tree, node => {
+                    sections += node.kind === "section" ? 1 : 0;
+                    blocks += node.kind === "block" ? 1 : 0;
+                });
+            Object.assign(head, {local: true, expandable: !!data, open: !!data && isOpen(head.key),
+                summary: !data ? "" : sections + (sections === 1 ? " section · " : " sections · ")
+                    + blocks + (blocks === 1 ? " block" : " blocks")});
+        }
+        rows.push(head);
+        if (level === "presentations" && !head.open)
+            continue;
+        let closed = -1;        // the depth under which rows are left out
+        for (let i = 1; i < run.length; ++i) {
+            const row = run[i];
+            if (closed >= 0 && row.depth > closed)
+                continue;
+            closed = -1;
+            let end = i;
+            while (row.depth === 2 && row.kind === "slide" && run[end + 1]?.depth === 2
+                    && run[end + 1].kind === "slide")
+                end++;
+            if (end > i) {
+                const slides = run.slice(i, end + 1);
+                const key = presentation.path + "/run/" + row.key;
+                const open = isOpen(key);
+                const last = slides[slides.length - 1].last;
+                rows.push({key, doc: row.doc, id: "run:" + row.id, kind: "run", ids: slides.map(item => item.id),
+                    title: slides.length + " slides", depth: 2, guides: row.guides, last, local: true,
+                    expandable: true, open, node: null, slide: null});
+                if (open)
+                    slides.forEach((item, at) => rows.push(Object.assign({}, item, {depth: 3,
+                        guides: row.guides.concat([!last]), last: at === slides.length - 1})));
+                i = end;
+                continue;
+            }
+            if (["cover", "section", "block"].includes(row.kind)) {
+                const open = row.expandable && isOpen(row.key);
+                rows.push(Object.assign(row, {local: true, open, count: row.node ? counted(row.node) : 1}));
+                if (!open)
+                    closed = row.depth;
+            } else {
+                rows.push(row);
+            }
+        }
+    }
+    return rows;
+}
+
+// The keys to open in a summary so that these nodes of a presentation show.
+function revealing(course, presentation, trees, level, ids) {
+    const rows = summary(course, [presentation], trees, level, null);
+    const keys = [];
+    for (const id of ids) {
+        let at = rows.findIndex(row => row.kind !== "run" && (row.id === id || row.kind === "cover" && row.target === id));
+        if (at < 0)
+            continue;
+        let depth = rows[at].depth;
+        while (--at >= 0) {
+            if (rows[at].depth < depth) {
+                depth = rows[at].depth;
+                if (rows[at].local)
+                    keys.push(rows[at].key);
+            }
+        }
+    }
+    return keys;
+}
+
 // What folds inside the documents: cover, sections and blocks, at any depth.
 function branches(course, documents, trees) {
     const open = {};

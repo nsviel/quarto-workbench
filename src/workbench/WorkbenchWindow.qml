@@ -43,6 +43,11 @@ FloatingWindow {
     property bool structureOpen: true
     property bool toolsOpen: true
     property bool overview: false       // in place of the editor and the slide
+    // Project -> level of the semantic zoom of its Overview.
+    property var levels: ({})
+    readonly property string overviewLevel: levels[backend.course?.path] ?? "blocks"
+    // What is opened in a summary level, for as long as the window.
+    property var opened: ({})
     property bool editorOpen: true
     property bool previewOpen: true
     property bool resourcesOpen: true
@@ -85,6 +90,22 @@ FloatingWindow {
     property var pendingSelect: null
     property var pendingSource: null
     property var closing: false
+    onOverviewChanged: {
+        if (overview && overviewLevel === "previews")
+            prioritize(true);
+        // A structure going out of sight hands the keyboard to the one taking its place: no key
+        // acts from a tree that is not seen. Looked at once the change is done, the editor having
+        // perhaps taken the keyboard meanwhile.
+        Qt.callLater(() => {
+            const hidden = overview ? tree : board;
+            for (let item = content.Window.activeFocusItem; item; item = item.parent) {
+                if (item === hidden) {
+                    focusTree();
+                    break;
+                }
+            }
+        });
+    }
 
     // --- Persistence ----------------------------------------------------------------------------
 
@@ -96,7 +117,7 @@ FloatingWindow {
         hash: backend.course ? slideOf(primary)?.hash ?? "" : saved.hash ?? "",
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
         workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
-        resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, runs,
+        resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, runs, levels,
         visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: slideOf(primary)?.hash ?? ""}})
             : visits
     })
@@ -223,6 +244,7 @@ FloatingWindow {
         const listed = path => backend.presentations.some(item => item.path === path);
         expanded = rekeyed(expanded, renamed);
         runs = rekeyed(runs, renamed);
+        opened = rekeyed(opened, renamed);
         visits = rekeyed(visits, renamed);
         tree.renamed(renamed);
         board.renamed(renamed);
@@ -533,6 +555,19 @@ FloatingWindow {
     function select(row, mode, rows = structure.rows) {
         if (!row || row.kind === "course")
             return;
+        // A run of loose slides stands for all of them.
+        if (row.kind === "run") {
+            const ids = row.doc === doc && mode === "toggle"
+                ? (row.ids.every(id => selection.includes(id)) ? selection.filter(id => !row.ids.includes(id))
+                    : selection.filter(id => id !== "doc" && !row.ids.includes(id)).concat(row.ids))
+                : row.ids;
+            if (row.doc === doc && mode === "range" && primary && primary !== "doc") {
+                extend(row, rows);
+            } else if (ids.length) {
+                setSelection(row.doc, ids, ids[0]);
+            }
+            return;
+        }
         if (row.kind === "document" && !backend.trees[row.doc])
             return;
         if (row.kind === "part") {
@@ -551,21 +586,73 @@ FloatingWindow {
             if (ids.length)
                 setSelection(row.doc, ids, ids.includes(row.id) ? row.id : ids[ids.length - 1]);
         } else if (mode === "range" && row.doc === doc && primary && primary !== "doc") {
-            const from = rows.findIndex(item => item.doc === doc && item.id === primary);
-            const to = rows.findIndex(item => item.doc === doc && item.id === row.id);
-            if (from >= 0 && to >= 0) {
-                // The Cover row stands for the opening slide, shown under it or not.
-                const ids = rows.slice(Math.min(from, to), Math.max(from, to) + 1)
-                    .filter(item => item.doc === doc && !["document", "part"].includes(item.kind))
-                    .map(item => item.kind === "cover" ? item.target : item.id);
-                part = -1;
-                selection = ids.filter((id, at) => ids.indexOf(id) === at);
-                lead = row.id;
-                showSelection();
-            }
+            extend(row, rows);
         } else {
             setSelection(row.doc, [row.id], row.id);
         }
+    }
+
+    // From the first one chosen to `row`, in the order of the rows.
+    function extend(row, rows) {
+        const holds = id => item => item.doc === doc && (item.id === id || item.kind === "run" && item.ids.includes(id));
+        let from = rows.findIndex(item => item.doc === doc && item.id === primary);
+        if (from < 0)
+            from = rows.findIndex(holds(primary));
+        const to = rows.findIndex(item => item.doc === doc && item.id === row.id);
+        if (from < 0 || to < 0)
+            return;
+        // The Cover row stands for the opening slide, shown under it or not.
+        const ids = [].concat(...rows.slice(Math.min(from, to), Math.max(from, to) + 1)
+            .filter(item => item.doc === doc && !["document", "part"].includes(item.kind))
+            .map(item => item.kind === "cover" ? item.target : item.kind === "run" ? item.ids : item.id));
+        part = -1;
+        selection = ids.filter((id, at) => ids.indexOf(id) === at);
+        lead = row.kind === "run" ? row.ids[row.ids.length - 1] : row.id;
+        showSelection();
+    }
+
+    // --- Semantic zoom --------------------------------------------------------------------------
+
+    function setLevel(level) {
+        if (!backend.course || level === overviewLevel)
+            return;
+        const focused = board.activeFocus || content.Window.activeFocusItem === null;
+        levels = Object.assign({}, levels, {[backend.course.path]: level});
+        if (focused)
+            Qt.callLater(focusTree);
+        if (level === "previews")
+            prioritize(true);
+    }
+
+    function zoom(step) {
+        const at = Logic.LEVELS.indexOf(overviewLevel) + step;
+        if (at >= 0 && at < Logic.LEVELS.length)
+            setLevel(Logic.LEVELS[at]);
+    }
+
+    function openRows(keys, open) {
+        const changed = Object.assign({}, opened);
+        for (const key of keys)
+            changed[key] = open;
+        opened = changed;
+        rebuildStructure();
+    }
+
+    // Open a summary down to what is selected.
+    function openSelection() {
+        const presentation = presentations.find(item => item.path === doc);
+        if (board.summarized && presentation)
+            openRows(Logic.revealing(backend.course, presentation, backend.trees, overviewLevel, selection), true);
+    }
+
+    function openAll(open) {
+        if (!open) {
+            opened = {};
+            rebuildStructure();
+            return;
+        }
+        openRows(Logic.summary(backend.course, presentations, backend.trees, overviewLevel, null)
+            .filter(row => row.local).map(row => row.key), true);
     }
 
     // What the keyboard and the thumbnails follow: the tree, or the Overview when it is shown.
@@ -584,9 +671,12 @@ FloatingWindow {
     }
 
     function toggle(row) {
+        if (row.local) {
+            openRows([row.key], !row.open);
+            return;
+        }
         expanded = Object.assign({}, expanded, {[row.key]: !row.open});
         rebuildStructure();
-        prioritize();
     }
 
     function foldAll(keys, fold) {
@@ -595,7 +685,6 @@ FloatingWindow {
             changed[key] = !fold;
         expanded = changed;
         rebuildStructure();
-        prioritize();
     }
 
     // A selection of several is followed by what its nodes are, their ids being positions. Typing
@@ -720,14 +809,37 @@ FloatingWindow {
         structure.focusTree();
     }
 
-    function prioritize() {
-        backend.send("priority", {ids: (slideOf(primary) ? [slideOf(primary).id] : []).concat(structure.visibleSlides())});
+    // Ask for the thumbnails on screen. Each request replaces the one before: what has scrolled out
+    // of sight is no longer captured. `refresh` has the presentations in view rendered again.
+    property bool refreshPreviews: false
+    function prioritize(refresh) {
+        if (refresh)
+            refreshPreviews = true;
+        if (!previewRequest.running)
+            previewRequest.start();
+    }
+
+    Timer {
+        id: previewRequest
+        interval: 80
+        onTriggered: {
+            const wanted = window.structure.previewed();
+            // The slide shown and its neighbours come first, whatever the structure shows.
+            const shown = [window.primary, window.neighbourSlide(1), window.neighbourSlide(-1)]
+                .map(id => window.slideOf(id)?.hash).filter(hash => hash);
+            if (window.doc && shown.length)
+                wanted[window.doc] = [...new Set(shown.concat(wanted[window.doc] ?? []))];
+            const paths = Object.keys(wanted).sort((a, b) => (b === window.doc) - (a === window.doc));
+            backend.send("previews", {refresh: window.refreshPreviews, wanted: paths.map(path =>
+                ({doc: path, hashes: wanted[path], execute: window.runs[path] === true}))});
+            window.refreshPreviews = false;
+        }
     }
 
     function render() {
         if (doc)
-            backend.send("render", {doc, execute: executeCode,
-                priority: (slideOf(primary) ? [slideOf(primary).id] : []).concat(structure.visibleSlides())});
+            backend.send("render", {doc, execute: executeCode});
+        prioritize();
     }
 
     // --- Operations -----------------------------------------------------------------------------
@@ -1061,6 +1173,8 @@ FloatingWindow {
             const data = backend.trees[event.doc];
             if (ids.length) {
                 setSelection(event.doc, ids, ids[0]);
+                if (overview)
+                    openSelection();
                 revealSelection();
             } else if (data) {
                 const node = Logic.atLine(data.tree, editor.startLine) ?? Logic.slidesOf(data.tree).pop();
@@ -1140,7 +1254,10 @@ FloatingWindow {
     Shortcut {
         sequence: "F5"
         enabled: !folderPicker.active
-        onActivated: window.render()
+        onActivated: {
+            window.render();
+            window.prioritize(true);
+        }
     }
 
     // --- Interface ------------------------------------------------------------------------------
@@ -1416,7 +1533,6 @@ FloatingWindow {
                     backend: backend
                     app: window
                     columnar: true
-                    thumbWidth: 0
                 }
                 SplitColumn {
                     id: work

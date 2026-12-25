@@ -13,7 +13,12 @@ Item {
     required property var backend
     required property var app
     property var rows: []
-    property int thumbWidth: 128
+    property int thumbWidth: columnar && level === "previews"
+        ? Math.max(120, Math.min(240, Math.floor(columnWidth * 0.5))) : columnar ? 0 : 128
+    // The semantic zoom of the Overview; the tree of Edit mode has none.
+    readonly property string level: columnar ? app.overviewLevel : ""
+    readonly property bool summarized: level === "presentations" || level === "blocks"
+    property int wheeled: 0
     readonly property int indent: 18
     readonly property color guide: Shared.Config.border
 
@@ -23,6 +28,7 @@ Item {
     property int dropIndex: -1
     property int hoverIndex: -1
     property string dropWhere: ""
+    property string dropTarget: ""
     property point pointer: Qt.point(0, 0)      // in the pane
     readonly property bool dragging: dragIds.length > 0
     property bool dragCopy: false
@@ -47,7 +53,7 @@ Item {
         });
         return result;
     }
-    readonly property int minimumColumnWidth: 280
+    readonly property int minimumColumnWidth: level === "previews" ? 320 : 280
     readonly property int columnWidth: Math.max(minimumColumnWidth, Math.floor(width / Math.max(1, columns.length)))
     readonly property alias board: board
 
@@ -61,7 +67,8 @@ Item {
 
     // The branches the header button folds or unfolds together; documents keep their own state.
     property var branches: []
-    readonly property bool folded: branches.length > 0 && branches.every(key => app.expanded[key] === false)
+    readonly property bool folded: summarized ? !rows.some(row => row.local && row.open)
+        : branches.length > 0 && branches.every(key => app.expanded[key] === false)
 
     // The row whose name is being typed: {doc, id}, or null.
     property var renaming: null
@@ -120,8 +127,18 @@ Item {
         }
     }
 
-    // A sideways wheel, or Shift and the wheel, moves across the columns.
+    // Ctrl and the wheel zoom from one level to the next; a sideways wheel, or Shift and the wheel,
+    // moves across the columns.
     function scrollColumns(wheel) {
+        if (columnar && !dragging && wheel.modifiers & Qt.ControlModifier) {
+            // A touchpad sends small steps: one level for each notch of a wheel.
+            wheeled += wheel.angleDelta.y || wheel.pixelDelta.y * 2;
+            if (Math.abs(wheeled) >= 120) {
+                app.zoom(wheeled > 0 ? 1 : -1);
+                wheeled = 0;
+            }
+            return true;
+        }
         const shifted = wheel.modifiers & Qt.ShiftModifier;
         const delta = wheel.angleDelta.x || (shifted ? wheel.angleDelta.y : 0);
         if (!columnar || !delta)
@@ -163,7 +180,9 @@ Item {
             const anchor = left < 0 ? "" : rows[columns[left].head]?.doc ?? "";
             const offset = board.contentX - Math.max(0, left) * columnWidth;
             const contentX = board.contentX;
-            rows = Logic.overview(course, app.presentations, trees, app.expanded);
+            // From the level itself: `summarized` may not have followed it yet.
+            rows = level === "presentations" || level === "blocks" ? Logic.summary(course, app.presentations, trees, level, app.opened)
+                : Logic.overview(course, app.presentations, trees, app.expanded);
             branches = Logic.branches(course, app.presentations, trees);
             for (const view of views()) {
                 const path = view.headRow?.doc;
@@ -176,6 +195,7 @@ Item {
             board.contentX = Math.max(0, Math.min(now < 0 ? contentX : now * columnWidth + offset,
                 board.contentWidth - board.width));
             moves = {};
+            app.prioritize();
             return;
         }
         scrolls[shownDoc] = single.position();
@@ -186,6 +206,17 @@ Item {
         rows = Logic.flatten(course, documents, trees, app.expanded);
         branches = Logic.branches(course, documents, trees);
         single.restore(scrolls[shownDoc] ?? 0);
+        app.prioritize();
+    }
+
+    // Another level: other rows, from the top, the selection brought back into view.
+    onLevelChanged: if (columnar && visible) {
+        renaming = null;
+        cancelDrag();
+        rebuild();
+        for (const view of views())
+            view.restore(0);
+        reveal();
     }
 
     // The row the cursor is on: the shown part when its slide is unfolded, else the node itself.
@@ -195,13 +226,37 @@ Item {
         // The opening slide under a folded Cover is that row.
         if (whole < 0)
             whole = rows.findIndex(row => row.doc === app.doc && row.kind === "cover" && row.target === cursor);
+        // Not shown at this level: what holds it, else its presentation.
+        if (whole < 0 && summarized && cursor) {
+            whole = rows.findIndex(row => row.doc === app.doc && row.kind === "run" && row.ids.includes(cursor));
+            const data = backend.trees[app.doc];
+            const around = data ? Logic.ancestors(data.tree, cursor).reverse() : [];
+            for (let i = 0; whole < 0 && i < around.length; ++i)
+                whole = rows.findIndex(row => row.doc === app.doc && row.id === around[i]);
+            if (whole < 0)
+                whole = rows.findIndex(row => row.column && row.doc === app.doc);
+        }
         const shown = whole < 0 || app.currentPart < 0 ? -1
             : rows.findIndex((row, at) => at > whole && row.doc === app.doc && row.id === cursor
                 && row.part === app.currentPart);
         return shown < 0 ? whole : shown;
     }
 
+    // Whether something selected is inside a closed row: no key or menu acts on what is not seen.
+    function hiddenSelection() {
+        const data = backend.trees[app.doc];
+        if (!summarized || !data)
+            return false;
+        const shown = id => rows.some(row => row.doc === app.doc && (row.id === id
+            || row.kind === "cover" && row.target === id
+            || row.kind === "run" && row.ids.includes(id) && row.ids.every(item => app.selection.includes(item))));
+        return app.selection.includes("title") && !shown("title")
+            || Logic.outermost(data.tree, app.selection).some(node => !shown(node.id));
+    }
+
     function isSelected(row) {
+        if (row?.kind === "run")
+            return row.doc === app.doc && row.ids.every(id => app.selection.includes(id));
         if (!row || row.doc !== app.doc || !app.selection.includes(row.id))
             return false;
         const single = app.selection.length === 1 && app.currentPart >= 0;
@@ -218,18 +273,23 @@ Item {
         });
     }
 
-    // Slides of the rows on screen, so that their thumbnails are captured first.
-    function visibleSlides() {
-        const result = [];
-        const view = viewOf(rows.findIndex(row => row.doc === app.doc));
-        if (!view)
+    // The slides whose thumbnails are on screen or about to be, by presentation.
+    function previewed() {
+        const result = {};
+        if (!visible || thumbWidth <= 0)
             return result;
-        const first = Math.max(view.first, view.indexAt(view.headerHeight + 4));
-        for (let i = first; i < rows.length && result.length < 24; ++i) {
-            const row = rows[i];
-            if (row.doc === app.doc && row.slide && row.kind !== "part")
-                result.push(row.id);
+        for (const view of views()) {
+            const range = view.onScreen ? view.visibleRange() : null;
+            if (!range)
+                continue;
+            for (let i = Math.max(view.first, range.first - 2); i <= Math.min(view.first + view.count - 1, range.last + 6); ++i) {
+                const row = rows[i];
+                if (row?.slide && row.kind !== "document")
+                    (result[row.doc] || (result[row.doc] = new Set())).add(row.slide.hash);
+            }
         }
+        for (const path in result)
+            result[path] = [...result[path]];
         return result;
     }
 
@@ -255,6 +315,14 @@ Item {
         const shift = event.modifiers & Qt.ShiftModifier;
         const row = root.rows[root.indexOfSelection()];
         event.accepted = true;
+        const acts = control && [Qt.Key_C, Qt.Key_X, Qt.Key_V, Qt.Key_D, Qt.Key_G].includes(event.key)
+            || alt && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
+            || event.key === Qt.Key_Delete || event.key === Qt.Key_F2;
+        if (acts && !dragging && hiddenSelection()) {
+            root.app.openSelection();
+            root.app.notify("The selection is now shown: press again.");
+            return;
+        }
         if (dragging) {
             if (event.key === Qt.Key_Escape)
                 root.cancelDrag();
@@ -275,7 +343,7 @@ Item {
         else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
             root.moveCursor(event.key === Qt.Key_Up ? -1 : 1, shift);
         else if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && row) {
-            if (row.expandable && !(columnar && row.kind === "document")
+            if (row.expandable && !(columnar && row.kind === "document" && !row.local)
                         && row.open === (event.key === Qt.Key_Left))
                 root.app.toggle(row);
             else if (!row.expandable && row.slide)
@@ -338,6 +406,8 @@ Item {
     }
 
     function openMenu(anchor, x, y) {
+        if (hiddenSelection())
+            app.openSelection();
         menu.entries = menuEntries();
         menu.openAt(anchor, x, y);
     }
@@ -427,9 +497,13 @@ Item {
         const dragged = Logic.outermost(source.tree, dragIds);
         if (!dragged.length)
             return;
-        const node = row.kind === "document" ? data.tree : row.node;
+        // A run is its slides: before the first of them or after the last.
+        const aim = row.kind === "run" ? row.ids[ratio < 0.5 ? 0 : row.ids.length - 1] : row.id;
+        const node = row.kind === "document" ? data.tree : row.kind === "run" ? Logic.find(data.tree, aim) : row.node;
         let where;
-        if (row.kind === "document")
+        if (row.kind === "run")
+            where = ratio < 0.5 ? "before" : "after";
+        else if (row.kind === "document")
             where = "inside";
         else if (row.kind === "slide")
             where = !part && ratio < 0.5 ? "before" : "after";
@@ -450,6 +524,7 @@ Item {
         if (problem === null)
             return;
         dropIndex = index;
+        dropTarget = row.kind === "document" ? "doc" : aim;
         dropDoc = same ? "" : row.doc;
         dropWhere = where;
         dropProblem = problem;
@@ -475,6 +550,7 @@ Item {
         const source = dragDoc;
         const where = dropWhere;
         const problem = dropProblem;
+        const target = dropTarget;
         cancelDrag();
         if (!row)
             return;
@@ -484,7 +560,7 @@ Item {
         }
         app.operate(copy ? "copy" : "move", {doc: source, ids,
             dstDoc: row.doc === source ? "" : row.doc,
-            target: row.kind === "document" ? "doc" : row.id,
+            target,
             where: row.kind === "document" ? "after" : where});
     }
 
@@ -567,13 +643,19 @@ Item {
             title: root.columnar ? "Overview" : "Structure"
             glyph: ""
             actions: [
+                ZoomControl {
+                    visible: root.columnar
+                    level: root.level
+                    onChosen: level => root.app.setLevel(level)
+                },
                 Shared.PopupActionButton {
                     compact: true
                     quiet: true
                     glyph: root.folded ? "\ueb95" : "\ueac5"
                     tooltip: root.folded ? "Unfold all" : "Fold all"
-                    enabled: root.branches.length > 0
-                    onClicked: root.app.foldAll(root.branches, !root.folded)
+                    enabled: root.summarized || root.branches.length > 0
+                    onClicked: root.summarized ? root.app.openAll(root.folded)
+                        : root.app.foldAll(root.branches, !root.folded)
                 }
             ]
         }
@@ -591,6 +673,14 @@ Item {
         thumbWidth: root.thumbWidth
     }
 
+    // Under the columns, for what their rows leave: the strip of a scroll bar, a separator.
+    MouseArea {
+        anchors.fill: board
+        visible: root.columnar
+        acceptedButtons: Qt.NoButton
+        onWheel: wheel => wheel.accepted = root.scrollColumns(wheel)
+    }
+
     Flickable {
         id: board
         anchors.fill: parent
@@ -599,6 +689,8 @@ Item {
         clip: true
         contentWidth: root.columns.length * root.columnWidth
         contentHeight: height
+        onContentXChanged: root.app.prioritize()
+        onWidthChanged: root.app.prioritize()
         boundsBehavior: Flickable.StopAtBounds
         interactive: false
         ScrollBar.horizontal: ScrollBar {
@@ -633,6 +725,7 @@ Item {
                         count: column.span.count
                         lifted: 2           // the course and the document
                         thumbWidth: root.thumbWidth
+                        onScreen: column.x + column.width > board.contentX && column.x < board.contentX + board.width
                     }
                     Shared.Separator {
                         visible: column.index < repeater.count - 1

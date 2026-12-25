@@ -811,6 +811,21 @@ class Files(unittest.TestCase):
         self.assertEqual(image.read_text(), "x")
 
 
+class Thumbnails(unittest.TestCase):
+    def test_cache_is_bounded_by_count_and_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for age in range(6):
+                image = folder / f"{age}.webp"
+                image.write_bytes(b"x" * 100)
+                os.utime(image, (1_000_000 - age, 1_000_000 - age))
+            left = lambda: sorted(item.stem for item in folder.iterdir())
+            backend.prune(folder, keep=4, size=10_000)
+            self.assertEqual(left(), ["0", "1", "2", "3"])
+            backend.prune(folder, keep=4, size=250)
+            self.assertEqual(left(), ["0", "1"])
+
+
 class Saving(unittest.TestCase):
     """The edit command of the backend: what the editor relies on to lose nothing."""
 

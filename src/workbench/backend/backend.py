@@ -75,7 +75,8 @@ def tree_of(document):
 class Renderer(threading.Thread):
     """Owns q2 and the browser, so the interface never waits for them.
 
-    Only the latest render and the latest preview asked for are worth running.
+    Only the latest render and the latest preview asked for are worth running. Thumbnails are captured
+    one at a time, for the slides the window last said it shows.
     """
 
     def __init__(self):
@@ -83,7 +84,13 @@ class Renderer(threading.Thread):
         self.wake = threading.Condition()
         self.next_render = None     # (path, execute)
         self.next_preview = None    # (path, name, step, fragment)
-        self.priority = []
+        self.wanted = []            # (path, hashes, execute, source), the presentation shown first
+        self.work = False           # there may be a wanted thumbnail to capture
+        self.generation = 0         # raised to have the decks in view rendered again
+        self.failed = {}            # document -> (source, execute) that did not render
+        self.broken = set()         # thumbnails that could not be captured
+        self.captured = 0           # since the cache was last pruned
+        self.current = None         # the document last asked to be rendered
         self.browser = None
         self.deck = None
         self.decks = {}             # document -> {page, hashes: {hash: (h, v)}, indexes}
@@ -112,7 +119,25 @@ class Renderer(threading.Thread):
             setattr(self, "next_" + kind, None)
             return job
 
+    def want(self, wanted, refresh=False):
+        """Replace what is wanted: whatever was asked before and is not there is given up."""
+        with self.wake:
+            if refresh:
+                self.generation += 1
+                self.failed.clear()
+                self.broken.clear()
+            self.wanted, self.work = wanted, True
+            self.wake.notify()
+
+    def reset(self):
+        with self.wake:
+            self.wanted, self.current = [], None
+            self.decks.clear()
+            self.failed.clear()
+            self.broken.clear()
+
     def request(self, path, source, execute):
+        self.current = str(path)
         with self.lock:
             self.latest[str(path)] = (source, execute)
             # Only the latest render request is run: a deck waited for elsewhere will not come.
@@ -154,29 +179,78 @@ class Renderer(threading.Thread):
         emit("present", doc=name, state="failed",
              message="Not presented: the presentation does not render.")
 
-    def superseded(self):
-        return self.stopping or self.next_render is not None
-
     def run(self):
         while True:
             with self.wake:
-                while not (self.stopping or self.next_render or self.next_preview):
+                while not (self.stopping or self.next_render or self.next_preview or self.work):
                     self.wake.wait()
                 if self.stopping:
                     break
             preview = self.take("preview")
             job = preview or self.take("render")
-            try:
-                (self.preview if preview else self.render)(*job)
-            except Exception as error:      # The worker must survive an unexpected page.
-                self.restart_browser()
-                message = str(error) if isinstance(error, render.RenderError) \
-                    else f"{type(error).__name__}: {error}"
-                emit("render", doc=str(job[0]), state="error", log=message)
-                self.presentation_failed(str(job[0]))
-            finally:
-                self.rendering = None
+            if job:
+                self.attempt(self.preview if preview else self.render, *job)
+                self.work = True
+            else:
+                self.serve()
         self.restart_browser()
+
+    def attempt(self, action, path, *arguments):
+        try:
+            action(path, *arguments)
+            return True
+        except Exception as error:      # The worker must survive an unexpected page.
+            self.restart_browser()
+            message = str(error) if isinstance(error, render.RenderError) \
+                else f"{type(error).__name__}: {error}"
+            emit("render", doc=str(path), state="error", log=message)
+            self.presentation_failed(str(path))
+            return False
+        finally:
+            self.rendering = None
+
+    def serve(self):
+        """One step towards the wanted thumbnails: render a deck, or capture one slide."""
+        with self.wake:
+            self.work = False
+            wanted = self.wanted
+        for path, names, execute, source in wanted:
+            entry = self.decks.get(path)
+            current = path == self.current
+            # The document shown is rendered when the window asks: here only to refresh it. Another
+            # one is rendered when its slides come into view, but never runs its code unasked.
+            stale = entry is None or entry["generation"] != self.generation \
+                or not current and entry["key"] != (source, execute)
+            if stale and not (entry is None if current else execute) \
+                    and self.failed.get(path) != (source, execute):
+                if not self.attempt(self.render, Path(path), execute):
+                    self.failed[path] = (source, execute)
+                self.work = True
+                return
+            if entry is None:
+                continue
+            for name in names:
+                missing = [(index, target) for index, target in
+                           zip(entry["indexes"].get(name, ()), entry["planned"].get(name, ()))
+                           if target not in self.broken and not os.path.isfile(target)]
+                if not missing:
+                    continue
+                self.work = True
+                if self.attempt(self.capture, Path(path), entry, missing):
+                    emit("thumbs", doc=path, thumbs={name: entry["planned"][name]})
+                else:
+                    self.broken.update(target for _, target in missing)
+                return
+        if self.captured:
+            self.captured = 0
+            prune(CACHE / "thumbs")
+
+    def capture(self, path, entry, missing):
+        if self.deck is None or str(self.deck.page) != entry["page"]:
+            self.load(Path(entry["page"]))
+        for index, target in missing:
+            self.deck.capture(index, Path(target))
+            self.captured += 1
 
     def restart_browser(self):
         self.deck = None
@@ -211,8 +285,9 @@ class Renderer(threading.Thread):
                    for node, indexes in mapping.items()}
         entry = {"page": str(page), "indexes": {hashes[node]: indexes for node, indexes in mapping.items()},
                  "positions": [(slide["h"], slide["v"], slide["fragments"]) for slide in deck.slides]}
-        entry["key"] = (text, execute)
+        entry.update(key=(text, execute), generation=self.generation, planned=planned)
         self.decks[str(path)] = entry
+        self.failed.pop(str(path), None)
         emit("render", doc=str(path), state="ok", log=log, warnings=len(warnings), exact=exact,
              slides=len(deck.slides), skippedCode=executable and not execute)
         with self.lock:
@@ -221,34 +296,10 @@ class Renderer(threading.Thread):
             if self.presenting == str(path) and self.latest.get(str(path), entry["key"]) == entry["key"]:
                 self.open_presentation(str(path), entry["page"])
         available = {name: files for name, files in planned.items() if all(map(os.path.isfile, files))}
+        save_index(path, planned)
         emit("thumbs", doc=str(path), thumbs=available,
              positions={name: indexes[0] + 1 for name, indexes in entry["indexes"].items()},
              total=len(deck.slides))
-        pending = [name for name in planned if name not in available]
-        failures = 0
-        while pending and not self.superseded():
-            # A state asked for meanwhile is captured at once; it may load another deck.
-            asked = self.take("preview")
-            if asked:
-                self.preview(*asked)
-            if self.deck is not deck:
-                deck = self.load(page)
-            order = {hashes.get(node): rank for rank, node in enumerate(self.priority)}
-            name = min(pending, key=lambda item: order.get(item, len(order)))
-            pending.remove(name)
-            try:
-                for index, target in zip(entry["indexes"][name], planned[name]):
-                    if not os.path.isfile(target):
-                        deck.capture(index, Path(target))
-            except render.RenderError:
-                failures += 1
-                if failures > 2:
-                    raise
-                continue
-            emit("thumbs", doc=str(path), thumbs={name: planned[name]}, remaining=len(pending))
-        if not self.superseded():
-            save_index(path, planned)
-            prune(thumbs)
 
     def preview(self, path, name, step, fragment):
         entry = self.decks.get(str(path))
@@ -290,10 +341,15 @@ def load_index(path):
         return {}
 
 
-def prune(directory, keep=4000):
-    files = sorted(directory.glob("*.*"), key=lambda item: item.stat().st_mtime, reverse=True)
-    for item in files[keep:]:
-        item.unlink(missing_ok=True)
+def prune(directory, keep=4000, size=256 << 20):
+    """Remove the thumbnails unused for the longest beyond so many files, or so many bytes."""
+    files = sorted(((item.stat(), item) for item in directory.glob("*.*")),
+                   key=lambda found: found[0].st_mtime, reverse=True)
+    total = 0
+    for count, (status, item) in enumerate(files):
+        total += status.st_size
+        if count >= keep or total > size:
+            item.unlink(missing_ok=True)
 
 
 class Workbench:
@@ -469,6 +525,7 @@ class Workbench:
         if len(documents) > DOCUMENT_LIMIT:
             raise qmd.EditError("Too many .qmd files in this folder. Choose a course folder.")
         self.course, self.files = directory, {}
+        self.renderer.reset()
         self.current = self.detached = self.clipboard = None
         self.watcher.take()
         self.observe()
@@ -478,19 +535,31 @@ class Workbench:
         for path in documents:
             self.load(path)
 
-    def command_render(self, doc, execute=False, priority=()):
+    def command_render(self, doc, execute=False):
         self.document(doc)
         if self.detached not in (None, doc):
             self.watcher.mark()     # left: it goes from the list
         self.current, self.execute = doc, bool(execute)
-        self.renderer.priority = list(priority)
         self.request_render(doc)
 
     def request_render(self, doc):
         self.renderer.request(Path(doc), self.files[doc][1], self.execute)
 
-    def command_priority(self, ids):
-        self.renderer.priority = list(ids)
+    def command_previews(self, wanted, refresh=False):
+        requests = []
+        for item in wanted:
+            if item["doc"] in self.files:
+                requests.append((item["doc"], list(item["hashes"]), bool(item["execute"]),
+                                 self.files[item["doc"]][1]))
+        # Kept longest in the cache: what was shown last.
+        for doc, names, _, _ in requests:
+            planned = self.renderer.decks.get(doc, {}).get("planned", {})
+            for target in (target for name in names for target in planned.get(name, ())):
+                try:
+                    os.utime(target)
+                except OSError:
+                    pass
+        self.renderer.want(requests, bool(refresh))
 
     def command_preview(self, doc, hash, step=0, fragment=-1):
         self.renderer.submit("preview", Path(doc), hash, int(step), int(fragment))

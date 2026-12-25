@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import "../../ui" as Shared
+import "../Logic.js" as Logic
 
 // One scrolling run of the rows of a StructurePane: all of them, or one presentation of the Overview
 // under its header. The pane keeps the model, the selection, the drag and the rename.
@@ -15,6 +16,7 @@ Item {
     property int lifted: 0          // levels of the tree left out on the left
     property int head: -1           // the row shown as the header, if any
     property int thumbWidth: 128    // 0: titles alone
+    property bool onScreen: true    // a column scrolled out of the board loads no picture
     readonly property var app: pane.app
     readonly property var headRow: pane.rows[head] ?? null
     readonly property alias view: list
@@ -34,6 +36,16 @@ Item {
 
     function itemAt(index) {
         return index === head ? header : list.itemAtIndex(index - first);
+    }
+
+    // The first and last rows of the pane on screen, null before the list is laid out.
+    function visibleRange() {
+        if (count <= 0 || list.height <= 0)
+            return null;
+        const at = y => list.indexAt(10, list.contentY + y);
+        const top = at(1);
+        const bottom = at(list.height - 1);
+        return {first: first + Math.max(0, top), last: first + (bottom < 0 ? count - 1 : bottom)};
     }
 
     function show(index) {
@@ -91,7 +103,8 @@ Item {
             anchors.right: total.left
             anchors.rightMargin: 8
             y: 4
-            text: root.headRow?.heading ?? ""
+            text: (root.headRow?.local && root.headRow.expandable ? (root.headRow.open ? "▼ " : "▶ ") : "")
+                + (root.headRow?.heading ?? "")
             font.bold: true
             color: header.active ? Shared.Config.accent : Shared.Config.textPrimary
         }
@@ -102,7 +115,7 @@ Item {
             anchors.rightMargin: 10
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 4
-            text: root.headRow?.detail ?? ""
+            text: (root.headRow?.detail ?? "") + (root.headRow?.summary ? " · " + root.headRow.summary : "")
             // The file and its folder stay readable.
             elide: Text.ElideLeft
             color: Shared.Config.textMuted
@@ -125,6 +138,12 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onPressed: mouse => {
                 list.forceActiveFocus();
+                // The triangle before the title of a summary opens it, without choosing it.
+                if (mouse.button === Qt.LeftButton && root.headRow.local && root.headRow.expandable
+                        && mouse.x < 26 && mouse.y < height / 2) {
+                    root.app.toggle(root.headRow);
+                    return;
+                }
                 if (!header.selected || mouse.button === Qt.LeftButton)
                     root.app.select(root.headRow, "single", root.pane.rows);
                 if (mouse.button === Qt.RightButton)
@@ -132,6 +151,10 @@ Item {
             }
             onPositionChanged: root.pane.hoverIndex = root.head
             onExited: root.pane.hoverIndex = -1
+            onDoubleClicked: mouse => {
+                if (mouse.button === Qt.LeftButton && root.headRow?.local && root.headRow.expandable && mouse.x >= 26)
+                    root.app.toggle(root.headRow);
+            }
             onWheel: wheel => wheel.accepted = root.pane.scrollColumns(wheel)
         }
     }
@@ -147,7 +170,8 @@ Item {
         reuseItems: false
         cacheBuffer: 600
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-        onMovementEnded: root.app.prioritize()
+        onContentYChanged: root.app.prioritize()
+        onHeightChanged: root.app.prioritize()
         Keys.onPressed: event => root.pane.handleKey(event)
         Keys.onReleased: event => {
             if (event.key === Qt.Key_Control && root.pane.dragging)
@@ -167,11 +191,16 @@ Item {
             readonly property var images: row?.kind === "part" ? allImages.slice(row.part, row.part + 1)
                 : allImages
             readonly property bool selected: root.pane.isSelected(row)
+            // A closed row of a summary holding what is selected.
+            readonly property bool holding: !selected && root.pane.summarized && !!row?.local && !row.open
+                && row.doc === root.app.doc && (row.kind === "run" ? row.ids.some(id => root.app.selection.includes(id))
+                    : !!row.node && root.app.selection.some(id => Logic.find(row.node, id)))
             // Carried along by a selected section or block.
             readonly property bool covered: !selected && !!row && row.doc === root.app.doc
                 && root.pane.covered[row.id] === true
             readonly property bool cut: !!row && row.doc === root.app.clipboard?.doc
-                && root.app.cutIds.includes(row.id)
+                && (row.kind === "run" ? row.ids.every(id => root.app.cutIds.includes(id))
+                    : root.app.cutIds.includes(row.id))
             readonly property bool target: root.pane.dragging && root.pane.dropIndex === at
                 && !root.pane.dropProblem
             readonly property bool insertion: root.pane.dragging && root.pane.lineIndex === at
@@ -183,7 +212,7 @@ Item {
                 anchors.fill: parent
                 color: line.selected ? Shared.Config.accentSurface
                     : line.target && root.pane.dropWhere === "inside" ? Shared.Config.buttonHover
-                    : line.covered ? Shared.Config.surfaceHover
+                    : line.covered || line.holding ? Shared.Config.surfaceHover
                     : root.pane.hoverIndex === line.at ? Shared.Config.surfaceHover : "transparent"
             }
 
@@ -233,7 +262,7 @@ Item {
                 anchors.leftMargin: 3
                 height: parent.height
                 width: Math.max(0, Math.min(implicitWidth,
-                    line.width - x - (line.illustrated ? root.thumbWidth + 34 : 8)))
+                    line.width - x - (line.illustrated ? root.thumbWidth + 34 : total.visible ? 48 : 8)))
                 text: line.row?.title ?? ""
                 color: ["block", "cover"].includes(line.row?.kind) ? Shared.Config.structureBlock
                     : line.row?.untitled || line.row?.kind === "part" ? Shared.Config.textSecondary : Shared.Config.textPrimary
@@ -241,6 +270,18 @@ Item {
                 font.italic: line.row?.untitled === true || line.row?.kind === "title"
                     || line.row?.node?.hidden === true
                 opacity: line.cut ? 0.45 : 1
+            }
+
+            Shared.Caption {
+                id: total
+                objectName: "rowCount"
+                visible: !line.illustrated && line.row?.count !== undefined
+                anchors.right: parent.right
+                anchors.rightMargin: 12
+                height: parent.height
+                text: line.row?.count ?? ""
+                color: Shared.Config.textMuted
+                font.pixelSize: Shared.Config.popupFontMini
             }
 
             // The line joining a title to its thumbnail.
@@ -269,9 +310,10 @@ Item {
                 opacity: line.row?.node?.hidden ? 0.4 : 1
 
                 Image {
+                    objectName: "thumbnail"
                     anchors.fill: parent
                     anchors.margins: parent.border.width
-                    source: line.images.length ? "file://" + line.images[0] : ""
+                    source: root.onScreen && line.images.length ? "file://" + line.images[0] : ""
                     asynchronous: true
                     fillMode: Image.PreserveAspectFit
                     sourceSize.width: 480

@@ -2255,6 +2255,7 @@ def columns_scenario(session):
     session.call("set", "structureOpen", "false")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
+    session.call("level", "slides")
     until(lambda s, c: len(c["views"]) == 7, "one column per presentation")
     # A long name on the left, then a narrow window: the switch keeps to the middle.
     for width in (1500, 720):
@@ -2469,6 +2470,7 @@ def structure_scenario(session):
     session.wait(lambda s: s["render"] == "ok", "course open")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
+    session.call("level", "slides")
 
     def view():
         return json.loads(session.call("structure"))
@@ -2994,6 +2996,7 @@ exec "{shutil.which('q2')}" "$@"
                 choose(session, "CM2")
             else:
                 session.call("set", "overview", "true")
+                session.call("level", "slides")
                 session.settle()
                 if leave == "row":
                     session.call("pressRow", "CM2", "Delta", "false")
@@ -3318,6 +3321,21 @@ def project_scenario(session, project):
 
     active = session.state()["doc"]
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
+    measure_levels(session, "real project")
+    start = time.monotonic()
+    session.call("level", "previews")
+    session.until(lambda: json.loads(session.call("pictures"))["ready"] >= 1, "a first picture", 120)
+    first_picture = time.monotonic() - start
+    shown = pictured(session, timeout=180)
+    print(f"project: first picture {first_picture * 1000:.0f} ms, the {shown['rows']} on screen "
+          f"{time.monotonic() - start:.1f} s", flush=True)
+    session.call("watchGaps")
+    for column in range(len(labels)):
+        for step in (0.25, 0.5, 0.75):
+            session.call("scrollBoard", column, step)
+    print(f"project: longest interface gap over those scrolls {float(session.call('longestGap')):.0f} ms; cache "
+          f"{cached(session)[0]} files {cached(session)[1] / 1e6:.1f} MB; memory {memory(session)}", flush=True)
+    session.call("level", "slides")
     session.until(lambda: len(json.loads(session.call("columns"))["views"]) == len(labels), "columns", 30)
     views = session.stable(lambda: json.loads(session.call("columns")))["views"]
     assert [view["heading"] for view in views] == labels and [view["detail"] for view in views] == paths, views
@@ -3518,6 +3536,7 @@ def central_scenario(session):
 
     # Overview: one column each, and a drag between two of them.
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
+    session.call("level", "slides")
     session.until(lambda: len(json.loads(session.call("columns"))["views"]) == 3, "columns", 20)
     board = json.loads(session.call("columns"))["views"]
     assert [(item["heading"], item["detail"]) for item in board] == [
@@ -3702,6 +3721,7 @@ def discovery_scenario(session):
     listed(*paths, what="five")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
+    session.call("level", "slides")
     session.until(lambda: len(columns()["views"]) == 5, "five columns")
     session.settle()
     session.call("wheel", "CM3", 0, -600)
@@ -3767,12 +3787,399 @@ def discovery_scenario(session):
                  and s["render"] == "ok", "first presentation", 60)
 
 
+# --- Semantic zoom --------------------------------------------------------------------------------
+
+LEVELS = ("presentations", "blocks", "slides", "previews")
+
+SECTIONS = """---
+format: revealjs
+---
+
+# Part one
+
+## One a
+
+## One b
+
+# Part two
+
+## Two a
+"""
+LOOSE = "---\nformat: revealjs\n---\n\n## L1\n\n## L2\n\n## L3\n"
+
+
+def memory(session):
+    """{process kind: (processes, proportional set size in MB)} of the window and all it started."""
+    parents = {}
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                parents[int(entry.name)] = int((entry / "stat").read_text().rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError):
+                pass
+    family = {session.process.pid}
+    while True:
+        more = {pid for pid, parent in parents.items() if parent in family} - family
+        if not more:
+            break
+        family |= more
+    result = {}
+    for pid in family | set(session.leftovers()):
+        try:
+            line = Path(f"/proc/{pid}/cmdline").read_bytes()
+            size = int(re.search(r"(?m)^Pss:\s+(\d+)", Path(f"/proc/{pid}/smaps_rollup").read_text())[1])
+        except (OSError, TypeError):
+            continue
+        kind = "chromium" if b"chrom" in line else "backend" if b"backend.py" in line \
+            else "window" if pid == session.process.pid else "other"
+        count, total = result.get(kind, (0, 0))
+        result[kind] = (count + 1, total + size / 1024)
+    return {kind: (count, round(total)) for kind, (count, total) in sorted(result.items())}
+
+
+def cached(session):
+    files = list((session.directory / "xdg/cache/quarto-workbench/thumbs").glob("*.*"))
+    return len(files), sum(item.stat().st_size for item in files)
+
+
+def zoomed(session):
+    return json.loads(session.call("zoomed"))
+
+
+def pictured(session, what="pictures of the rows on screen", timeout=90):
+    """Once every row on screen has its picture."""
+    def ready():
+        found = json.loads(session.call("pictures"))
+        return found if found["rows"] and found["ready"] == found["rows"] else None
+    return session.until(ready, what, timeout, lambda: session.call("pictures"))
+
+
+def measure_levels(session, label):
+    """Time the interface is held by each change of level, and the whole request."""
+    before = zoomed(session)["level"]
+    times = []
+    for level in ("presentations", "blocks", "slides", "previews", "blocks"):
+        start = time.monotonic()
+        held = float(session.call("timedLevel", level))
+        times.append(f"{level} {held:.0f}/{(time.monotonic() - start) * 1000:.0f}")
+        session.settle()
+    session.call("level", before)
+    print(f"{label}: level switch ms (rebuild/laid out): {', '.join(times)}", flush=True)
+
+
+def zoom_scenario(session):
+    """The levels of Overview: rows, selection, local expansion, operations, pictures and persistence."""
+    for name, text in (("CM3", SECTIONS), ("CM4", LOOSE)):
+        lecture = session.course / "CM" / name
+        lecture.mkdir()
+        (lecture / "index.qmd").write_text(text)
+    third, loose = session.course / "CM/CM3/index.qmd", session.course / "CM/CM4/index.qmd"
+    original = {path: path.read_text() for path in (session.first, session.second, third, loose)}
+    session.wait(lambda s: True, "window")
+    opened(session)
+    session.call("set", "toolsOpen", "false")
+    session.call("set", "overview", "true")
+
+    def view():
+        return zoomed(session)
+
+    def rows(column, *fields):
+        return [tuple(row[field] for field in fields) if len(fields) > 1 else row[fields[0]]
+                for row in view()["views"][column]["rows"]]
+
+    def until(condition, what):
+        return session.until(lambda: condition(view()), what, 20, view)
+
+    def at(level):
+        session.call("level", level)
+        until(lambda v: v["level"] == level, level)
+
+    def unchanged(what):
+        session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), what)
+
+    # Blocks is the default: what structures each presentation, counted.
+    until(lambda v: len(v["views"]) == 4, "four columns")
+    assert view()["level"] == "blocks", view()["level"]
+    assert rows(0, "kind", "title", "count") == [("cover", "Cover", 1), ("block", "Intro", 2),
+                                                 ("block", "Second", 2)], rows(0, "title")
+    # A presentation opening on a section has no cover; its title slide counts.
+    assert rows(2, "title", "count") == [("Part one", 3), ("Part two", 2)], rows(2, "title", "count")
+    assert rows(3, "kind", "title") == [("cover", "Cover"), ("run", "2 slides")], rows(3, "kind", "title")
+
+    # Local expansion, without touching the folds of the tree.
+    session.call("foldRow", "CM1", "Second")
+    until(lambda v: [row["title"] for row in v["views"][0]["rows"]]
+          == ["Cover", "Intro", "Second", "Gamma", "Untitled slide"], "block opened")
+    session.call("foldRow", "CM1", "Second")
+    until(lambda v: len(v["views"][0]["rows"]) == 3, "block closed")
+
+    # A selection hidden by a level stays, shown by what holds it, and no key acts on it unseen.
+    at("slides")
+    session.call("pressRow", "CM1", "Gamma", "false")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "Gamma")
+    selected = view()["selection"]
+    for level in ("blocks", "presentations", "previews", "slides"):
+        at(level)
+        now = view()
+        assert (now["doc"], now["selection"]) == (str(session.first), selected), (level, now)
+    assert [row["title"] for row in view()["views"][0]["rows"] if row["selected"]] == ["Gamma"], view()
+    at("blocks")
+    session.call("focusOverview")
+    session.call("key", 0x01000007)     # Qt.Key_Delete
+    until(lambda v: [row["title"] for row in v["views"][0]["rows"] if row["selected"]] == ["Gamma"], "shown first")
+    session.quiet(1)
+    assert session.first.read_text() == original[session.first], "nothing deleted unseen"
+    session.call("key", 0x01000007)
+    session.wait(lambda s: "## Gamma" not in session.first.read_text(), "deleted once seen")
+    session.call("undo", "false")
+    unchanged("undo of the deletion")
+
+    # Operations on a block, closed: move, then copy by drag into another presentation.
+    session.call("openAll", "false")
+    session.call("pressRow", "CM1", "Intro", "false")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro -->"), "block")
+    session.call("shift", "1")
+    session.wait(lambda s: session.first.read_text().index("BLOC: Second")
+                 < session.first.read_text().index("BLOC: Intro"), "block moved down")
+    session.call("undo", "false")
+    unchanged("undo of the move")
+    session.call("pointerDrag", "CM1", "Second", "CM2", "CM2", "0.5")
+    session.wait(lambda s: "BLOC: Second" in session.second.read_text(), "block dragged to a header")
+    session.call("undo", "false")
+    unchanged("undo of the transfer")
+
+    # A run of loose slides stands for all of them, to copy, and as a place to drop onto.
+    session.call("pressRow", "CM4", "2 slides", "false")
+    session.wait(lambda s: s["doc"] == str(loose) and len(s["selection"]) == 2, "run selected")
+    session.call("focusOverview")
+    session.call("keyWith", ord("D"), 0x04000000)      # Ctrl+D
+    session.wait(lambda s: loose.read_text().count("## L2") == 2 and loose.read_text().count("## L3") == 2,
+                 "run duplicated")
+    session.call("undo", "false")
+    unchanged("undo of the duplicate")
+    session.call("pointerDrag", "CM1", "Intro", "CM4", "2 slides", "0.8")
+    session.wait(lambda s: "BLOC: Intro" in loose.read_text(), "dropped after a run")
+    assert loose.read_text().index("## L3") < loose.read_text().index("BLOC: Intro"), loose.read_text()
+    session.call("undo", "false")
+    unchanged("undo of the drop on a run")
+
+    # Presentations: one summary each, opened in place to its blocks.
+    session.call("openAll", "false")
+    at("presentations")
+    until(lambda v: all(not column["rows"] for column in v["views"]), "summaries alone")
+    assert view()["views"][0]["summary"] == "0 sections · 2 blocks", view()["views"][0]
+    assert view()["views"][2]["summary"] == "2 sections · 0 blocks", view()["views"][2]
+    session.call("toggleHead", "0")
+    until(lambda v: [row["title"] for row in v["views"][0]["rows"]] == ["Cover", "Intro", "Second"], "one opened")
+    session.call("toggleHead", "0")
+    until(lambda v: not v["views"][0]["rows"], "closed again")
+
+    # Ctrl and the wheel go from one level to the next and stop at the ends; alone, it scrolls.
+    control = 0x04000000
+    at("blocks")
+    for delta, wanted in ((120, "slides"), (120, "previews"), (120, "previews"), (-120, "slides"),
+                          (-120, "blocks"), (-120, "presentations"), (-120, "presentations"),
+                          (60, "presentations"), (60, "blocks")):
+        session.call("wheelBoard", delta, control)
+        session.settle()
+        assert view()["level"] == wanted, (delta, wanted, view()["level"])
+    session.call("wheelBoard", -120, 0)
+    session.settle()
+    assert view()["level"] == "blocks"
+
+    # Pictures: those of the rows on screen, of presentations never opened in Edit mode too.
+    at("previews")
+    session.wait(lambda s: s["render"] == "ok", "current render")
+    first = pictured(session)
+    assert any(item.startswith("Delta=") for item in first["sources"]), first
+    assert view()["thumbWidth"] >= 120, view()["thumbWidth"]
+
+    def names(found):
+        return dict(item.split("=") for item in found["sources"])
+
+    def changes(before, what):
+        return session.until(lambda: (lambda now: now if now["ready"] == now["rows"] and what(names(now)) else None)(
+            json.loads(session.call("pictures"))), "pictures renewed", 60, lambda: (before, session.call("pictures")))
+
+    # An operation on pictures is the same operation.
+    session.call("pressRow", "CM1", "Alpha", "false")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "Alpha")
+    session.call("shift", "1")
+    session.wait(lambda s: s["render"] == "ok" and session.first.read_text().index("## Beta")
+                 < session.first.read_text().index("## Alpha"), "moved in pictures")
+    session.call("undo", "false")
+    unchanged("undo in pictures")
+
+    # A source changed outside: its picture is renewed, the others kept.
+    before = names(pictured(session))
+    session.second.write_text(original[session.second].replace("\nd\n", "\nchanged\n"))
+    now = names(changes(before, lambda found: found.get("Delta") not in (None, before["Delta"])))
+    assert now["Gamma"] == before["Gamma"], (before, now)
+
+    # A resource and the configuration: taken up when the level is entered again.
+    before = names(pictured(session))
+    image = session.course / "CM/CM1/content/image/pixel.png"
+    image.write_bytes((session.course / "CM/CM1/content/image/pixel.png").read_bytes() + b"\0")
+    at("slides")
+    at("previews")
+    changes(before, lambda found: found.get("Beta") not in (None, before["Beta"]))
+    before = names(pictured(session))
+    (session.second.parent / "_quarto.yml").write_text(
+        "project:\n  type: default\n  output-dir: dist\nformat:\n  revealjs:\n    width: 800\n    height: 600\n")
+    at("slides")
+    at("previews")
+    changes(before, lambda found: found.get("Delta") not in (None, before["Delta"]))
+
+    # A double click on a picture opens the editor on that very slide.
+    session.call("doubleRow", "CM3", "Two a", "false")
+    session.wait(lambda s: s["doc"] == str(third) and s["editor"].startswith("## Two a")
+                 and not zoomed_overview(session), "slide in the editor")
+
+    # Edit mode and back keep the level, the selection and the document; so does a restart.
+    selected = view()["selection"]
+    session.call("set", "overview", "true")
+    now = view()
+    assert (now["level"], now["doc"], now["selection"]) == ("previews", str(third), selected), now
+    session.persisted()
+    session.restart()
+    session.wait(lambda s: s["doc"] == str(third), "restored")
+    assert view()["level"] == "previews", view()["level"]
+    pictured(session)
+    # Kept by project: another folder starts at Blocks, this one is found as it was.
+    other = session.directory / "courses/Other"
+    other.mkdir()
+    (other / "deck.qmd").write_text(LOOSE)
+    session.call("openFolder", other)
+    session.wait(lambda s: s["doc"] == str(other / "deck.qmd"), "other project")
+    assert view()["level"] == "blocks", view()["level"]
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["doc"].startswith(str(session.course)), "back")
+    assert view()["level"] == "previews", view()["level"]
+
+
+def zoomed_overview(session):
+    return json.loads(session.call("workState"))["overview"]
+
+
+def large_project(folder):
+    """800 slides: sections and blocks, either alone, neither, and one long presentation."""
+    def deck(name, count, sections, blocks):
+        lines = ["---", "format: revealjs", "---", ""]
+        for index in range(count):
+            if sections and index % 25 == 0:
+                lines += [f"# Section {index // 25 + 1}", ""]
+                continue
+            if blocks and index % 10 == 1:
+                lines += [f"<!-- BLOC: Block {index // 10 + 1} -->", ""]
+            lines += [f"## Slide {index + 1}", "", f"- {name}, point {index + 1}", "- another point", ""]
+            if blocks and (index % 10 == 9 or index == count - 1 or sections and index % 25 == 24):
+                if "".join(lines).count("<!-- BLOC:") > "".join(lines).count("<!-- /BLOC"):
+                    lines += ["<!-- /BLOC -->", ""]
+        return "\n".join(lines)
+
+    for name, count, sections, blocks in (("CM1", 400, True, True), ("CM2", 100, True, False),
+                                          ("CM3", 100, False, True), ("CM4", 100, False, False),
+                                          ("CM5", 100, True, True)):
+        (folder / name).mkdir(parents=True)
+        (folder / name / "index.qmd").write_text(deck(name, count, sections, blocks))
+
+
+def scale_scenario(session):
+    """800 slides: startup, switching, scrolling, pictures on demand, cancellation and closing."""
+    session.course = session.directory / "courses/Large"
+    large_project(session.course)
+    session.wait(lambda s: True, "window")
+    session.call("set", "overview", "true")
+    start = time.monotonic()
+    session.call("openFolder", session.course)
+    session.until(lambda: len(zoomed(session)["views"]) == 5 and all(column["rows"] for column in zoomed(session)["views"]),
+                  "five columns", 60)
+    print(f"scale: Overview of 800 slides shown {(time.monotonic() - start) * 1000:.0f} ms after opening", flush=True)
+    session.wait(lambda s: s["render"] == "ok", "first render", 120)
+    print(f"scale: first presentation rendered after {time.monotonic() - start:.1f} s", flush=True)
+    # Outside the Previews level, only the slide the window is on and its neighbours.
+    session.quiet(2)        # what must not happen: captures nothing asked for
+    count, _ = cached(session)
+    assert count <= 3, ("captured unasked", count)
+    print(f"scale: {count} thumbnail(s) after opening; memory {memory(session)}", flush=True)
+    session.call("watchGaps")
+    measure_levels(session, "scale")
+    print(f"scale: longest interface gap while switching {float(session.call('longestGap')):.0f} ms", flush=True)
+    session.call("level", "slides")
+    session.settle()
+    start = time.monotonic()
+    session.call("set", "overview", "false")
+    start = time.monotonic()
+    session.call("set", "overview", "true")
+    print(f"scale: back to Overview, slides level, {(time.monotonic() - start) * 1000:.0f} ms", flush=True)
+    session.settle()
+
+    before, _ = cached(session)
+    start = time.monotonic()
+    session.call("level", "previews")
+    session.until(lambda: json.loads(session.call("pictures"))["ready"] >= 1, "a first picture", 90)
+    first = time.monotonic() - start
+    shown = pictured(session)
+    print(f"scale: first picture {first * 1000:.0f} ms, {shown['rows']} on screen {time.monotonic() - start:.1f} s",
+          flush=True)
+    session.quiet(2)        # the margin kept around the screen is captured too, and no more
+    count, size = cached(session)
+    print(f"scale: {count - before} captured for Previews, cache {count} files {size / 1e6:.1f} MB; memory "
+          f"{memory(session)}", flush=True)
+    assert count < 120, ("captures beyond what is in view", count)
+
+    # Scrolling through: what is passed over is given up.
+    session.call("watchGaps")
+    start = time.monotonic()
+    for step in range(1, 41):
+        session.call("scrollBoard", 0, step / 50)
+    scrolled = time.monotonic() - start
+    gap = float(session.call("longestGap"))
+    start = time.monotonic()
+    pictured(session, "pictures where the scroll stopped")
+    print(f"scale: 40 jumps in {scrolled:.1f} s, longest interface gap {gap:.0f} ms, pictures where it stopped "
+          f"after {(time.monotonic() - start) * 1000:.0f} ms", flush=True)
+    session.quiet(2)
+    after, size = cached(session)
+    print(f"scale: {after - count} captured over that scroll of 320 slides", flush=True)
+    assert after - count < 160, ("obsolete requests were served", after - count)
+    count = after
+
+    # Editing while pictures are captured.
+    session.call("scrollBoard", 0, 0.9)
+    session.call("set", "overview", "false")
+    session.call("watchGaps")
+    round_trips = []
+    for _ in range(20):
+        start = time.monotonic()
+        session.call("type", "x")
+        round_trips.append(time.monotonic() - start)
+    print(f"scale: typing while capturing, longest keystroke {max(round_trips) * 1000:.0f} ms, gap "
+          f"{float(session.call('longestGap')):.0f} ms", flush=True)
+    session.wait(lambda s: not s["dirty"] and not s["inFlight"] and s["render"] == "ok", "saved", 120)
+
+    # Every presentation on screen at once, then closed while pictures are being captured.
+    session.call("set", "overview", "true")
+    session.call("resize", 1800)
+    session.until(lambda: json.loads(session.call("widths"))["window"] == 1800, "resized")
+    session.call("scrollBoard", 1, 0.4)
+    count, _ = cached(session)
+    session.until(lambda: cached(session)[0] > count, "captures under way", 60)
+    print(f"scale: memory at the end {memory(session)}; cache {cached(session)[0]} files "
+          f"{cached(session)[1] / 1e6:.1f} MB", flush=True)
+    start = time.monotonic()
+    session.call("close")
+    session.process.wait(10)
+    session.until(lambda: not session.leftovers(), "processes left while capturing", 3, session.leftovers)
+    print(f"scale: closed during capture in {(time.monotonic() - start) * 1000:.0f} ms", flush=True)
+
+
 SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function in (
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
     interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
-    structure_scenario)}
+    structure_scenario, zoom_scenario, scale_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding", "signin")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.
 PROFILES = {"smoke": ["smoke"], "full": [name for name in SCENARIOS if name != "smoke"]}
