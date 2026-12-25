@@ -68,7 +68,7 @@ FocusScope {
         if (loginProvider)
             return wrapped(["python3", "-B", Quickshell.shellPath("src/assistant/providers/provider_login.py"),
                 loginProvider, "terminal"]);
-        return ["zsh", "-i"];
+        return ["/bin/sh", Quickshell.shellPath("src/terminal/user-shell.sh")];
     }
 
     function updateSize() {

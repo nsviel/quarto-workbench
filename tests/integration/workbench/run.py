@@ -114,9 +114,8 @@ class Session:
         runtime.mkdir(mode=0o700)
         # An empty home: no provider login, so a question never leaves the machine.
         (directory / "home").mkdir(mode=0o700)
-        (directory / "home/.zshrc").write_text("")
         self.env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
-                        HOME=str(directory / "home"),
+                        HOME=str(directory / "home"), SHELL="/bin/sh",
                         XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(directory / "xdg/config"),
                         XDG_STATE_HOME=str(directory / "xdg/state"), XDG_DATA_HOME=str(directory / "xdg/data"), XDG_CACHE_HOME=str(directory / "xdg/cache"))
         # Nor the provider folders of the account, which would bring its logins back.
@@ -2818,7 +2817,7 @@ exec "{shutil.which('q2')}" "$@"
 
 
 def signin_scenario(session):
-    """Signing in from a terminal tab, with a stand-in for the provider: no account, no network."""
+    """The user's shell in a tab, and signing in from one with a stand-in provider: no account, no network."""
     tools = session.directory / "bin"
     tools.mkdir()
     calls, answer = session.directory / "calls", session.directory / "answer"
@@ -2834,6 +2833,14 @@ esac
 """)
     (tools / "python3").chmod(0o755)
     session.env["PATH"] = f"{tools}{os.pathsep}{session.env['PATH']}"
+    # The user's shell, which records how it is started.
+    shells = session.directory / "shells"
+    (tools / "user-shell").write_text(f"""#!/bin/sh
+echo "$* $SHELL" >> "{shells}"
+exec /bin/sh "$@"
+""")
+    (tools / "user-shell").chmod(0o755)
+    session.env["SHELL"] = str(tools / "user-shell")
     session.restart()
 
     def called():
@@ -2885,6 +2892,14 @@ esac
     reached("failed", "abandoned sign-in")
     runtime = session.directory / "run"
     session.until(lambda: len(list(runtime.glob("quarto-workbench-terminal.*"))) <= 1, "result files", 10)
+
+    # No sign-in went through the user's shell; a new terminal tab is that shell, interactive.
+    assert not shells.exists(), shells.read_text()
+    session.call("newTerminal")
+    session.until(shells.exists, "the user's shell started", 10, state)
+    session.until(lambda: shells.read_text() == f"-i {tools / 'user-shell'}\n", "interactive shell", 10,
+                  shells.read_text)
+    assert not state()["tabs"][-1]["finished"], state()
 
 
 # On 32 threads the whole run stops shortening at 6, where the longest scenario sets its length.

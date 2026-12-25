@@ -200,7 +200,8 @@ documents.
 ### Dock
 
 Its tabs are the assistant conversations and the terminals. `+` creates an
-assistant or a terminal (zsh in the folder of the document); `×` or a middle click
+assistant or a terminal (your shell, `$SHELL`, in the folder of the document; else the
+login shell of the account, else `/bin/sh`); `×` or a middle click
 closes a session, and a terminal is renamed in its tab. The dock is resized by its
 splitter, takes the room above the diagnostics and folds down to its header
 alone. Changing tab, folding or maximising closes nothing: conversations, unsent
@@ -762,6 +763,7 @@ Tests, from the root of the repository:
 
 ```sh
 python3 -B tests/test_workbench.py
+python3 -B tests/test_terminal.py
 python3 -B tests/integration/workbench/run.py --plugins <QML import path> [selection] [captures]
 python3 -B -m unittest discover -s tests -p 'test_ai_*.py'
 python3 -B -m unittest discover -s tests/files
@@ -809,7 +811,7 @@ column for each kind of file touched.
 | `src/ui/`, `src/platform/` | `--only` | full; `tests/files`; `test_workbench.py` |
 | `src/assistant/` | `test_ai_*` | `test_ai_*`, `test_context.mjs`, `--only main,signin` |
 | `src/files/` | `tests/files` | `tests/files`, `--only picker,resources` |
-| `src/terminal/` | `--only main` | full; `tests/install.sh` |
+| `src/terminal/` | `test_terminal.py`, `--only main,signin` | `test_terminal.py`, full; `tests/install.sh` |
 | `plugins/`, `install`, `bin/`, `share/` | `tests/install.sh` | `tests/install.sh`, full with the new build |
 | `tests/integration/workbench/` | the scenarios touched | full |
 | Project model, rendering or Overview | | also `--project` |

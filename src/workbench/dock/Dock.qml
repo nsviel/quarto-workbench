@@ -289,7 +289,7 @@ Item {
         Shared.Caption {
             anchors.centerIn: parent
             visible: root.app.dockKind === "terminal" && terminalLoader.status === Loader.Error
-            text: "The terminal backend is not available. Run ./install.sh to build it."
+            text: "The terminal backend is not available. Run ./install to build it."
             color: Shared.Config.textSecondary
         }
 
