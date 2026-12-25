@@ -43,7 +43,7 @@ FloatingWindow {
     // the lower pane, 0 while its splitter has not been moved.
     property real structureShare: 0.2
     property real toolsShare: 0.28
-    property real previewShare: 0
+    property real editorShare: 0
     property real dockShare: 0
     property real resourceSplit: 0.45
     property bool executeCode: false
@@ -69,7 +69,7 @@ FloatingWindow {
         primary: backend.course ? primary : saved.primary ?? "",
         hash: backend.course ? slideOf(primary)?.hash ?? "" : saved.hash ?? "",
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
-        workMaximized, toolsMaximized, structureShare, toolsShare, previewShare, dockShare,
+        workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
         resourceSplit, dockKind, executeCode
     })
     property bool restored: false
@@ -410,7 +410,7 @@ FloatingWindow {
     function focusEditor() {
         overview = false;
         editorOpen = true;
-        if (workMaximized === "lower")
+        if (workMaximized === "upper")
             workMaximized = "";
         editor.focusEditor();
     }
@@ -429,7 +429,7 @@ FloatingWindow {
     // The pane takes its column, or gives it back.
     function maximizePane(name) {
         const column = name === "editor" || name === "preview" ? "workMaximized" : "toolsMaximized";
-        const side = name === "editor" || name === "resources" ? "upper" : "lower";
+        const side = name === "preview" || name === "resources" ? "upper" : "lower";
         window[column] = window[column] === side ? "" : side;
         if (window[column])
             window[name + "Open"] = true;
@@ -962,7 +962,7 @@ FloatingWindow {
                         = columns.structureFit(tree.width + delta) / columns.width
                 }
 
-                // In the centre, the Overview or the editor over the slide.
+                // In the centre, the Overview or the slide over the editor.
                 StructurePane {
                     id: board
                     objectName: "overview"
@@ -983,17 +983,17 @@ FloatingWindow {
                     width: columns.workWidth - 8
                     height: parent.height - 8
                     name: "workSplitter"
-                    upper: editor
-                    lower: preview
-                    upperHeader: editor.headerHeight
-                    lowerHeader: preview.implicitHeight
-                    upperOpen: window.editorOpen
-                    lowerOpen: window.previewOpen
+                    upper: preview
+                    lower: editor
+                    upperHeader: preview.implicitHeight
+                    lowerHeader: editor.headerHeight
+                    upperOpen: window.previewOpen
+                    lowerOpen: window.editorOpen
                     maximized: window.workMaximized
-                    share: window.previewShare
-                    // The slide over the whole width, the editor keeping the larger part.
-                    preferred: Math.min(preview.heightFor(width), height * 0.5)
-                    onShareChosen: share => window.previewShare = share
+                    share: window.editorShare
+                    // The slide over the whole width, the editor keeping at least half.
+                    preferred: height - Math.min(preview.heightFor(width), height * 0.5)
+                    onShareChosen: share => window.editorShare = share
 
                     EditorPane {
                         id: editor
@@ -1012,7 +1012,7 @@ FloatingWindow {
                         id: preview
                         open: window.previewOpen
                         onToggled: window.foldPane("preview")
-                        maximized: window.workMaximized === "lower"
+                        maximized: window.workMaximized === "upper"
                         onMaximizeRequested: window.maximizePane("preview")
                         backend: backend
                         app: window

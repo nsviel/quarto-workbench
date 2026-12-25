@@ -39,7 +39,7 @@ Trois colonnes, qui occupent d'abord 20, 52 et 28 % de la fenêtre :
 | Colonne | Contenu |
 |---|---|
 | gauche, navigation | **Structure** |
-| centre, travail | l'éditeur, et sous lui **Slide** ; ou **Overview** à leur place |
+| centre, travail | **Slide**, et sous elle l'éditeur ; ou **Overview** à leur place |
 | droite, outils | **Resources**, et sous elle le dock (assistant, terminal, journal) |
 
 Les deux colonnes latérales se redimensionnent par leur séparateur et se replient

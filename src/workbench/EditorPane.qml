@@ -1060,7 +1060,7 @@ Item {
                 Shared.ExpandButton {
                     objectName: "maximizeEditor"
                     compact: true
-                    expanded: root.app.workMaximized === "upper"
+                    expanded: root.app.workMaximized === "lower"
                     onClicked: root.app.maximizePane("editor")
                 }
                 Shared.PopupActionButton {

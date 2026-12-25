@@ -345,7 +345,7 @@ def scenario(session, shots):
     session.call("set", "resourcesOpen", "false")
     session.call("set", "structureShare", "0.25")
     session.call("set", "toolsShare", "0.3")
-    session.call("set", "previewShare", "0.3")
+    session.call("set", "editorShare", "0.3")
     time.sleep(1.5)
     kept = json.loads(session.call("widths"))
     session.restart()
@@ -449,7 +449,7 @@ def pointer(session, shot):
     layout = session.state()["layout"]
     fits(layout)
     assert 0 <= layout["controlsTop"] - layout["slideBottom"] <= 8, layout
-    assert layout["editorAt"][1] < layout["previewAt"][1], layout
+    assert layout["previewAt"][1] < layout["editorAt"][1], layout
     assert layout["resourcesAt"][1] < layout["dockAt"][1], layout
     assert layout["editorAt"][0] < layout["resourcesAt"][0], layout
     bar(session, click)
@@ -468,7 +468,7 @@ def pointer(session, shot):
     assert abs(widths()["tools"] - before["tools"] - 60) <= 6, (before, widths())
     assert abs(widths()["tree"] - before["tree"]) <= 1, (before, widths())
     state = session.state()
-    session.call("dragSplitter", "workSplitter", "0", "-50")
+    session.call("dragSplitter", "workSplitter", "0", "50")
     time.sleep(0.3)
     moved = session.state()["layout"]
     assert moved["preview"] - state["layout"]["preview"] >= 40, moved
