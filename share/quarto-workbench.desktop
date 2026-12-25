@@ -5,4 +5,4 @@ Comment=Structural editing of Quarto Reveal.js lectures
 Icon=x-office-presentation
 Exec=sh -c "exec \\"\\$HOME/.local/bin/quarto-workbench\\""
 Terminal=false
-Categories=Education;Development;
+Categories=Education;
