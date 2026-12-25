@@ -826,6 +826,76 @@ class Files(unittest.TestCase):
         self.assertEqual(image.read_text(), "x")
 
 
+DESCRIBED = """---
+format: revealjs
+---
+
+<!-- BLOC: A -->
+## One
+
+x
+
+<!-- /BLOC -->
+
+<!-- BLOC: B -->
+
+text without heading
+
+<!-- /BLOC -->
+"""
+
+
+class Descriptions(unittest.TestCase):
+    def node(self, document, name):
+        return document.nodes()[block(document, name)]
+
+    def described(self, name, text):
+        document = qmd.parse(DESCRIBED)
+        written = qmd.describe(document, block(document, name), text)[0]
+        return qmd.parse(written)
+
+    def test_written_after_the_opening_comment_and_removed_to_the_byte(self):
+        for text in ("short", "why\n\n## not a slide\nthen --> what", "  indented\nsecond"):
+            for name in ("A", "B"):
+                document = self.described(name, text)
+                node = self.node(document, name)
+                self.assertEqual(node.description, text)
+                self.assertTrue(document.lines[node.start + 1].startswith("<!-- description:"))
+                self.assertEqual(len(document.slides()), 2)
+                for found in document.slides():
+                    self.assertNotIn("description", document.source(found.start, found.end))
+                self.assertEqual(qmd.describe(document, node.id, "")[0], DESCRIBED)
+
+    def test_a_comment_elsewhere_is_no_description(self):
+        document = qmd.parse(DESCRIBED.replace("x\n", "x\n\n<!-- description: not one -->\n"))
+        self.assertEqual([self.node(document, "A").description, self.node(document, "B").description], ["", ""])
+
+    def test_it_goes_with_its_block(self):
+        document = self.described("A", "aim\nand example")
+        first = self.node(document, "A")
+        hidden = qmd.parse(qmd.toggle_hidden(document, [first.id])[0])
+        self.assertEqual(self.node(hidden, "A").description, "aim\nand example")
+        moved = qmd.parse(qmd.move(document, [block(document, "B")], first.id, "before")[0])
+        self.assertEqual(self.node(moved, "A").description, "aim\nand example")
+        copied = qmd.parse(qmd.duplicate(document, [first.id])[0])
+        self.assertEqual([node.description for node in copied.root.children], ["aim\nand example"] * 2 + [""])
+        other = qmd.parse("---\nformat: revealjs\n---\n\n## Other\n")
+        source, destination, _ = qmd.transfer(document, [first.id], other, "doc", "after")
+        self.assertNotIn("description", source)
+        self.assertEqual(self.node(qmd.parse(destination), "A").description, "aim\nand example")
+        self.assertNotIn("description", qmd.ungroup(document, first.id)[0])
+
+    def test_the_project_is_called_as_its_configuration_says(self):
+        with tempfile.TemporaryDirectory() as folder:
+            configuration = Path(folder) / "_quarto.yml"
+            configuration.write_text('project:\n  title: "Big Data"\ntitle: Other\n')
+            self.assertEqual(project.declared_title(Path(folder)), "Big Data")
+            configuration.write_text("project:\n  type: x\n\ntitle: Root\n")
+            self.assertEqual(project.course_title(Path(folder), []), "Root")
+            configuration.write_text("project:\n  type: x\n")
+            self.assertEqual(project.course_title(Path(folder), []), "")
+
+
 class Thumbnails(unittest.TestCase):
     def test_cache_is_bounded_by_count_and_size(self):
         with tempfile.TemporaryDirectory() as directory:

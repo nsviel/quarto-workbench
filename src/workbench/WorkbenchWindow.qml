@@ -43,10 +43,18 @@ FloatingWindow {
     property bool structureOpen: true
     property bool toolsOpen: true
     property bool overview: false       // in place of the editor and the slide
-    // Project -> level of the semantic zoom of its Overview.
-    property var levels: ({})
-    readonly property string overviewLevel: levels[backend.course?.path] ?? "blocks"
-    // What is opened in a summary level, for as long as the window.
+    // Project -> mode of its Overview.
+    property var modes: ({})
+    readonly property string overviewMode: modes[backend.course?.path] ?? "structure"
+    // Project -> the presentations left out of its Overview: a new one is shown.
+    property var leftOut: ({})
+    readonly property var excluded: leftOut[backend.course?.path] ?? []
+    readonly property var displayed: presentations.filter(item => !excluded.includes(item.path))
+    // What the project and each presentation are called where one is chosen.
+    readonly property string projectName: backend.courseTitle
+        || (backend.course?.path.split("/").filter(Boolean).slice(-2).join(" / ") ?? "")
+    readonly property var shortNames: Logic.shortNames(presentations, backend.trees, backend.courseTitle)
+    // What is opened in the Blocks mode, for as long as the window.
     property var opened: ({})
     property bool editorOpen: true
     property bool previewOpen: true
@@ -87,8 +95,9 @@ FloatingWindow {
     property var pendingSelect: null
     property var pendingSource: null
     property var closing: false
+    onDisplayedChanged: if (overview) Qt.callLater(rebuildStructure)
     onOverviewChanged: {
-        if (overview && overviewLevel === "previews")
+        if (overview && overviewMode === "thumbnails")
             prioritize(true);
         // A structure going out of sight hands the keyboard to the one taking its place: no key
         // acts from a tree that is not seen. Looked at once the change is done, the editor having
@@ -114,7 +123,7 @@ FloatingWindow {
         hash: backend.course ? slideOf(primary)?.hash ?? "" : saved.hash ?? "",
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
         workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
-        resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, levels,
+        resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, modes, leftOut,
         visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: slideOf(primary)?.hash ?? ""}})
             : visits
     })
@@ -242,6 +251,10 @@ FloatingWindow {
         expanded = rekeyed(expanded, renamed);
         opened = rekeyed(opened, renamed);
         visits = rekeyed(visits, renamed);
+        const kept = {};
+        for (const project in leftOut)
+            kept[project] = leftOut[project].map(path => renamed[path] ?? path);
+        leftOut = kept;
         tree.renamed(renamed);
         board.renamed(renamed);
         for (const old in renamed)
@@ -607,23 +620,31 @@ FloatingWindow {
         showSelection();
     }
 
-    // --- Semantic zoom --------------------------------------------------------------------------
+    // --- Overview -------------------------------------------------------------------------------
 
-    function setLevel(level) {
-        if (!backend.course || level === overviewLevel)
+    function setMode(mode) {
+        if (!backend.course || mode === overviewMode)
             return;
         const focused = board.activeFocus || content.Window.activeFocusItem === null;
-        levels = Object.assign({}, levels, {[backend.course.path]: level});
+        modes = Object.assign({}, modes, {[backend.course.path]: mode});
         if (focused)
             Qt.callLater(focusTree);
-        if (level === "previews")
+        if (mode === "thumbnails")
             prioritize(true);
     }
 
-    function zoom(step) {
-        const at = Logic.LEVELS.indexOf(overviewLevel) + step;
-        if (at >= 0 && at < Logic.LEVELS.length)
-            setLevel(Logic.LEVELS[at]);
+    // Which presentations Overview shows; nothing is written in them.
+    function leaveOut(paths) {
+        if (backend.course)
+            leftOut = Object.assign({}, leftOut, {[backend.course.path]: paths});
+    }
+
+    function toggleDisplayed(path) {
+        leaveOut(excluded.includes(path) ? excluded.filter(item => item !== path) : excluded.concat([path]));
+    }
+
+    function displayAll(all) {
+        leaveOut(all ? [] : presentations.map(item => item.path));
     }
 
     function openRows(keys, open) {
@@ -634,11 +655,11 @@ FloatingWindow {
         rebuildStructure();
     }
 
-    // Open a summary down to what is selected.
+    // Open the blocks down to what is selected.
     function openSelection() {
         const presentation = presentations.find(item => item.path === doc);
-        if (board.summarized && presentation)
-            openRows(Logic.revealing(backend.course, presentation, backend.trees, overviewLevel, selection), true);
+        if (board.planning && presentation)
+            openRows(Logic.revealing(backend.course, presentation, backend.trees, selection), true);
     }
 
     function openAll(open) {
@@ -647,8 +668,25 @@ FloatingWindow {
             rebuildStructure();
             return;
         }
-        openRows(Logic.summary(backend.course, presentations, backend.trees, overviewLevel, null)
+        openRows(Logic.plan(backend.course, displayed, backend.trees, null)
             .filter(row => row.local).map(row => row.key), true);
+    }
+
+    // The description of a block is written in the source, on the line after its opening comment.
+    function describeBlock(path, id) {
+        const node = backend.trees[path] ? Logic.find(backend.trees[path].tree, id) : null;
+        if (node?.kind !== "block")
+            return;
+        const title = node.title;
+        const before = node.description;
+        prompt.write("Description of " + Logic.label(node), before, value => {
+            const now = backend.trees[path] ? Logic.find(backend.trees[path].tree, id) : null;
+            // Ids are positions: the block may no longer be the one that was being described.
+            if (now?.kind !== "block" || now.title !== title || now.description !== before)
+                notify("Not described: the document changed meanwhile.", true);
+            else if (value !== before)
+                operate("describe", {doc: path, ids: [id], target: id, value});
+        });
     }
 
     // What the keyboard and the thumbnails follow: the tree, or the Overview when it is shown.
@@ -859,7 +897,7 @@ FloatingWindow {
         // Unsaved typing goes first: structural edits work on the file.
         editor.whenSaved(() => {
             const data = backend.trees[source];
-            if (!data || (!ids.length && !["new", "ungroup", "rename", "paste"].includes(op)))
+            if (!data || (!ids.length && !["new", "ungroup", "rename", "paste", "describe"].includes(op)))
                 return;
             // Saving may have renumbered the nodes: what was asked would then reach others.
             if (Logic.shape(data.tree) !== named) {
@@ -989,6 +1027,8 @@ FloatingWindow {
     }
 
     function ungroup() {
+        if (backend.trees[doc] && Logic.find(backend.trees[doc].tree, primary)?.description)
+            notify("The description of the block went with it: Ctrl+Z brings both back.");
         operate("ungroup", {target: primary});
     }
 
@@ -1078,7 +1118,8 @@ FloatingWindow {
             }));
             if (scope === "selection" && editor.doc === doc && editor.hasSelection()) {
                 const part = editor.selectedPart();
-                reply(Object.assign(part, {doc, title: "Selected text", label: documentLabel(doc),
+                const around = Logic.describedAround(data.tree, part.start, part.start + 1);
+                reply(Object.assign(part, {doc, title: "Selected text", label: documentLabel(doc), blocks: around,
                     folder: documentFolder(), editable: true,
                     resources: resources.selected.map(path => path.slice(documentFolder().length + 1))}));
                 return;
@@ -1105,8 +1146,9 @@ FloatingWindow {
                 return;
             }
             const named = resources.selected.map(item => item.slice(folder.length + 1));
+            const about = Logic.describedAround(data.tree, range.start, range.end);
             pendingSource = {token: -2, done: event => reply({doc: path, start: event.start, text: event.text,
-                title, label: documentLabel(path), folder, resources: named,
+                title, label: documentLabel(path), folder, resources: named, blocks: about,
                 editable: scope !== "selection" || contiguous})};
             backend.send("source", {doc: path, start: range.start, end: range.end, token: -2});
         });
@@ -1154,7 +1196,7 @@ FloatingWindow {
             notify("Not applied: " + event.message, true);
         } else if (event.type === "conflict" && event.token === -3) {
             notify("Not applied: these lines changed since the question was asked.", true);
-        } else if (event.type === "selected" && event.op === "rename") {
+        } else if (event.type === "selected" && (event.op === "rename" || event.op === "describe")) {
             // Renaming may end by selecting something else: only the lines shown are read again.
             if (event.doc === doc)
                 setSelection(doc, selection, primary);
@@ -1331,16 +1373,21 @@ FloatingWindow {
                                 objectName: "folderLabel"
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: 360
-                                text: backend.course?.path.split("/").filter(Boolean).slice(-2).join(" / ")
-                                    ?? "Open folder"
-                                // The folder itself stays readable.
-                                elide: Text.ElideLeft
+                                text: window.projectName || "Open folder"
+                                font.bold: true
+                                // Without a title, the folder itself stays readable.
+                                elide: backend.courseTitle ? Text.ElideRight : Text.ElideLeft
                             }
                             Shared.Caption {
                                 text: "\ueab4"
                                 color: Shared.Config.textSecondary
                             }
                         }
+                    }
+                    Shared.Caption {
+                        visible: presentationButton.visible
+                        text: "/"
+                        color: Shared.Config.textMuted
                     }
                     // Only a project holding several presentations has one to choose.
                     Shared.PopupActionButton {
@@ -1352,27 +1399,23 @@ FloatingWindow {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 2 * Shared.Config.controlHeight
                         Layout.maximumWidth: implicitWidth
-                        tooltip: "Active presentation\n" + window.doc
+                        tooltip: "Active presentation: " + window.documentTitle(window.doc) + "\n" + window.doc
                         Accessible.name: "Presentation"
                         onClicked: presentationMenu.openAt(presentationButton, 0, presentationButton.height)
                         contentItem: RowLayout {
                             id: chosen
                             spacing: Shared.Config.compactSpacing
                             Shared.Caption {
+                                objectName: "presentationGlyph"
+                                text: "\udb81\udc28"
+                                font.pixelSize: Shared.Config.iconSize
+                            }
+                            Shared.Caption {
                                 objectName: "presentationName"
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: 240
-                                text: window.documentTitle(window.doc)
-                            }
-                            Shared.Caption {
-                                objectName: "presentationPath"
-                                // A narrow window keeps the title; the tooltip has the path.
-                                visible: window.width >= 1100
-                                Layout.fillWidth: true
-                                Layout.maximumWidth: 200
-                                text: window.documentPath(window.doc)
-                                color: Shared.Config.textSecondary
-                                elide: Text.ElideLeft
+                                text: window.shortNames[window.doc] ?? ""
+                                font.bold: true
                             }
                             Shared.Caption {
                                 text: "\ueab4"
@@ -1701,7 +1744,7 @@ FloatingWindow {
             implicitWidth: Math.min(440, content.width)
             height: Math.min(implicitHeight, content.height)
             entries: window.presentations.map(item => ({text: window.documentTitle(item.path),
-                shortcut: item.relative, glyph: item.path === window.doc ? "\ueab2" : " ",
+                shortcut: window.shortNames[item.path] ?? "", glyph: item.path === window.doc ? "\ueab2" : " ",
                 run: () => window.switchPresentation(item.path)}))
         }
 

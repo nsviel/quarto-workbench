@@ -136,25 +136,97 @@ ShellRoot {
             return shell.beatGap;
         }
 
-        function level(name: string): void { window.setLevel(name); }
-        // How long the interface was held by a change of level, the rows rebuilt and laid out.
-        function timedLevel(name: string): real {
+        function mode(name: string): void { window.setMode(name); }
+        // How long the interface was held by a change of mode, the rows rebuilt and laid out.
+        function timedMode(name: string): real {
             const start = Date.now();
-            window.setLevel(name);
+            window.setMode(name);
             const board = named(window.contentItem, "overview");
             for (const view of board.views())
                 view.view.forceLayout();
             return Date.now() - start;
         }
-        function zoomed(): string {
+        // What each presentation shows in Overview, in any mode.
+        function overviewRows(): string {
             const board = named(window.contentItem, "overview");
-            return JSON.stringify({level: window.overviewLevel, thumbWidth: board.thumbWidth,
-                primary: window.primary, selection: window.selection, doc: window.doc,
-                views: board.views().map(view => ({title: board.rows[view.head]?.heading ?? "",
-                    summary: board.rows[view.head]?.summary ?? "", headSelected: board.isSelected(board.rows[view.head]),
-                    rows: board.rows.slice(view.first, view.first + view.count).map(row => ({kind: row.kind,
-                        title: row.title, count: row.count ?? null, open: row.open,
-                        selected: board.isSelected(row)}))}))});
+            return JSON.stringify({mode: window.overviewMode, primary: window.primary, selection: window.selection,
+                doc: window.doc,
+                views: board.columns.map(column => ({title: board.rows[column.head].heading ?? "",
+                    headSelected: board.isSelected(board.rows[column.head]),
+                    rows: board.rows.slice(column.head + 1, column.head + 1 + column.count).map(row => ({kind: row.kind,
+                        title: row.title, count: row.count ?? null, open: row.open, tint: row.tint ?? null,
+                        description: row.node?.description ?? "", selected: board.isSelected(row)}))}))});
+        }
+        // The contact sheet as laid out: its columns, and the cells on screen.
+        function sheetLayout(): string {
+            const board = named(window.contentItem, "overview");
+            const sheet = named(board, "sheet");
+            const cells = [];
+            const visit = item => {
+                if (item.objectName === "sheetCell" && item.row) {
+                    const at = item.mapToItem(sheet, 0, 0);
+                    cells.push({title: item.row.title, doc: item.row.doc.split("/").slice(-2)[0],
+                        x: Math.round(at.x), y: Math.round(at.y), width: item.width, height: item.height});
+                }
+                item.children.forEach(visit);
+            };
+            visit(sheet);
+            return JSON.stringify({visible: sheet.visible, width: sheet.width, columns: sheet.columns,
+                cells: cells.sort((a, b) => a.y - b.y || a.x - b.x)});
+        }
+        // The cards of the Blocks mode on screen.
+        function blockCards(): string {
+            const board = named(window.contentItem, "overview");
+            const cards = [];
+            for (const view of board.views()) {
+                for (let i = view.first; i < view.first + view.count; ++i) {
+                    const item = view.view.itemAtIndex(i - view.first);
+                    if (!item?.card)
+                        continue;
+                    const about = named(item, "blockDescription");
+                    cards.push({title: board.rows[i].title, text: about.text, height: item.height,
+                        area: named(item, "blockArea").visible, tint: item.tint.toString(),
+                        fits: about.y + about.height <= item.height});
+                }
+            }
+            return JSON.stringify(cards);
+        }
+        // A double click on the description of a block, then what the dialog holds.
+        function describe(document: string, title: string): void {
+            const board = named(window.contentItem, "overview");
+            const at = rowPoint(document, title, 0.5);
+            const head = board.rows.findIndex(row => row.column
+                && [row.title, row.detail, window.documentPath(row.doc)].includes(document));
+            const index = board.rows.findIndex((row, i) => i > head && row.title === title);
+            const item = board.viewOf(index).itemAt(index);
+            const low = item.mapToItem(window.contentItem, 120, item.height - 10);
+            mouse.mouseDoubleClickSequence(window.contentItem, low.x, low.y);
+        }
+        function writeDescription(text: string): bool {
+            const area = named(window.contentItem, "promptArea");
+            if (!area.visible)
+                return false;
+            area.text = text;
+            named(window.contentItem, "promptArea").forceActiveFocus();
+            mouse.keyClick(Qt.Key_Return, Qt.ControlModifier);
+            return true;
+        }
+        function toggleDisplayed(document: string): void {
+            const item = projectItems().find(entry => entry.entry.name === document);
+            mouse.mouseClick(named(item, "displayToggle"));
+        }
+        function shownState(): string {
+            const project = named(window.contentItem, "projectPane");
+            return JSON.stringify({entries: projectItems().map(item => [item.entry.name, item.entry.shown, item.current]),
+                text: named(project, "projectShown").text,
+                nothing: named(named(window.contentItem, "overview"), "nothingShown").visible});
+        }
+        function topBar(): string {
+            const x = name => named(window.contentItem, name).mapToItem(window.contentItem, 0, 0).x;
+            return JSON.stringify({project: named(window.contentItem, "folderLabel").text,
+                presentation: named(window.contentItem, "presentationName").text,
+                order: [x("folderButton"), x("presentationButton")],
+                modes: [x("editorMode"), x("overviewMode")]});
         }
         // The indicators as they are written: the project, each column header and each row.
         function indicators(): string {
@@ -163,7 +235,7 @@ ShellRoot {
             const bars = {};
             const collect = item => {
                 if (item.objectName === "volumeBar" && item.parent.visible)
-                    bars[item.parent.entry.relative] = Math.round(100 * item.width / (item.parent.width - 24));
+                    bars[item.parent.entry.relative] = Math.round(100 * item.fraction);
                 item.children.forEach(collect);
             };
             collect(project);
@@ -201,7 +273,7 @@ ShellRoot {
             for (const view of board.views()) {
                 const range = view.onScreen ? view.visibleRange() : null;
                 for (let i = range?.first ?? 0; range && i <= range.last; ++i) {
-                    const item = board.rows[i]?.slide ? view.view.itemAtIndex(i - view.first) : null;
+                    const item = board.rows[i]?.slide ? view.itemAt(i) : null;
                     const image = item ? named(item, "thumbnail") : null;
                     if (!image || !image.parent.visible)
                         continue;
@@ -216,16 +288,9 @@ ShellRoot {
         }
         function focusOverview(): void { named(window.contentItem, "overview").focusTree(); }
         function openAll(open: bool): void { window.openAll(open); }
-        function toggleHead(column: int): void {
-            const board = named(window.contentItem, "overview");
-            window.toggle(board.rows[board.views()[column].head]);
-        }
-        function wheelBoard(delta: int, modifiers: int): void {
-            const board = named(window.contentItem, "overview");
-            mouse.mouseWheel(board, board.width / 4, board.height / 2, 0, delta, Qt.NoButton, modifiers);
-        }
         function scrollBoard(column: int, fraction: real): void {
-            const view = named(window.contentItem, "overview").views()[column];
+            const views = named(window.contentItem, "overview").views();
+            const view = views[Math.min(column, views.length - 1)];
             view.restore(fraction * view.view.contentHeight);
         }
 
@@ -407,7 +472,7 @@ ShellRoot {
             return JSON.stringify({shown: button.visible, name: window.documentTitle(window.doc),
                 all: window.presentations.map(item => window.documentTitle(item.path)),
                 paths: window.presentations.map(item => item.relative),
-                path: named(window.contentItem, "presentationPath").text, doc: window.doc,
+                path: window.documentPath(window.doc), doc: window.doc,
                 log: backend.renderStatus.log, resources: backend.resources.root, classes: backend.completions.classes,
                 notice: named(window.contentItem, "notice").text, overview: window.overview,
                 columns: named(window.contentItem, "overview").columns.length});
@@ -415,8 +480,10 @@ ShellRoot {
         // The entry of the presentation menu, by its title or its path: not a row of the tree
         // bearing the same name.
         function choosePresentation(label: string): bool {
+            const named_ = window.presentations.find(item => item.relative === label);
+            const short = named_ ? window.shortNames[named_.path] : label;
             const entry = item => {
-                if (item.visible && item.hasOwnProperty("shortcut") && (item.text === label || item.shortcut === label))
+                if (item.visible && item.hasOwnProperty("shortcut") && (item.text === label || item.shortcut === short))
                     return item;
                 for (const child of item.children) {
                     const found = entry(child);
@@ -725,7 +792,7 @@ ShellRoot {
             return JSON.stringify({board: tree.board.contentX, width: tree.board.width,
                 content: tree.board.contentWidth, views: tree.views().map(view => ({
                     title: tree.rows[view.head]?.title ?? "", x: view.parent.x, width: view.width,
-                    heading: tree.rows[view.head]?.heading ?? "", detail: tree.rows[view.head]?.detail ?? "", slides: tree.rows[view.head]?.slides ?? null,
+                    heading: tree.rows[view.head]?.heading ?? "", detail: window.documentPath(tree.rows[view.head]?.doc ?? ""), slides: tree.rows[view.head]?.slides ?? null,
                     active: named(view, "activeColumn").visible,
                     y: Math.round(view.view.contentY - view.view.originY),
                     rows: tree.rows.slice(view.first, view.first + view.count).map(row => row.title)}))});
@@ -734,9 +801,10 @@ ShellRoot {
         // Where a row is in the window, by its title and the column that holds it.
         function rowPoint(document: string, title: string, ratio: real): var {
             const tree = named(window.contentItem, "overview");
-            const head = tree.rows.findIndex(row => row.column && (row.title === document || row.detail === document));
+            const head = tree.rows.findIndex(row => row.column
+                && [row.title, row.detail, window.documentPath(row.doc)].includes(document));
             const index = title === document ? head
-                : tree.rows.findIndex((row, at) => at > head && row.title === title);
+                : tree.rows.findIndex((row, at) => at >= head && row.title === title);
             tree.showRow(index);
             const item = tree.viewOf(index).itemAt(index);
             return item.mapToItem(window.contentItem, 120, item.height * ratio);

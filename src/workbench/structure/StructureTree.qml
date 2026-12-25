@@ -34,6 +34,20 @@ Item {
         return index >= 0 && index < count ? first + index : -1;
     }
 
+    // What a drop at this point aims at: a row and how far down it, or null. The room under the
+    // last row is the end of the presentation.
+    function aim(x, y, dragDoc) {
+        const index = indexAt(y);
+        if (index < 0) {
+            if (y < headerHeight || y > height)
+                return null;
+            return {index: headRow ? head : pane.rows.findIndex(row => row.kind === "document" && row.doc === dragDoc),
+                ratio: 0.5};
+        }
+        const item = itemAt(index);
+        return item ? {index, ratio: mapToItem(item, 0, y).y / item.height} : null;
+    }
+
     function itemAt(index) {
         return index === head ? header : list.itemAtIndex(index - first);
     }
@@ -115,9 +129,10 @@ Item {
             anchors.rightMargin: 10
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 4
-            text: (root.headRow?.detail ?? "") + (root.headRow?.summary ? " · " + root.headRow.summary : "")
-            // The file and its folder stay readable.
-            elide: Text.ElideLeft
+            objectName: "columnName"
+            // What tells it from one titled alike; its path is in the tooltip.
+            text: (root.headRow ? root.app.shortNames[root.headRow.doc] ?? "" : "")
+                + (root.headRow?.summary ? " · " + root.headRow.summary : "")
             color: Shared.Config.textMuted
             font.pixelSize: Shared.Config.popupFontMini
         }
@@ -157,6 +172,11 @@ Item {
                     root.app.toggle(root.headRow);
             }
             onWheel: wheel => wheel.accepted = root.pane.scrollColumns(wheel)
+
+            Shared.StatusTooltip {
+                visible: parent.containsMouse && !root.pane.dragging
+                text: root.headRow ? root.app.documentPath(root.headRow.doc) : ""
+            }
         }
     }
 
@@ -193,7 +213,7 @@ Item {
                 : allImages
             readonly property bool selected: root.pane.isSelected(row)
             // A closed row of a summary holding what is selected.
-            readonly property bool holding: !selected && root.pane.summarized && !!row?.local && !row.open
+            readonly property bool holding: !selected && root.pane.planning && !!row?.local && !row.open
                 && row.doc === root.app.doc && (row.kind === "run" ? row.ids.some(id => root.app.selection.includes(id))
                     : !!row.node && root.app.selection.some(id => Logic.find(row.node, id)))
             // Carried along by a selected section or block.
@@ -202,12 +222,34 @@ Item {
             readonly property bool cut: !!row && row.doc === root.app.clipboard?.doc
                 && (row.kind === "run" ? row.ids.every(id => root.app.cutIds.includes(id))
                     : root.app.cutIds.includes(row.id))
+            // A block of the Blocks mode: an area of its colour holding its title and description.
+            readonly property bool card: root.pane.planning && row?.kind === "block"
+            readonly property color tint: root.pane.planning && row?.tint !== undefined
+                ? root.pane.tints[row.tint % root.pane.tints.length] : "transparent"
+            readonly property int titleHeight: card ? 26 : height
             readonly property bool target: root.pane.dragging && root.pane.dropIndex === at
                 && !root.pane.dropProblem
             readonly property bool insertion: root.pane.dragging && root.pane.lineIndex === at
                 && !root.pane.dropProblem
             width: list.width
-            height: illustrated ? Math.round(root.thumbWidth * 9 / 16) + 6 : 26
+            height: card ? 26 + about.implicitHeight + 14
+                : illustrated ? Math.round(root.thumbWidth * 9 / 16) + 6 : 26
+
+            Rectangle {
+                objectName: "blockArea"
+                visible: line.tint.a > 0
+                x: line.card ? 2 + line.depth * root.pane.indent : 2
+                y: line.card ? 3 : 0
+                width: line.width - x - 4
+                height: line.height - y
+                color: Qt.alpha(line.tint, line.card ? 0.14 : 0.05)
+                Rectangle {
+                    width: 3
+                    height: parent.height
+                    color: line.tint
+                    opacity: line.card ? 1 : 0.5
+                }
+            }
 
             Rectangle {
                 anchors.fill: parent
@@ -215,6 +257,7 @@ Item {
                     : line.target && root.pane.dropWhere === "inside" ? Shared.Config.buttonHover
                     : line.covered || line.holding ? Shared.Config.surfaceHover
                     : root.pane.hoverIndex === line.at ? Shared.Config.surfaceHover : "transparent"
+                opacity: line.card ? 0.55 : 1
             }
 
             // Connection lines of the Unix tree command.
@@ -233,13 +276,13 @@ Item {
                 visible: line.depth > 0
                 x: 10 + (line.depth - 1) * root.pane.indent
                 width: 1
-                height: line.row?.last ? line.height / 2 : line.height
+                height: line.row?.last ? line.titleHeight / 2 : line.height
                 color: root.pane.guide
             }
             Rectangle {
                 visible: line.depth > 0
                 x: 10 + (line.depth - 1) * root.pane.indent
-                y: Math.round(line.height / 2)
+                y: Math.round(line.titleHeight / 2)
                 width: root.pane.indent - 8
                 height: 1
                 color: root.pane.guide
@@ -249,7 +292,7 @@ Item {
                 id: fold
                 x: 4 + line.depth * root.pane.indent
                 width: 14
-                height: parent.height
+                height: line.titleHeight
                 text: line.row?.expandable ? (line.row.open ? "▼" : "▶") : ""
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
@@ -262,7 +305,7 @@ Item {
                 visible: root.pane.renamingIndex !== line.at
                 anchors.left: fold.right
                 anchors.leftMargin: 3
-                height: parent.height
+                height: line.titleHeight
                 width: Math.max(0, Math.min(implicitWidth,
                     line.width - x - (line.illustrated ? root.thumbWidth + 34 : 8)
                         - (total.visible ? total.implicitWidth + 24 : 0)))
@@ -281,10 +324,24 @@ Item {
                 visible: text !== ""
                 anchors.right: line.illustrated ? preview.left : parent.right
                 anchors.rightMargin: 12
-                height: parent.height
+                height: line.titleHeight
                 text: Logic.rowCount(line.row)
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
+            }
+
+            Shared.Caption {
+                id: about
+                objectName: "blockDescription"
+                visible: line.card
+                x: name.x
+                y: 28
+                width: Math.max(0, line.width - x - 14)
+                text: !line.card ? "" : line.row.node.description || "Double-click to describe"
+                wrapMode: Text.Wrap
+                maximumLineCount: 6
+                color: line.card && line.row.node.description ? Shared.Config.textSecondary : Shared.Config.textMuted
+                font.italic: line.card && !line.row.node.description
             }
 
             // The line joining a title to its thumbnail.
@@ -412,6 +469,12 @@ Item {
             }
         }
 
+        // Whether this point is on the description of a block, under its title.
+        function onDescription(y) {
+            const item = root.itemAt(indexAt(y));
+            return !!item?.card && mapToItem(item, 0, y).y > item.titleHeight;
+        }
+
         onPressed: mouse => {
             list.forceActiveFocus();
             origin = Qt.point(mouse.x, mouse.y);
@@ -441,7 +504,7 @@ Item {
                 // Pressing inside a selection may start dragging all of it.
                 deferred = true;
                 // A click on the name of the only selected row renames it.
-                onName = root.app.selection.length === 1 && overName(row, mouse.x);
+                onName = root.app.selection.length === 1 && overName(row, mouse.x) && !onDescription(mouse.y);
             } else {
                 root.app.select(row, "single", root.pane.rows);
             }
@@ -483,6 +546,10 @@ Item {
                 return;
             rename.stop();
             deferred = false;
+            if (onDescription(mouse.y)) {
+                root.app.describeBlock(row.doc, row.id);
+                return;
+            }
             // A slide is opened by its arrow: a double click on it goes to its source, as on any slide.
             if (row.expandable && row.kind !== "slide")
                 root.app.toggle(row);
@@ -501,7 +568,7 @@ Item {
             ? list.itemAtIndex(local) : null
         visible: line !== null
         x: 4 + root.depthOf(row) * root.pane.indent + 17 - leftPadding
-        y: line ? list.y + line.y - list.contentY + (line.height - height) / 2 : 0
+        y: line ? list.y + line.y - list.contentY + (line.titleHeight - height) / 2 : 0
         width: list.width - x - (row?.slide ? root.thumbWidth + 20 : 8)
         subject: line && root.pane.renaming ? root.app.nameSubject(root.pane.renaming.doc, root.pane.renaming.id) : null
         onRenamed: (subject, value) => root.app.renameNode(subject, value)

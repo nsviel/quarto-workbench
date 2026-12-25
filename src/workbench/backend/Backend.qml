@@ -9,6 +9,7 @@ Item {
     visible: false
 
     property var course: null
+    property string courseTitle: ""       // as _quarto.yml gives it, "" when it gives none
     property var presentations: []        // {path, label, relative}
     property var trees: ({})
     property var before: ({})             // each tree as it was before the last one
@@ -78,6 +79,7 @@ Item {
         switch (event.type) {
         case "course":
             course = {path: event.path, name: event.name};
+            courseTitle = event.title;
             trees = {};
             thumbs = {};
             positions = {};
@@ -88,6 +90,7 @@ Item {
             break;
         case "presentations": {
             const previous = presentations;
+            courseTitle = event.title;
             follow(event.renamed);
             presentations = event.documents;
             relisted(event.renamed, previous);
@@ -97,7 +100,7 @@ Item {
             keepThumbs(event.doc, event.tree);
             patch("before", event.doc, trees[event.doc]?.tree);
             patch("trees", event.doc, {rev: event.rev, tree: event.tree, lineCount: event.lineCount,
-                hasTitle: event.hasTitle, title: event.title});
+                hasTitle: event.hasTitle, title: event.title, pagetitle: event.pagetitle});
             treeUpdated(event.doc);
             break;
         case "thumbs":

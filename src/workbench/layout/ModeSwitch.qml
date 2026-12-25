@@ -36,16 +36,18 @@ Rectangle {
         y: Shared.Config.borderWidth
 
         Segment {
+            objectName: "editorMode"
+            active: !modes.overview
+            glyph: "\uebf7"
+            tooltip: "Editor"
+            onClicked: modes.chosen(false)
+        }
+        Segment {
+            objectName: "overviewMode"
             active: modes.overview
             glyph: "\ueb86"
             tooltip: "Overview (Ctrl+Shift+O)"
             onClicked: modes.chosen(true)
-        }
-        Segment {
-            active: !modes.overview
-            glyph: "\uebf7"
-            tooltip: "Edit"
-            onClicked: modes.chosen(false)
         }
     }
 }

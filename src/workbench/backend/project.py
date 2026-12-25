@@ -60,6 +60,27 @@ def label(course, document):
     return " · ".join(parts)
 
 
+def declared_title(folder):
+    """The title of the project in _quarto.yml: `project.title`, else a `title` at the top, else ""."""
+    lines = lines_of(folder / "_quarto.yml")
+    project = block_of(lines, "project")
+    for block, indent in ((project[1] if project else [], r"[ \t]+"), (lines, "")):
+        for line in block:
+            found = re.match(rf"^{indent}title\s*:\s*(.+?)(?:\s+#.*)?\s*$", line)
+            if found:
+                return found[1].strip().strip("\"'")
+    return ""
+
+
+def course_title(course, documents):
+    """What the opened folder is called: its own title, else the one its presentations share."""
+    title = declared_title(course)
+    if title:
+        return title
+    titles = {declared_title(project_root(path)) for path in documents}
+    return titles.pop() if len(titles) == 1 else ""
+
+
 def project_root(document):
     """The Quarto context of a document: the folder of the nearest _quarto.yml, else its own."""
     for directory in document.parents:
@@ -110,9 +131,9 @@ def front_matter(text):
     return lines[:front_matter_end(lines)]
 
 
-def front_title(lines):
+def front_title(lines, keys=("title", "pagetitle")):
     """The title a front matter gives: `title`, else `pagetitle`, "" without any."""
-    for key in ("title", "pagetitle"):
+    for key in keys:
         for line in lines:
             found = re.match(rf"{key}\s*:\s*(.+?)(?:\s+#.*)?\s*$", line)
             if found and found[1].strip("\"'"):

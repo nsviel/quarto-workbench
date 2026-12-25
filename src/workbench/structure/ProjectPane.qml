@@ -5,17 +5,19 @@ import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
 
-// The left column in Overview: the presentations of the project, by title and path. Choosing one
-// makes it active and brings its column into view.
+// The left column in Overview: the presentations of the project. Choosing one makes it active and
+// brings it into view; the eye before it says whether Overview shows it, whichever is active.
 Rectangle {
     id: root
 
     required property var backend
     required property var app
     readonly property var entries: app.presentations.map(item => ({path: item.path,
-        label: Logic.title(item, backend.trees), relative: item.relative,
+        label: Logic.title(item, backend.trees), name: app.shortNames[item.path] ?? item.label,
+        relative: item.relative, shown: !app.excluded.includes(item.path),
         slides: Logic.stats(item, backend.trees)?.visible ?? null}))
     readonly property var totals: Logic.totals(app.presentations, backend.trees)
+    readonly property var shownTotals: Logic.totals(app.displayed, backend.trees)
 
     color: Shared.Config.surfacePanel
 
@@ -46,7 +48,7 @@ Rectangle {
         }
     }
 
-    // The project as a whole, under its header.
+    // The project as a whole, under its header, then what Overview shows of it.
     Column {
         id: summary
         anchors.top: header.bottom
@@ -69,6 +71,43 @@ Rectangle {
             text: root.totals.visible + " visible · " + root.totals.hidden + " hidden"
             color: Shared.Config.textMuted
             font.pixelSize: Shared.Config.popupFontMini
+        }
+        Item {
+            width: parent.width
+            height: Shared.Config.controlHeight
+            Shared.Caption {
+                objectName: "projectShown"
+                anchors.left: parent.left
+                anchors.right: choices.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.shownTotals.presentations + " shown · "
+                    + Logic.plural(root.shownTotals.visible + root.shownTotals.hidden, "slide")
+                color: Shared.Config.textPrimary
+                font.pixelSize: Shared.Config.popupFontMini
+            }
+            Row {
+                id: choices
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                Shared.PopupActionButton {
+                    objectName: "showAll"
+                    compact: true
+                    quiet: true
+                    text: "All"
+                    tooltip: "Show every presentation in Overview"
+                    enabled: root.app.displayed.length < root.entries.length
+                    onClicked: root.app.displayAll(true)
+                }
+                Shared.PopupActionButton {
+                    objectName: "showNone"
+                    compact: true
+                    quiet: true
+                    text: "None"
+                    tooltip: "Show no presentation in Overview"
+                    enabled: root.app.displayed.length > 0
+                    onClicked: root.app.displayAll(false)
+                }
+            }
         }
     }
 
@@ -96,33 +135,40 @@ Rectangle {
         delegate: Rectangle {
             id: line
             required property int index
-            readonly property var entry: root.entries[index] ?? ({path: "", label: "", relative: "", slides: null})
+            readonly property var entry: root.entries[index]
+                ?? ({path: "", label: "", name: "", relative: "", shown: true, slides: null})
             readonly property bool current: entry.path === root.app.doc
             objectName: "projectEntry"
             width: list.width
-            height: 40
+            height: 52
             color: current ? Shared.Config.accentSurface
                 : pointer.containsMouse ? Shared.Config.surfaceHover : "transparent"
 
-            Shared.Caption {
-                anchors.left: parent.left
-                anchors.leftMargin: 12
-                anchors.right: total.left
-                anchors.rightMargin: 8
-                y: 3
-                text: line.entry.label
-                font.bold: true
-                color: Shared.Config.textPrimary
+            // The active presentation, whether Overview shows it or not.
+            Rectangle {
+                visible: line.current
+                width: 3
+                height: parent.height
+                color: Shared.Config.accent
             }
             Shared.Caption {
                 anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.leftMargin: 34
                 anchors.right: total.left
                 anchors.rightMargin: 8
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 3
-                text: line.entry.relative
-                elide: Text.ElideLeft
+                y: 5
+                text: line.entry.label
+                font.bold: true
+                color: line.entry.shown ? Shared.Config.textPrimary : Shared.Config.textMuted
+            }
+            Shared.Caption {
+                objectName: "entryName"
+                anchors.left: parent.left
+                anchors.leftMargin: 34
+                anchors.right: total.left
+                anchors.rightMargin: 8
+                y: 23
+                text: line.entry.name
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
             }
@@ -130,21 +176,22 @@ Rectangle {
                 id: total
                 anchors.right: parent.right
                 anchors.rightMargin: 12
-                height: parent.height
+                y: 5
                 text: line.entry.slides ?? ""
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
             }
             // How much it shows, beside the largest presentation of the project.
-            Rectangle {
+            Shared.Gauge {
                 objectName: "volumeBar"
-                x: 12
+                x: 34
                 anchors.bottom: parent.bottom
-                width: root.totals.largest ? Math.round((parent.width - 24) * (line.entry.slides ?? 0)
-                    / root.totals.largest) : 0
-                height: 2
-                color: line.current ? Shared.Config.accent : Shared.Config.textMuted
-                opacity: 0.6
+                anchors.bottomMargin: 5
+                width: parent.width - 46
+                height: 6
+                fraction: root.totals.largest ? (line.entry.slides ?? 0) / root.totals.largest : 0
+                accent: line.current ? Shared.Config.accent : Shared.Config.textMuted
+                opacity: line.entry.shown ? 1 : 0.45
             }
             MouseArea {
                 id: pointer
@@ -154,6 +201,21 @@ Rectangle {
                     list.forceActiveFocus();
                     root.app.showPresentation(line.entry.path);
                 }
+            }
+            Shared.StatusTooltip {
+                visible: pointer.containsMouse
+                text: line.entry.relative
+            }
+            Shared.PopupActionButton {
+                objectName: "displayToggle"
+                x: 4
+                y: 3
+                compact: true
+                quiet: true
+                glyph: line.entry.shown ? "\uea70" : "\ueae7"
+                foreground: line.entry.shown ? Shared.Config.textPrimary : Shared.Config.textMuted
+                tooltip: line.entry.shown ? "Shown in Overview: leave it out" : "Left out of Overview: show it"
+                onClicked: root.app.toggleDisplayed(line.entry.path)
             }
         }
     }

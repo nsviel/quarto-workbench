@@ -30,6 +30,8 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 BLOCK_OPEN = re.compile(r"^[ \t]*<!--[ \t]*(BLOC|BLOCK)[ \t]*:[ \t]*(.*?)[ \t]*-->[ \t]*$")
 BLOCK_CLOSE = re.compile(r"^[ \t]*<!--[ \t]*/[ \t]*(?:BLOC|BLOCK)[ \t]*-->[ \t]*$")
+# The comment on the line right after the opening marker of a block: what the block is for.
+DESCRIPTION = re.compile(r"^[ \t]*<!--[ \t]*description[ \t]*:")
 # Editorial title of a slide, shown by the structure instead of its heading. Inside a
 # commented-out slide its delimiters are escaped.
 TITLE = re.compile(r"^[ \t]*<!(?:--|~~)[ \t]*title[ \t]*:(.*?)(?:--|~~)>[ \t]*$")
@@ -61,6 +63,8 @@ class Node:
     name: str = ""                  # editorial title
     name_line: int | None = None    # line of its comment
     id: str = ""
+    description: str = ""           # of a block
+    described: int = 0              # lines of its comment, right after the opening one
     children: list = field(default_factory=list)
 
     def walk(self):
@@ -215,8 +219,25 @@ def metadata_end(lines, index):
     return next((i for i in range(index + 2, len(lines)) if lines[i].rstrip() in ("---", "...")), None)
 
 
+def description_of(lines, index):
+    """(line closing it, text) of the description comment that starts at `index`, else None."""
+    if index >= len(lines) or not DESCRIPTION.match(lines[index]):
+        return None
+    close = next((i for i in range(index, len(lines)) if "-->" in lines[i]), None)
+    if close is None or not lines[close].rstrip().endswith("-->"):
+        return None
+    inner = [line.rstrip("\r\n") for line in lines[index:close + 1]]
+    inner[-1] = inner[-1].rstrip()[:-3].rstrip()
+    inner[0] = DESCRIPTION.sub("", inner[0]).strip()
+    text = "\n".join(inner).strip("\n")
+    for plain, escaped in ESCAPES:
+        text = text.replace(escaped, plain)
+    return close, text
+
+
 def classify(lines, body, slide_level=2, spans=None, unclosed=None):
-    """Return (kind, data) per body line: blank, comment, open, close, heading, rule or text.
+    """Return (kind, data) per body line: blank, comment, open, description, close, heading, rule
+    or text.
 
     `spans` receives (kind, first line, last line) of every code fence, div, formula and comment;
     `unclosed` the kind and first line of what nothing closes.
@@ -231,7 +252,11 @@ def classify(lines, body, slide_level=2, spans=None, unclosed=None):
     for index in range(body, len(lines)):
         line = lines[index].rstrip("\r\n")
         if index <= hidden_until:
-            result.append(("hiddenbody", None))
+            before = result[-1][0] if result else ""
+            if before == "open":
+                result.append(("description", description_of(lines, index)[1]))
+            else:
+                result.append(("description" if before == "description" else "hiddenbody", None))
             continue
         if fence:
             found = FENCE_END.match(line)
@@ -284,6 +309,10 @@ def classify(lines, body, slide_level=2, spans=None, unclosed=None):
             found = BLOCK_OPEN.match(line)
             if found:
                 result.append(("open", (found[1], found[2])))
+                described = description_of(lines, index + 1)
+                if described:
+                    # Its own kind: no slide may take it along as a comment written above it.
+                    hidden_until = described[0]
                 continue
             if BLOCK_CLOSE.match(line):
                 result.append(("close", None))
@@ -418,7 +447,7 @@ def parse(text, slide_level=None, default_level=2):
             start = index
             while start > body and kinds[start - 1][0] == "comment":
                 start -= 1
-            if start > body and kinds[start - 1][0] != "blank":
+            if start > body and kinds[start - 1][0] not in ("blank", "description"):
                 start = index
             first = next(i for i in range(index + 1, data) if lines[i].strip())
             inner = lines[first].rstrip("\r\n")
@@ -433,7 +462,7 @@ def parse(text, slide_level=None, default_level=2):
             start = index
             while start > body and kinds[start - 1][0] == "comment":
                 start -= 1
-            if start > body and kinds[start - 1][0] != "blank":
+            if start > body and kinds[start - 1][0] not in ("blank", "description"):
                 start = index
             marker = "rule" if kind == "rule" else "heading"
             boundaries.append((start, "slide", (marker, data, index)))
@@ -457,6 +486,11 @@ def parse(text, slide_level=None, default_level=2):
             while stack[-1].kind == "section":
                 stack.pop().end = start
             node = Node("block", start, title=data[1], keyword=data[0])
+            if start + 1 < len(lines) and kinds[start + 1][0] == "description":
+                node.description = kinds[start + 1][1]
+                while start + 1 + node.described < len(lines) \
+                        and kinds[start + 1 + node.described][0] == "description":
+                    node.described += 1
             stack[-1].children.append(node)
             stack.append(node)
         elif kind == "close":
@@ -906,12 +940,44 @@ def block_node(document, identifier):
     return node
 
 
+def describe(document, identifier, text):
+    """Write, replace or (empty) remove the description of a block, and nothing else."""
+    ensure_safe(document)
+    node = block_node(document, identifier)
+    newline = newline_of(document.text)
+    text = "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").split("\n")).strip("\n")
+    if any(escaped in text for _, escaped in ESCAPES):
+        raise EditError("Choose a description without “<!~~” or “~~>”.")
+    for plain, escaped in ESCAPES:
+        text = text.replace(plain, escaped)
+    comment = []
+    if "\n" in text:
+        comment = ["<!-- description:"] + text.split("\n") + ["-->"]
+    elif text.strip():
+        comment = [f"<!-- description: {text.strip()} -->"]
+    lines = list(document.lines)
+    first = node.start + 1
+    lines[node.start] = padded_line(lines[node.start], newline)
+    lines[first:first + node.described] = [line + newline for line in comment]
+    result = "".join(lines)
+    if not document.text.endswith(("\n", "\r")) and first + len(comment) >= len(lines):
+        result = result.removesuffix(newline)
+    wanted = text if comment else ""
+    for plain, escaped in ESCAPES:
+        wanted = wanted.replace(escaped, plain)
+    if block_node(parse(result, document.slide_level), identifier).description != wanted:
+        raise EditError("This description cannot be written safely; the document was left as is.")
+    check(document, result)
+    return result, [identifier]
+
+
 def ungroup(document, identifier):
     ensure_safe(document)
     node = block_node(document, identifier)
     lines = list(document.lines)
-    for line in ([node.close] if node.close is not None else []) + [node.start]:
-        del lines[line]
+    # The description belongs to the block and goes with its markers.
+    for line, size in ([(node.close, 1)] if node.close is not None else []) + [(node.start, 1 + node.described)]:
+        del lines[line:line + size]
         if line < len(lines) and not lines[line].strip():
             del lines[line]
     text = restore_ending(document.text, "".join(lines))
@@ -1062,7 +1128,7 @@ def tree(document):
             "start": node.start, "end": node.end, "close": node.close,
             "textEnd": document.content_end(node.start, node.end),
             "attributes": node.attributes, "marker": node.marker, "hidden": node.hidden, "quiz": node.quiz,
-            "parts": node.parts,
+            "parts": node.parts, "description": node.description,
             "commented": node.opening is not None, "name": node.name,
             "excerpt": excerpt(document, node) if node.kind == "slide" and not node.title else "",
             "children": [serial(child) for child in node.children],

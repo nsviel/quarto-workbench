@@ -40,7 +40,7 @@ A workspace dedicated to writing and composing presentations:
 
 A workspace dedicated to higher-level presentation organization.
 
-It lays out the presentations of a project side by side, one structural column each, with a project panel to move between them. Four levels of semantic zoom go from presentation summaries to blocks, slide titles and slide previews. Presentations created, renamed or removed appear at once, and a double click on a slide opens it in the editor.
+It lays out the chosen presentations of a project in three modes: their structure, one column each; their blocks, as coloured areas with a pedagogical description kept in the QMD source; and a contact sheet of every slide. Presentations created, renamed or removed appear at once, and a double click on a slide opens it in the editor.
 
 Compact counts of slides, hidden slides and quizzes show the size of the project, of each presentation and of its blocks and sections. The [workflow and its limits](docs/quarto-workbench.md#overview) are documented.
 

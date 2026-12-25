@@ -409,6 +409,7 @@ class Workbench:
         document = self.document(path)
         emit("tree", doc=path, rev=document.revision, tree=tree_of(document),
              title=project.front_title(document.lines[:document.body]),
+             pagetitle=project.front_title(document.lines[:document.body], ("pagetitle",)),
              lineCount=len(document.lines), hasTitle=bool(
                  qmd.front_matter_value(document.lines, document.body, "title")))
 
@@ -486,8 +487,10 @@ class Workbench:
             emit("notice", message=f"{Path(detached).name} no longer renders as a presentation; "
                                    "it stays listed while it is open.")
         self.detached = detached
-        if listing == self.listed and not renamed:
+        title = project.course_title(self.course, [Path(item["path"]) for item in listing])
+        if listing == self.listed and not renamed and title == self.title:
             return
+        self.title = title
         self.listed = listing
         for old, new in renamed.items():
             self.history.rename(old, new)
@@ -505,7 +508,7 @@ class Workbench:
             # That of the open document is kept: its unsaved typing may have to be written back.
             if path != self.current:
                 self.files.pop(path, None)
-        emit("presentations", documents=listing, renamed=renamed, removed=removed)
+        emit("presentations", documents=listing, title=title, renamed=renamed, removed=removed)
         for path in shown:
             if path not in previous:
                 self.load(path)
@@ -551,7 +554,8 @@ class Workbench:
         self.observe()
         documents = project.presentations(project.documents(directory, DOCUMENT_LIMIT))
         self.listed = self.listing(documents)
-        emit("course", path=str(directory), name=directory.name, documents=self.listed)
+        self.title = project.course_title(directory, documents)
+        emit("course", path=str(directory), name=directory.name, title=self.title, documents=self.listed)
         for path in documents:
             self.load(path)
 
@@ -799,6 +803,8 @@ class Workbench:
             text, selection = qmd.ungroup(document, target)
         elif op == "rename":
             text, selection = qmd.rename(document, target, value)
+        elif op == "describe":
+            text, selection = qmd.describe(document, target, value)
         else:
             raise qmd.EditError("Unknown operation.")
         self.history.apply({doc: (document.text, text)}, op)

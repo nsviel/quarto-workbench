@@ -94,7 +94,8 @@ AssistantPanel {
             root.submit({
                 version: 1, instruction, file: attached,
                 context: {document: context.label, scope: context.title, source, truncated,
-                    resources: context.resources.slice(0, 40)},
+                    resources: context.resources.slice(0, 40),
+                    blockDescriptions: context.blocks},
                 instructions: "The context holds Quarto Reveal.js source (QMD). Keep its syntax, classes, "
                     + "shortcodes and block comments. " + (editable
                     ? "If asked to change the slides, return in replacement the complete new source of the "

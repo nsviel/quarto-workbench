@@ -196,7 +196,7 @@ function overview(course, presentations, trees, expanded) {
         const run = flatten(course, [presentation], trees, open).slice(1);
         const found = stats(presentation, trees);
         Object.assign(run[0], {expandable: false, column: true, heading: run[0].title,
-            detail: presentation.relative, slides: found?.visible ?? null, hiddenSlides: found?.hidden ?? 0,
+            detail: presentation.label, slides: found?.visible ?? null, hiddenSlides: found?.hidden ?? 0,
             quizzes: found?.quizzes ?? 0});
         const data = trees[presentation.path];
         for (const row of run) {
@@ -212,43 +212,36 @@ function overview(course, presentations, trees, expanded) {
     return rows;
 }
 
-// The semantic zoom of the Overview, from the least to the most detailed.
-const LEVELS = ["presentations", "blocks", "slides", "previews"];
+// The three ways Overview shows the presentations.
+const MODES = ["structure", "blocks", "thumbnails"];
 
-// The rows of the Overview below the "slides" level: the presentations, their cover, sections and
-// blocks with what they count, and the loose slides of a presentation gathered in one "run" row.
-// Each is closed unless `opened` holds its key; a null `opened` opens them all.
-function summary(course, presentations, trees, level, opened) {
+// The rows of the Blocks mode: the blocks of each presentation with what they count, and what lies
+// outside them - cover, sections, and loose slides in a row gathered in one "run" row. Each is closed
+// unless `opened` holds its key; a null `opened` opens them all. A block row carries its rank among
+// the blocks of its presentation, which the rows inside it share.
+function plan(course, presentations, trees, opened) {
     const rows = [];
     const isOpen = key => opened === null || opened[key] === true;
     for (const presentation of presentations) {
         const run = overview(course, [presentation], trees, {});
-        const head = run[0];
-        const data = trees[presentation.path];
-        const quizzes = head.quizzes ? plural(head.quizzes, "quiz", "quizzes") : "";
-        if (level === "blocks")
-            head.summary = quizzes;
-        if (level === "presentations") {
-            let sections = 0;
-            let blocks = 0;
-            if (data)
-                walk(data.tree, node => {
-                    sections += node.kind === "section" ? 1 : 0;
-                    blocks += node.kind === "block" ? 1 : 0;
-                });
-            Object.assign(head, {local: true, expandable: !!data, open: !!data && isOpen(head.key),
-                summary: !data ? "" : plural(sections, "section") + " · " + plural(blocks, "block")
-                    + (quizzes && " · " + quizzes)});
-        }
-        rows.push(head);
-        if (level === "presentations" && !head.open)
-            continue;
+        const quizzes = run[0].quizzes;
+        run[0].summary = quizzes ? plural(quizzes, "quiz", "quizzes") : "";
+        rows.push(run[0]);
         let closed = -1;        // the depth under which rows are left out
+        let blocks = 0;
+        const around = [];      // the blocks being listed: {depth, tint}
         for (let i = 1; i < run.length; ++i) {
             const row = run[i];
+            while (around.length && row.depth <= around[around.length - 1].depth)
+                around.pop();
+            // Counted whether shown or not, so that a block keeps its colour.
+            const tint = row.kind === "block" ? blocks++ : around[around.length - 1]?.tint;
+            if (row.kind === "block")
+                around.push({depth: row.depth, tint});
             if (closed >= 0 && row.depth > closed)
                 continue;
             closed = -1;
+            row.tint = tint;
             let end = i;
             while (row.depth === 2 && row.kind === "slide" && run[end + 1]?.depth === 2
                     && run[end + 1].kind === "slide")
@@ -281,9 +274,22 @@ function summary(course, presentations, trees, level, opened) {
     return rows;
 }
 
-// The keys to open in a summary so that these nodes of a presentation show.
-function revealing(course, presentation, trees, level, ids) {
-    const rows = summary(course, [presentation], trees, level, null);
+// The rows of the Thumbnails mode: each presentation and, after it, every one of its slides. A slide
+// opening a section is the row of that section, as in the tree.
+function sheet(course, presentations, trees) {
+    const rows = [];
+    for (const presentation of presentations) {
+        // Whatever is folded in the tree, every slide is there.
+        const run = overview(course, [presentation], trees, {[presentation.path]: true});
+        rows.push(run[0]);
+        rows.push(...run.slice(1).filter(row => row.slide && !["cover", "part"].includes(row.kind)));
+    }
+    return rows;
+}
+
+// The keys to open in the Blocks mode so that these nodes of a presentation show.
+function revealing(course, presentation, trees, ids) {
+    const rows = plan(course, [presentation], trees, null);
     const keys = [];
     for (const id of ids) {
         let at = rows.findIndex(row => row.kind !== "run" && (row.id === id || row.kind === "cover" && row.target === id));
@@ -299,6 +305,35 @@ function revealing(course, presentation, trees, level, ids) {
         }
     }
     return keys;
+}
+
+// What each presentation is called in a selector: its title without the name of the project, which is
+// shown beside it, else its label when two would read alike.
+function shortNames(presentations, trees, project) {
+    const name = project.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const short = presentations.map(presentation => {
+        const full = trees[presentation.path]?.pagetitle || title(presentation, trees);
+        if (!name)
+            return full;
+        return full.replace(new RegExp("^" + name + "\\s*[-–—:|·]\\s*", "i"), "")
+            .replace(new RegExp("\\s*[-–—:|·]\\s*" + name + "$", "i"), "");
+    });
+    const result = {};
+    presentations.forEach((presentation, index) => result[presentation.path]
+        = short.indexOf(short[index]) === short.lastIndexOf(short[index]) && short[index]
+            ? short[index] : presentation.label);
+    return result;
+}
+
+// The blocks with a description that lines [start, end) lie in or hold, when the lines do not already
+// carry it: what the assistant is told beside them.
+function describedAround(tree, start, end) {
+    const result = [];
+    walk(tree, node => {
+        if (node.kind === "block" && node.description && node.start < start && node.end > start)
+            result.push({title: node.title, description: node.description});
+    });
+    return result;
 }
 
 // What folds inside the documents: cover, sections and blocks, at any depth.
