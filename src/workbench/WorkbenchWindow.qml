@@ -1039,6 +1039,8 @@ FloatingWindow {
             // Renaming may end by selecting something else: only the lines shown are read again.
             if (event.doc === doc)
                 setSelection(doc, selection, primary);
+        } else if (event.type === "conflicts") {
+            conflicts.ask(event.request, event.files, documentLabel(event.destination));
         } else if (event.type === "clipboard") {
             const data = backend.trees[event.doc];
             clipboard = data ? {doc: event.doc, cut: event.cut,
@@ -1155,7 +1157,7 @@ FloatingWindow {
             const typing = content.Window.activeFocusItem?.cursorPosition !== undefined;
             event.accepted = (event.modifiers & Qt.ControlModifier)
                 && (event.key === Qt.Key_Z || event.key === Qt.Key_Y && !typing)
-                && !folderPicker.active && !reviewer.visible && !prompt.visible;
+                && !folderPicker.active && !reviewer.visible && !prompt.visible && !conflicts.visible;
             if (event.accepted)
                 window.undo(event.key === Qt.Key_Y || event.modifiers & Qt.ShiftModifier);
         }
@@ -1604,6 +1606,17 @@ FloatingWindow {
         PromptDialog {
             id: prompt
             anchors.fill: parent
+        }
+
+        ConflictDialog {
+            id: conflicts
+            objectName: "conflictDialog"
+            anchors.fill: parent
+            onChosen: request => editor.whenSaved(() => backend.send("op", request))
+            onCancelled: {
+                window.notify("Nothing was changed.");
+                window.focusTree();
+            }
         }
 
         ReviewDialog {

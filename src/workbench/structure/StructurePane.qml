@@ -27,6 +27,7 @@ Item {
     readonly property bool dragging: dragIds.length > 0
     property bool dragCopy: false
     property var dropProblem: null              // "" when the drop may happen, else why not
+    property string dropDoc: ""                 // the other presentation aimed at, "" for the same
     property int lineIndex: -1                  // the row the insertion line is drawn on
     property int lineDepth: 0
     property bool lineBelow: false
@@ -301,7 +302,7 @@ Item {
         const nodes = data ? Logic.outermost(data.tree, app.selection) : [];
         const one = app.selection.length === 1 && nodes.length === 1 ? nodes[0] : null;
         const many = nodes.length > 0;
-        const held = app.clipboard && app.clipboard.doc === app.doc;
+        const held = app.clipboard !== null;
         const groups = [
             [
                 {text: "New slide here", glyph: "󰐕", shortcut: "Ctrl+N", run: () => app.newSlide()}
@@ -390,6 +391,7 @@ Item {
         dropIndex = -1;
         lineIndex = -1;
         dropProblem = null;
+        dropDoc = "";
         const view = viewUnderPointer();
         if (!view)
             return;
@@ -448,6 +450,7 @@ Item {
         if (problem === null)
             return;
         dropIndex = index;
+        dropDoc = same ? "" : row.doc;
         dropWhere = where;
         dropProblem = problem;
         if (row.kind === "document") {
@@ -655,7 +658,9 @@ Item {
             objectName: "dragLabel"
             anchors.centerIn: parent
             text: root.dropProblem || (root.dragCopy ? "Copy " : "Move ") + root.dragIds.length
-                + (root.dragIds.length === 1 ? " item" : " items") + (root.dragCopy ? "" : " · Ctrl to copy")
+                + (root.dragIds.length === 1 ? " item" : " items")
+                + (root.dropDoc ? " to " + root.app.documentLabel(root.dropDoc) : "")
+                + (root.dragCopy ? "" : " · Ctrl to copy")
             color: root.dropProblem ? Shared.Config.danger : Shared.Config.textPrimary
         }
     }

@@ -468,7 +468,7 @@ of several follows its slides when the file changes outside the application.
 | Operation | Keys | Where it lands |
 |---|---|---|
 | Cut, copy | `Ctrl+X`, `Ctrl+C` | the QMD also goes to the system clipboard |
-| Paste | `Ctrl+V` | after the selection; at the end when the column header is selected |
+| Paste | `Ctrl+V` | after the selection, in this presentation or another; at the end when the column header is selected |
 | Paste inside | menu | at the end of the selected block or section |
 | Duplicate | `Ctrl+D` | after the selection |
 | Move | drag, `Alt+↑` `Alt+↓` | one step: past a block as a whole, into the next section under its title |
@@ -480,7 +480,6 @@ of several follows its slides when the file changes outside the application.
   cut has changed meanwhile.
 - A copy keeps the source as it was, even if the original is edited or deleted
   afterwards. A copied identifier (`{#id}`) already in use gets a `-2` suffix.
-- Paste works within one presentation. Between presentations, drag.
 - The menu only offers what fits the selection.
 
 **Drag and drop.** A line shows where the rows will go, at the depth they will
@@ -493,6 +492,38 @@ Some places are refused, with the reason on the label and no line: inside what i
 being moved, and wherever a section (a level-1 heading) or a block would take
 slides out of their section, or bring others in. Put a section before another
 section or a block, or at the end.
+
+### Between presentations
+
+Slides, sections, blocks and selections of several go to another presentation by
+drag (`Ctrl`: copy, in Overview) or by cut or copy then paste. The source is
+written as it is: comments, quizzes, shortcodes, divs. An identifier already used
+there gets a suffix. One undo step covers both documents and what was written
+with them.
+
+**Resources.** What the transferred slides name relative to their presentation is
+made available to the destination: Markdown links and images, `image=`, `src=`,
+`href=`, background attributes, `url()`, `video`, `embed` and `include`
+shortcodes, and what an included file names.
+
+- The relative layout is kept inside the destination's Quarto context; what would
+  fall outside goes under its `content/`. A file both presentations reach, such as
+  the `content/` shared by language variants, is not copied, nor is an identical
+  one already there.
+- A **different file of the same name** stops the transfer before anything is
+  written. **Keep both** copies under a new name (`-2`) and rewrites the
+  references transferred; **Use the files there** takes the destination's; a
+  destination file is never replaced.
+- A resource the source declares (`resources:`) is declared in the destination, in
+  the `_metadata.yml` beside it when it keeps a list there, else in its
+  `_quarto.yml`.
+- Nothing is removed from the source. Code is never rewritten.
+- A notice lists what was not resolved: missing files, paths built by a shortcode
+  or read by code, keys of `meta` and `var`, bibliography, footnotes, extensions
+  absent or of another version (never copied).
+- The transfer is refused when an included file is missing or would need
+  rewriting, when a file would be written outside the project, or when the two
+  presentations cut slides at different heading levels.
 
 ## Blocks
 
@@ -591,17 +622,19 @@ would add an empty slide.
   recovery copy is kept under
   `$XDG_STATE_HOME/quarto-workbench/quickshell/workbench/recovery/`, and the
   editor accepts no more input until the reload.
-- A write to several files succeeds entirely or is undone. The file that gains
-  text is written first: if the machine stops between two writes, a transfer
-  leaves the slides twice, never nowhere. There is no resume journal.
+- A write to several files succeeds entirely or is undone. Resources are created
+  first, then the file that gains text: if the machine stops between two writes, a
+  transfer leaves the slides twice, never nowhere. There is no resume journal.
 - If the backend stops, it is restarted (three times at most) and the unsaved
   typing is written. The undo history is then lost.
 - The history covers typing and structural operations, including over several
   files; applying a proposal of the assistant is a step of its own. It refuses to
   overwrite an external change and does not survive the closing of the window.
-- A transfer between documents copies the referenced files without overwriting
-  (`-2` suffix), rewrites the paths and completes `resources:` in `_quarto.yml` as
-  needed. References that cannot be found are reported.
+- Undoing a [transfer](#between-presentations) removes the files it created and
+  its `resources:` entries, leaving the rest of the configuration as it is now. A
+  file changed since, or named by another presentation, stays; redo is refused if
+  something else has taken its name. An external change to one of the documents
+  takes the step out of the history, as for any edit.
 
 ### When a structural operation is refused
 

@@ -781,7 +781,7 @@ def locate(document, items):
     return found
 
 
-def paste(document, items, target_id, where):
+def paste(document, items, target_id, where, rewrite=lambda chunk: chunk, level=None):
     """Insert copies of `items`, with identifiers of their own where the document has theirs."""
     ensure_safe(document)
     target = document.nodes().get(target_id)
@@ -790,10 +790,10 @@ def paste(document, items, target_id, where):
     position = target_line(document, target, where)
     chunks, used = [], document.text
     for item in items:
-        chunks.append(unique_identifiers_if_clash(ready(document, item, position), used))
+        chunks.append(unique_identifiers_if_clash(rewrite(ready(document, item, position)), used))
         used += chunks[-1]
     text, selection = insert(document, document.lines, position, [item.kind for item in items], chunks)
-    added = sum(len(parse(item.source, document.slide_level).slides()) for item in items)
+    added = sum(len(parse(item.source, level or document.slide_level).slides()) for item in items)
     if len(parse(text, document.slide_level).slides()) != len(document.slides()) + added:
         raise EditError("The copy could not be inserted safely.")
     return text, selection
@@ -1022,7 +1022,9 @@ def transfer(source, ids, destination, target_id, where, rewrite=lambda chunk: c
     """Move or copy branches to another document. Returns (source text, destination text, ids)."""
     nodes = selected_nodes(source, ids)
     ensure_safe(destination)
-    target = destination.nodes().get(target_id) or destination.root
+    target = destination.nodes().get(target_id)
+    if target is None:
+        raise EditError("The destination no longer exists.")
     position = target_line(destination, target, where)
     if destination is source:
         refuse_inside_itself(nodes, position)

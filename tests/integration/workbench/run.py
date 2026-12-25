@@ -2693,15 +2693,17 @@ def structure_scenario(session):
     assert text.index("## Delta") < text.rindex("## Alpha") < text.index("<!-- /BLOC -->"), text
     undone()
 
-    # Another presentation is left to drag and drop.
+    # What is copied is pasted into another presentation too.
     pick("Alpha")
     command("C")
     press("Slide 00", document="CM2")
     session.wait(lambda s: s["doc"] == str(other), "other presentation")
     before = other.read_bytes()
     command("V")
-    session.wait(lambda s: "within one presentation" in str(s["problems"]), "refused")
-    assert other.read_bytes() == before and deck.read_text() == STRUCTURED
+    session.wait(lambda s: "## Alpha" in other.read_text(), "pasted into the other one")
+    assert deck.read_text() == STRUCTURED
+    command("Z")
+    session.wait(lambda s: other.read_bytes() == before, "one step")
 
     # A drag held at the foot of a column scrolls it.
     session.call("dragFoot", "CM2", "Slide 00")
@@ -3480,7 +3482,39 @@ def central_scenario(session):
     assert "  - src/CM2/content/pixel.png\n" in (course / "_quarto.yml").read_text()
     session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 3, "render with the picture", 60)
     session.call("undo", "false")
+    copied = course / "src/CM2/content/pixel.png"
     session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), "undone")
+    session.until(lambda: not copied.exists(), "the copy goes with its step", 10)
+    session.call("undo", "true")
+    session.wait(lambda s: "## Alpha" in other.read_text() and copied.is_file(), "redone")
+    session.call("undo", "false")
+    session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), "undone again")
+
+    # A different picture under that name: nothing is written before the author has chosen.
+    copied.parent.mkdir(exist_ok=True)
+    copied.write_bytes(b"another picture")
+    choose(session, fr.relative_to(course).as_posix())
+    session.wait(lambda s: s["doc"] == str(fr), "back to the French one")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "the slide with the picture")
+    move = json.dumps({"dstDoc": str(other), "target": "doc", "where": "after"})
+    session.call("operate", "move", move)
+    session.accepted("click", "Cancel")
+    session.wait(lambda s: "Nothing was changed" in s["notice"], "given up")
+    assert all(path.read_text() == text for path, text in original.items())
+    assert copied.read_bytes() == b"another picture" and not copied.with_name("pixel-2.png").exists()
+    session.call("operate", "move", move)
+    session.accepted("click", "Keep both")
+    session.wait(lambda s: "content/pixel-2.png" in other.read_text(), "both kept")
+    assert copied.read_bytes() == b"another picture"
+    assert copied.with_name("pixel-2.png").read_bytes() == (course / "src/CM1/content/pixel.png").read_bytes()
+    assert "  - src/CM2/content/pixel-2.png\n" in (course / "_quarto.yml").read_text()
+    session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 3, "render with both", 60)
+    session.call("undo", "false")
+    session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), "undone")
+    session.until(lambda: not copied.with_name("pixel-2.png").exists(), "its copy too", 10)
+    assert copied.read_bytes() == b"another picture"
+    copied.unlink()
 
     # Overview: one column each, and a drag between two of them.
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"

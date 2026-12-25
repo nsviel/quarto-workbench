@@ -23,6 +23,7 @@ import app_paths  # noqa: E402
 import project
 import qmd
 import render
+import resources
 import selection
 import syntax
 import watch
@@ -297,7 +298,7 @@ def prune(directory, keep=4000):
 
 class Workbench:
     def __init__(self):
-        self.history = project.History()
+        self.history = project.History(stash=CACHE / "undo")
         self.renderer = Renderer()
         self.renderer.show = self.show_presentation
         self.presentation = None    # the Chromium process of Present
@@ -635,7 +636,8 @@ class Workbench:
         document = self.document(doc)
         if rev and rev != document.revision:
             raise qmd.EditError("The document changed; select the slides again.")
-        self.clipboard = {"doc": doc, "cut": bool(cut), "items": qmd.clip(document, list(ids))}
+        self.clipboard = {"doc": doc, "cut": bool(cut), "items": qmd.clip(document, list(ids)),
+                          "level": document.slide_level}
         self.publish_clipboard()
 
     def command_unclip(self):
@@ -652,15 +654,15 @@ class Workbench:
 
     def paste(self, doc, document, target, where):
         held = self.clipboard
-        if not held:
-            raise qmd.EditError("Nothing has been cut or copied in the structure.")
-        if held["doc"] != doc:
-            raise qmd.EditError("Paste works within one presentation: drag to another one instead.")
         if not held["cut"]:
-            return qmd.paste(document, held["items"], target, where)
+            return qmd.paste(document, held["items"], target, where, level=held["level"])
         return qmd.move(document, qmd.locate(document, held["items"]), target, where)
 
-    def command_op(self, op, doc, ids=(), target="", where="after", value="", dstDoc="", rev="", dstRev=""):
+    def command_op(self, op, doc, ids=(), target="", where="after", value="", dstDoc="", rev="", dstRev="",
+                   choices=None):
+        # Sent back with the conflicts: the window asks again with what was chosen.
+        request = dict(op=op, doc=doc, ids=list(ids), target=target, where=where, value=value,
+                       dstDoc=dstDoc, rev=rev, dstRev=dstRev, choices=choices or {})
         self.watch()
         document = self.document(doc)
         if rev and rev != document.revision:
@@ -672,8 +674,13 @@ class Workbench:
             self.refresh(doc)
             emit("selected", doc=doc, ids=selection, op=op)
             return self.changed(doc)
+        if op == "paste":
+            if not self.clipboard:
+                raise qmd.EditError("Nothing has been cut or copied in the structure.")
+            if self.clipboard["doc"] != doc:
+                return self.paste_across(doc, document, target, where, request, choices)
         if dstDoc and dstDoc != doc:
-            return self.transfer(op, doc, document, ids, dstDoc, target, where, dstRev)
+            return self.transfer(op, doc, document, ids, dstDoc, target, where, dstRev, request, choices)
         if op == "move":
             text, selection = qmd.move(document, ids, target, where)
         elif op == "paste":
@@ -708,48 +715,84 @@ class Workbench:
             emit("notice", message="A block comment is now before the first slide, which adds an empty "
                                    "slide. Undo, or add a slide above it.")
 
-    def transfer(self, op, doc, source, ids, destination_path, target, where, revision):
+    def plan(self, source_path, source_level, destination_path, choices):
+        return resources.Plan(source_path, destination_path,
+                              (source_level, self.document(destination_path).slide_level),
+                              self.course, choices)
+
+    def transfer(self, op, doc, source, ids, destination_path, target, where, revision, request, choices):
         if op not in ("move", "copy"):
             raise qmd.EditError("Only moving and copying work across documents.")
         destination = self.document(destination_path)
         if revision and revision != destination.revision:
             raise qmd.EditError("The destination changed; try again.")
-        needs = project.Dependencies(doc, destination_path)
+        plan = self.plan(doc, source.slide_level, destination_path, choices)
         source_text, destination_text, selection = qmd.transfer(
-            source, ids, destination, target, where, needs.rewrite, keep=op == "copy")
+            source, ids, destination, target, where, plan.rewrite, keep=op == "copy")
         changes = {doc: (source.text, source_text),
                    destination_path: (destination.text, destination_text)}
-        configuration = needs.configuration()
-        if configuration:
-            path, before, after = configuration
-            changes[path] = (before, after)
-        needs.copy()
-        self.history.apply(changes, op)
-        self.refresh(doc)
-        self.refresh(destination_path)
-        messages = []
-        if needs.copies:
-            messages.append(f"{len(needs.copies)} resource(s) available in the destination.")
-        if needs.missing:
-            messages.append("Not found, check by hand: " + ", ".join(needs.missing[:4]))
-        if (needs.source_root / "_extensions").is_dir() and \
-                not (needs.destination_root / "_extensions").is_dir():
-            messages.append("The destination has no _extensions folder.")
-        emit("selected", doc=destination_path, ids=selection, op=op)
-        if messages:
-            emit("notice", message=" ".join(messages))
-        if op == "move":
+        if self.apply_transfer(op, plan, changes, destination_path, selection, request) and op == "move":
             self.warn_exposed(source, source_text)
-        self.changed(doc, destination_path)
+
+    def paste_across(self, doc, document, target, where, request, choices):
+        """Paste what was cut or copied in another presentation."""
+        held = self.clipboard
+        source_path = held["doc"]
+        plan = self.plan(source_path, held["level"], doc, choices)
+        if not held["cut"]:
+            text, selection = qmd.paste(document, held["items"], target, where, plan.rewrite, held["level"])
+            return self.apply_transfer("paste", plan, {doc: (document.text, text)}, doc, selection, request)
+        if source_path not in self.files or not os.path.isfile(source_path):
+            raise qmd.EditError("What was cut is gone with its presentation.")
+        source = self.document(source_path)
+        source_text, text, selection = qmd.transfer(
+            source, qmd.locate(source, held["items"]), document, target, where, plan.rewrite)
+        changes = {source_path: (source.text, source_text), doc: (document.text, text)}
+        if self.apply_transfer("paste", plan, changes, doc, selection, request):
+            self.command_unclip()
+            self.warn_exposed(source, source_text)
+
+    def apply_transfer(self, op, plan, changes, destination_path, selection, request):
+        """Write both documents and the resources as one step; nothing while a choice is missing."""
+        declare = plan.declaration()
+        if plan.refusals:
+            raise qmd.EditError(" ".join(plan.refusals[:3]))
+        if plan.conflicts:
+            emit("conflicts", request=request, destination=destination_path, files=plan.conflicts)
+            return False
+        self.history.apply(changes, op, copies=plan.copies, declare=declare)
+        for path in changes:
+            self.refresh(path)
+        emit("selected", doc=destination_path, ids=selection, op=op)
+        message = plan.report()
+        if message:
+            emit("notice", message=message)
+        self.changed(*changes)
+        self.relist_resources()
+        return True
+
+    def relist_resources(self):
+        if self.current in self.files:
+            self.command_resources(self.current, self.wide)
 
     def command_undo(self, redo=False):
         self.watch()
-        entry = self.history.step(redo)
+        entry = self.history.step(redo, self.used_resources)
         for path in entry["changes"]:
             if path in self.files:
                 self.refresh(path)
         emit("undone", docs=list(entry["changes"]), redo=redo)
+        if entry["kept"]:
+            emit("notice", message="Left in place, used or changed since: "
+                 + ", ".join(Path(path).name for path in entry["kept"][:4]) + ".")
         self.changed(*entry["changes"])
+        if entry["files"]:
+            self.relist_resources()
+
+    def used_resources(self, texts):
+        """What the presentations would name once `texts` are written."""
+        documents = {path: text for path, (_, text) in self.files.items() if os.path.isfile(path)}
+        return resources.used({**documents, **texts})
 
     def command_resources(self, doc, wide=False):
         """The files beside the document, or with `wide` those of the whole opened folder."""
@@ -861,6 +904,8 @@ class Workbench:
 
 def main():
     CACHE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # What a killed backend had set aside: its history went with it.
+    shutil.rmtree(CACHE / "undo", ignore_errors=True)
     workbench = Workbench()
     workbench.renderer.start()
     workbench.highlighter.start()
@@ -889,6 +934,7 @@ def main():
     finally:
         workbench.renderer.submit("stop")
         workbench.highlighter.shutdown()
+        workbench.history.close()
         # Idle workers close what they hold well within this. A busy one may be waiting on q2 or
         # Chromium for minutes; leaving ends both: Chromium at the end of its pipe, q2 by its watch.
         workbench.renderer.join(1)

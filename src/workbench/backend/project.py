@@ -1,7 +1,8 @@
-"""Presentation discovery, Quarto contexts, guarded writes, edit history and resource dependencies."""
+"""Presentation discovery, Quarto contexts, guarded writes and edit history."""
 
 import filecmp
 import functools
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -316,41 +317,135 @@ def recover(directory, path, text):
     return Path(target)
 
 
-def commit(changes):
-    """changes maps a path to (before, after). Every file is written or none keeps its change.
+def digest(path):
+    with open(path, "rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
-    The files that gain text are written first: should the process die in between, what moves from
-    one document to another is found twice, never nowhere.
+
+def create(target, source):
+    """Copy `source` to a file that does not exist; return the folders made for it, deepest first."""
+    made = []
+    for folder in target.parents:
+        if folder.exists():
+            break
+        made.append(folder)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(source, "rb") as stream:
+            try:
+                copy = open(target, "xb")
+            except FileExistsError:
+                raise EditError(f"{target.name} appeared meanwhile; nothing was changed.")
+            try:
+                with copy:
+                    shutil.copyfileobj(stream, copy)
+                    copy.flush()
+                    os.fsync(copy.fileno())
+                shutil.copystat(source, target)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
+    except BaseException:
+        remove_empty(made)
+        raise
+    return made
+
+
+def remove_empty(folders):
+    for folder in folders:
+        try:
+            folder.rmdir()
+        except OSError:
+            break
+
+
+def commit(changes, create_files=None, remove_files=None):
+    """One transaction over texts and files: all of it is done, or none keeps its change.
+
+    `changes` maps a path to (before, after); `create_files` a new file to what it is a copy of;
+    `remove_files` a file to where it is set aside. Files come first and the documents that gain
+    text before those that lose it: should the process die in between, what moves from one
+    document to another is found twice, never nowhere, and no document names a missing file.
+    Returns the folders made for each file created.
     """
+    create_files, remove_files = create_files or {}, remove_files or {}
     for path, (before, _) in changes.items():
         if read(path) != before:
             raise EditError("The file changed on disk; nothing was overwritten.")
-    written = []
+    made, written, removed = {}, [], []
     try:
+        for target, source in create_files.items():
+            made[target] = create(Path(target), source)
         for path, (before, after) in sorted(changes.items(),
                                             key=lambda item: len(item[1][0]) - len(item[1][1])):
             write(path, after, expected=before)
             written.append(path)
-    except BaseException:
-        for path in reversed(written):
-            write(path, changes[path][0], expected=changes[path][1])
+        for target, aside in remove_files.items():
+            shutil.move(target, aside)
+            removed.append(target)
+    except BaseException as error:
+        left = []
+        for undo, name in [(lambda name=name: shutil.move(remove_files[name], name), name)
+                           for name in reversed(removed)] \
+                + [(lambda name=name: write(name, changes[name][0], expected=changes[name][1]), name)
+                   for name in reversed(written)] \
+                + [(lambda name=name: (os.unlink(name), remove_empty(made[name])), name) for name in made]:
+            try:
+                undo()
+            except (OSError, UnicodeError, EditError):
+                left.append(str(name))
+        if left:
+            raise EditError(f"{error} These could not be restored, check them: {', '.join(left)}.")
         raise
+    return made
 
 
 class History:
-    """Undo and redo over whole files, shared by typing and structural edits."""
+    """Undo and redo over whole files, shared by typing and structural edits.
 
-    def __init__(self, limit=200):
+    A step also owns the files it created, set aside when it is undone, and the resources it
+    declared in a _quarto.yml, which are withdrawn without touching the rest of that file.
+    """
+
+    def __init__(self, limit=200, stash=None):
         self.limit = limit
         self.done = []
         self.undone = []
+        self.stash = stash          # where files of undone steps wait, made when first needed
+        self.folder = None
 
-    def apply(self, changes, label, merge=""):
-        """changes maps a path to (before, after). Writes every file or none."""
+    def aside(self):
+        if self.folder is None:
+            if self.stash:
+                Path(self.stash).mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.folder = Path(tempfile.mkdtemp(prefix="undo-", dir=self.stash))
+        descriptor, name = tempfile.mkstemp(dir=self.folder)
+        os.close(descriptor)
+        return name
+
+    def close(self):
+        if self.folder:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            self.folder = None
+
+    def apply(self, changes, label, merge="", copies=None, declare=None):
+        """changes maps a path to (before, after), copies a new file to its source, declare is
+        (_quarto.yml, entries). Writes all of it or nothing."""
         changes = {path: pair for path, pair in changes.items() if pair[0] != pair[1]}
-        if not changes:
+        configuration = None
+        if declare:
+            path, entries = declare
+            before = read(path)
+            configuration = {"path": path, "entries": entries, "before": before,
+                             "after": declare_resources(before, entries)}
+        if not changes and not copies and not configuration:
             return
-        commit(changes)
+        writes = dict(changes)
+        if configuration:
+            writes[configuration["path"]] = (configuration["before"], configuration["after"])
+        made = commit(writes, copies)
+        files = [{"path": str(target), "digest": digest(target), "made": made[target], "aside": None}
+                 for target in copies or {}]
         now = time.monotonic()
         last = self.done[-1] if self.done else None
         # One entry per burst of typing in the same place.
@@ -360,25 +455,83 @@ class History:
             last["changes"] = {path: (last["changes"][path][0], changes[path][1]) for path in changes}
             last["time"] = now
         else:
-            self.done.append({"changes": changes, "label": label, "merge": merge, "time": now})
+            self.done.append({"changes": changes, "label": label, "merge": merge, "time": now,
+                              "files": files, "declared": configuration})
             del self.done[:-self.limit]
         self.undone.clear()
 
-    def step(self, redo=False):
+    def step(self, redo=False, used=None):
+        """Undo or redo one step. `used(texts)` tells which files the documents would still name,
+        given the texts about to be written: those are left in place."""
         source, target = (self.undone, self.done) if redo else (self.done, self.undone)
         if not source:
             raise EditError("Nothing to redo." if redo else "Nothing to undo.")
         entry = source[-1]
         changes = entry["changes"] if redo else \
             {path: (after, before) for path, (before, after) in entry["changes"].items()}
+        writes, restore, remove, kept = dict(changes), {}, {}, []
+        if redo:
+            for item in entry["files"]:
+                name = Path(item["path"]).name
+                if os.path.exists(item["path"]):
+                    if not os.path.isfile(item["path"]) or digest(item["path"]) != item["digest"]:
+                        raise EditError(f"{name} holds something else now: not redone.")
+                elif item["aside"]:
+                    restore[item["path"]] = item["aside"]
+                else:
+                    raise EditError(f"{name} was removed since: not redone.")
+        elif entry["files"]:
+            named = used({path: after for path, (_, after) in changes.items()}) if used else set()
+            for item in entry["files"]:
+                path = Path(item["path"])
+                if not path.is_file():
+                    continue
+                # Changed since, or wanted by another text: it is no longer only this step's.
+                if str(path.resolve()) in named or digest(path) != item["digest"]:
+                    kept.append(item["path"])
+                else:
+                    remove[item["path"]] = self.aside()
+        configuration = entry["declared"]
+        if configuration:
+            pair = self.redeclared(configuration, redo, kept)
+            if pair[0] != pair[1]:
+                writes[configuration["path"]] = pair
         try:
-            commit(changes)
-        except EditError:
-            raise EditError("This step is older than a change made outside the application.")
+            made = commit(writes, restore, remove)
+        except EditError as error:
+            for aside in remove.values():
+                Path(aside).unlink(missing_ok=True)
+            if str(error).startswith("The file changed on disk"):
+                raise EditError("This step is older than a change made outside the application.")
+            raise
+        for item in entry["files"]:
+            if item["path"] in remove:
+                item["aside"] = remove[item["path"]]
+                remove_empty(item["made"])
+            elif item["path"] in restore:
+                item["made"] = made[item["path"]]
+                Path(item["aside"]).unlink(missing_ok=True)
+                item["aside"] = None
         source.pop()
         entry["merge"] = ""
         target.append(entry)
-        return entry
+        return dict(entry, kept=kept)
+
+    @staticmethod
+    def redeclared(configuration, redo, kept):
+        """(now, wanted) text of a _quarto.yml: only the entries of the step come and go."""
+        path, entries = configuration["path"], configuration["entries"]
+        current = read(path)
+        if redo:
+            if current == configuration["before"]:
+                return current, configuration["after"]
+            present = set(yaml_list(current.splitlines(), "resources"))
+            missing = [entry for entry in entries if entry not in present]
+            return current, declare_resources(current, missing) if missing else current
+        held = {Path(os.path.relpath(item, Path(path).parent)).as_posix() for item in kept}
+        if current == configuration["after"] and not held & set(entries):
+            return current, configuration["before"]
+        return current, withdraw_resources(current, [entry for entry in entries if entry not in held])
 
     def rename(self, old, new):
         """A file that moved keeps its steps."""
@@ -470,34 +623,6 @@ def import_files(files, directory):
     return result
 
 
-REFERENCE = [
-    re.compile(r"!?\[[^\]\n]*\]\(\s*<?([^)>\n]+?)>?(?:\s+\"[^\"]*\")?\s*\)"),
-    re.compile(r"(?:image|video|src|poster|data-background-image|data-background-video|data-background|"
-               r"background-image|background-video)\s*=\s*\"([^\"\n]+)\""),
-    re.compile(r"(?:image|video|background-image|background-video)=([^\s\"'{}]+)"),
-    re.compile(r"url\(\s*['\"]?([^'\")\n]+)['\"]?\s*\)"),
-    re.compile(r"\{\{<\s*(?:video|include|embed)\s+\"?([^\s\">]+)"),
-]
-# Where the course extensions look up a bare file name such as {image=scale.svg}.
-LOOKUP = ("", "content/image", "content/video", "content", "image")
-
-
-def references(chunk):
-    found = []
-    for pattern in REFERENCE:
-        for match in pattern.finditer(chunk):
-            value = match[1].strip()
-            if value and not re.match(r"^(?:[a-z][a-z0-9+.-]*:|#|/)", value, re.I) and value not in found:
-                found.append(value)
-    return found
-
-
-def declared_resources(configuration):
-    if not configuration.is_file():
-        return []
-    return yaml_list(read(configuration).splitlines(), "resources")
-
-
 def declare_resources(text, entries):
     """Append entries to the resources list of a _quarto.yml, keeping the rest as written."""
     lines = text.splitlines(keepends=True)
@@ -521,62 +646,13 @@ def declare_resources(text, entries):
     return "".join(lines)
 
 
-class Dependencies:
-    """Files a chunk needs when it moves to a document of another folder."""
-
-    def __init__(self, source, destination):
-        self.source, self.destination = Path(source), Path(destination)
-        self.source_root, self.destination_root = project_root(self.source), project_root(self.destination)
-        self.copies = {}            # target -> source
-        self.declare = []
-        self.missing = []
-        self.declared = set(declared_resources(self.source_root / "_quarto.yml"))
-
-    def rewrite(self, chunk):
-        if self.source.parent == self.destination.parent:
-            return chunk
-        for reference in references(chunk):
-            path = reference.split("#")[0].split("?")[0]
-            origin = next((self.source.parent / folder / path for folder in LOOKUP
-                           if (self.source.parent / folder / path).is_file()), None)
-            if origin is None:
-                self.missing.append(reference)
-                continue
-            relative = os.path.normpath(os.path.relpath(origin, self.source.parent))
-            inside = not relative.startswith("..")
-            wanted = self.destination.parent / (relative if inside else Path("content") / origin.name)
-            target = next((item for item, source in self.copies.items() if source == origin), None) \
-                or free_path(wanted, origin, self.copies)
-            self.copies[target] = origin
-            # Keep the way it was written when it still resolves; rename only the file name.
-            if target.name != origin.name or not inside:
-                replacement = path.rsplit("/", 1)[0] + "/" + target.name \
-                    if "/" in path and inside else \
-                    (target.name if inside else os.path.relpath(target, self.destination.parent))
-                chunk = re.sub(rf"(?<=[(=\"'<\s]){re.escape(path)}(?=[\s)\"'>}}?#])",
-                               lambda _: replacement, chunk)
-            declared = os.path.relpath(origin, self.source_root)
-            if declared in self.declared:
-                self.declare.append(os.path.relpath(target, self.destination_root))
-        return chunk
-
-    def copy(self):
-        created = []
-        for target, origin in self.copies.items():
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(origin, target)
-                created.append(str(target))
-        return created
-
-    def configuration(self):
-        """(path, before, after) of the destination _quarto.yml when resources must be declared."""
-        path = self.destination_root / "_quarto.yml"
-        if not path.is_file():
-            return None
-        present = set(declared_resources(path))
-        entries = sorted({entry for entry in self.declare if entry not in present})
-        if not entries:
-            return None
-        before = read(path)
-        return str(path), before, declare_resources(before, entries)
+def withdraw_resources(text, entries):
+    """Remove those entries from the resources list, and the list when nothing is left in it."""
+    wanted = {f"- {entry}" for entry in entries}
+    lines = [line for line in text.splitlines(keepends=True) if line.strip() not in wanted]
+    for index, line in enumerate(lines):
+        if re.match(r"^resources\s*:\s*$", line) \
+                and not (index + 1 < len(lines) and lines[index + 1].lstrip().startswith("-")):
+            del lines[index]
+            break
+    return "".join(lines)

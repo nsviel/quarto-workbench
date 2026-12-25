@@ -17,8 +17,9 @@ import subprocess
 import time
 import unicodedata
 
-from project import RENDER_EXCLUDED, output_folder, project_root, read, references
+from project import RENDER_EXCLUDED, output_folder, project_root, read
 import qmd
+import resources
 
 CAPTURE_WIDTH = 960
 CAPTURE_VERSION = "1"
@@ -107,11 +108,11 @@ def lone_inventory(document, refused=None):
     while pending:
         source = pending.pop()
         try:
-            named = references(read(source))
+            named = resources.named(read(source))
         except (OSError, UnicodeError):
             continue
         for reference in named:
-            path = Path(os.path.normpath(source.parent / reference.split("#")[0].split("?")[0]))
+            path = Path(os.path.normpath(source.parent / reference))
             if not path.is_relative_to(root) or not path.is_file() or not allowed(path):
                 continue
             relative = path.relative_to(root)

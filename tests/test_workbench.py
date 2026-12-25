@@ -24,6 +24,7 @@ import project  # noqa: E402
 import qmd
 import selection  # noqa: E402
 import render  # noqa: E402
+import resources  # noqa: E402
 import syntax  # noqa: E402
 import watch  # noqa: E402
 
@@ -622,14 +623,12 @@ class Files(unittest.TestCase):
         source = self.put("src/CM1/fr.qmd", "## {image=content/a.svg}\n")
         self.put("src/CM1/content/a.svg", "<svg/>")
         chunk = "![](content/a.svg)\n"
-        beside = project.Dependencies(source, self.put("src/CM1/en.qmd"))
-        self.assertEqual((beside.rewrite(chunk), beside.copies, beside.configuration()), (chunk, {}, None))
-        away = project.Dependencies(source, self.put("src/CM2/fr.qmd"))
+        beside = resources.Plan(source, self.put("src/CM1/en.qmd"))
+        self.assertEqual((beside.rewrite(chunk), beside.copies, beside.declaration()), (chunk, {}, None))
+        away = resources.Plan(source, self.put("src/CM2/fr.qmd"))
         self.assertEqual(away.rewrite(chunk), chunk)
         self.assertEqual(list(away.copies), [self.root / "src/CM2/content/a.svg"])
-        path, _, after = away.configuration()
-        self.assertEqual(path, str(configuration))
-        self.assertIn("  - src/CM2/content/a.svg\n", after)
+        self.assertEqual(away.declaration(), (str(configuration), ["src/CM2/content/a.svg"]))
 
     def test_dependencies_are_copied_without_overwriting(self):
         source = self.lecture(
@@ -641,19 +640,162 @@ class Files(unittest.TestCase):
         (images / "a.png").write_text("source image")
         (destination.parent / "content/image/a.png").write_text("another image")
         before = qmd.parse(source.read_text())
-        needs = project.Dependencies(source, destination)
-        _, text, _ = qmd.transfer(before, [before.slides()[1].id], qmd.parse(destination.read_text()),
-                                  "doc", "after", needs.rewrite)
-        needs.copy()
+
+        def planned(choices=None):
+            plan = resources.Plan(source, destination, boundary=self.root, choices=choices)
+            _, text, _ = qmd.transfer(before, [before.slides()[1].id], qmd.parse(destination.read_text()),
+                                      "doc", "after", plan.rewrite)
+            return plan, text
+
+        # A different file of the same name is for the author to settle.
+        plan, _ = planned()
+        conflict = str(destination.parent / "content/image/a.png")
+        self.assertEqual([item["key"] for item in plan.conflicts], [conflict])
+        plan, text = planned({conflict: "rename"})
         self.assertIn("{image=scale.svg}", text)
         self.assertIn("![](content/image/a-2.png)", text)
+        self.assertEqual(plan.missing, ["gone.png"])
+        self.assertEqual(plan.declaration()[1], ["content/image/scale.svg"])
+        project.commit({}, plan.copies)
         self.assertEqual((destination.parent / "content/image/a.png").read_text(), "another image")
         self.assertEqual((destination.parent / "content/image/a-2.png").read_text(), "source image")
-        self.assertEqual(needs.missing, ["gone.png"])
-        _, old, new = needs.configuration()
-        self.assertEqual(project.declared_resources(destination.parent / "_quarto.yml"),
-                         ["content/image/other.svg"])
-        self.assertIn("  - content/image/other.svg\n  - content/image/scale.svg\n", new)
+        plan, text = planned({conflict: "reuse"})
+        self.assertIn("![](content/image/a.png)", text)
+        self.assertEqual((plan.copies, plan.conflicts), ({}, []))
+
+    def test_resources_are_declared_where_the_destination_lists_them(self):
+        self.put("_quarto.yml", "format: revealjs\n")
+        self.put("a/_metadata.yml", "resources:\n  - content/v.mp4\n")
+        source = self.put("a/index.qmd")
+        self.put("a/content/v.mp4", "video")
+        metadata = self.put("b/_metadata.yml", "resources:\n  - content/other.png\n")
+        plan = resources.Plan(source, self.put("b/index.qmd"), boundary=self.root)
+        plan.rewrite("{{< video content/v.mp4 >}}\n")
+        self.assertEqual(plan.declaration(), (str(metadata), ["content/v.mp4"]))
+        history = project.History(stash=self.root / "stash")
+        history.apply({}, "move", copies=plan.copies, declare=plan.declaration())
+        self.assertIn("  - content/v.mp4\n", metadata.read_text())
+        history.step()
+        self.assertEqual(metadata.read_text(), "resources:\n  - content/other.png\n")
+        self.assertFalse((self.root / "b/content").exists())
+        history.close()
+
+    def test_references_in_code_are_left_alone(self):
+        source = self.put("s/a.qmd")
+        for name in ("s/a.png", "s/b.png", "s/data.csv"):
+            self.put(name, name)
+        destination = self.put("d/a.qmd")
+        self.put("d/a.png", "taken")
+        chunk = ("## A\n\n![](a.png) `![](b.png)`\n\n```markdown\n![](b.png)\n```\n\n"
+                 "```{python}\nread(\"data.csv\")\n```\n\n<!--\n## H\n\n![](a.png?v=1)\n-->\n")
+        plan = resources.Plan(source, destination, boundary=self.root,
+                              choices={str(self.root / "d/a.png"): "rename"})
+        self.assertEqual(plan.rewrite(chunk), chunk.replace("![](a.png) ", "![](a-2.png) ")
+                         .replace("a.png?v=1", "a-2.png?v=1"))
+        self.assertEqual(list(plan.copies), [self.root / "d/a-2.png"])
+        self.assertEqual(plan.notes, ["Code reads data.csv, which was not copied."])
+
+    def test_shared_rooted_and_included_resources(self):
+        self.put("_quarto.yml", "format: revealjs\n")
+        self.put("CM1/content/shared.png", "shared")
+        self.put("CM1/content/x.png", "x")
+        source = self.put("CM1/fr/index.qmd")
+        # Language variants reaching one folder: nothing to copy.
+        beside = resources.Plan(source, self.put("CM1/en/index.qmd"))
+        self.assertEqual(beside.rewrite("![](../content/x.png)"), "![](../content/x.png)")
+        self.assertEqual(beside.copies, {})
+        # Elsewhere the same layout is kept; a path from the root of the context still holds.
+        away = resources.Plan(source, self.put("CM2/fr/index.qmd"))
+        self.assertEqual(away.rewrite("![](../content/x.png) ![](/CM1/content/shared.png)"),
+                         "![](../content/x.png) ![](/CM1/content/shared.png)")
+        self.assertEqual(list(away.copies), [self.root / "CM2/content/x.png"])
+        # An included file brings what it names; a missing one is refused.
+        self.put("CM1/fr/_part.qmd", "![](pic.png)\n")
+        self.put("CM1/fr/pic.png", "pic")
+        plan = resources.Plan(source, self.root / "CM2/fr/index.qmd")
+        plan.rewrite("{{< include _part.qmd >}}\n")
+        self.assertEqual(sorted(path.name for path in plan.copies), ["_part.qmd", "pic.png"])
+        plan.rewrite("{{< include _gone.qmd >}}\n")
+        self.assertIn("_gone.qmd", plan.refusals[0])
+
+    def test_incompatible_contexts_are_told(self):
+        source = self.put("a/index.qmd")
+        self.put("a/_quarto.yml", "format: revealjs\n")
+        self.put("a/_extensions/course/_extension.yml", "version: 1.0.0\n")
+        destination = self.put("b/index.qmd")
+        self.put("b/_quarto.yml", "format: revealjs\n")
+        plan = resources.Plan(source, destination, levels=(3, 2), boundary=self.root)
+        plan.rewrite("### T\n\n::: {.quiz}\n- a\n:::\n")
+        self.assertIn("heading level", plan.refusals[0])
+        self.assertEqual(plan.notes, ["The destination lacks the extension(s) course."])
+
+    def test_a_transfer_is_one_transaction(self):
+        first = self.put("a/a.qmd", "one\n")
+        second = self.put("b/b.qmd", "two\n")
+        picture = self.put("a/p.png", "picture")
+        configuration = self.put("b/_quarto.yml", "format: revealjs\n")
+        copy = self.root / "b/content/p.png"
+        history = project.History(stash=self.root / "stash")
+        changes = {str(first): ("one\n", "\n"), str(second): ("two\n", "two\n![](content/p.png)\n")}
+
+        def state():
+            return first.read_text(), second.read_text(), configuration.read_text(), copy.exists()
+
+        start = state()
+        # A write that fails leaves nothing behind, neither text nor file nor folder.
+        real = project.write
+
+        def failing(path, text, expected=None):
+            if Path(path) == first:
+                raise OSError("disk full")
+            real(path, text, expected)
+
+        with mock.patch.object(project, "write", failing), self.assertRaises(OSError):
+            history.apply(changes, "move", copies={copy: picture},
+                          declare=(str(configuration), ["content/p.png"]))
+        self.assertEqual(state(), start)
+        self.assertFalse(copy.parent.exists())
+        # A file that appeared where one was to be created is never overwritten.
+        copy.parent.mkdir()
+        copy.write_text("theirs")
+        with self.assertRaises(qmd.EditError):
+            history.apply(changes, "move", copies={copy: picture})
+        self.assertEqual((copy.read_text(), first.read_text()), ("theirs", "one\n"))
+        copy.unlink()
+        copy.parent.rmdir()
+
+        history.apply(changes, "move", copies={copy: picture}, declare=(str(configuration), ["content/p.png"]))
+        done = state()
+        self.assertEqual(copy.read_text(), "picture")
+        history.step()
+        self.assertEqual(state(), start)
+        self.assertFalse(copy.parent.exists())
+        history.step(redo=True)
+        self.assertEqual(state(), done)
+        # Edited elsewhere since: the other lines of the configuration stay.
+        configuration.write_text(done[2] + "lang: fr\n")
+        history.step()
+        self.assertEqual(configuration.read_text(), "format: revealjs\nlang: fr\n")
+        history.step(redo=True)
+        self.assertIn("content/p.png", configuration.read_text())
+        # A copy changed since, or named by another text, is left where it is.
+        copy.write_text("retouched")
+        self.assertEqual(history.step()["kept"], [str(copy)])
+        self.assertEqual(copy.read_text(), "retouched")
+        self.assertIn("content/p.png", configuration.read_text())
+        with self.assertRaisesRegex(qmd.EditError, "something else"):
+            history.step(redo=True)
+        copy.write_text("picture")
+        history.step(redo=True)
+        self.assertEqual(history.step(used=lambda texts: {str(copy)})["kept"], [str(copy)])
+        history.step(redo=True)
+        # A document changed outside: the step is refused as a whole.
+        second.write_text("external\n")
+        with self.assertRaisesRegex(qmd.EditError, "outside"):
+            history.step()
+        self.assertTrue(copy.exists())
+        self.assertEqual((first.read_text(), second.read_text()), ("\n", "external\n"))
+        history.close()
 
     def test_markup_and_import(self):
         document = self.lecture("CM1", "## a\n")
@@ -746,17 +888,87 @@ class Clipboard(unittest.TestCase):
         self.assertEqual(self.path.read_text(), STRUCTURED)
         self.assertFalse(self.workbench.history.done)
 
-    def test_a_copy_outlives_its_original_and_stays_in_its_presentation(self):
+    def test_a_copy_outlives_its_original(self):
         self.workbench.command_clip(str(self.path), [self.node("Epsilon")])
         self.op("delete", ids=[self.node("Epsilon")])
         self.op("paste", target="doc")
         self.assertIn("## Epsilon", self.path.read_text())
-        other = self.path.with_name("other.qmd")
+
+    def elsewhere(self):
+        """Another presentation, in a folder of its own, and what the backend then says."""
+        other = self.path.parent / "other/index.qmd"
+        other.parent.mkdir()
         other.write_text("## Z\n")
         self.workbench.refresh(other)
-        with self.assertRaisesRegex(qmd.EditError, "within one presentation"):
-            self.workbench.command_op("paste", str(other), target="doc")
-        self.assertEqual(other.read_text(), "## Z\n")
+        said = []
+        patcher = mock.patch.object(backend, "emit", lambda kind, **values: said.append((kind, values)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return other, said
+
+    def picture(self):
+        picture = self.path.parent / "content/image/pixel.png"
+        picture.parent.mkdir(parents=True)
+        picture.write_text("picture")
+        return picture
+
+    def test_a_copy_pasted_elsewhere_brings_its_resources_once_a_conflict_is_settled(self):
+        picture = self.picture()
+        other, said = self.elsewhere()
+        taken = other.parent / "content/image/pixel.png"
+        taken.parent.mkdir(parents=True)
+        taken.write_text("another")
+        self.workbench.command_clip(str(self.path), [self.node("Beta")])
+        said.clear()
+        self.workbench.command_op("paste", str(other), target="doc")
+        conflicts = next(values for kind, values in said if kind == "conflicts")
+        self.assertEqual([item["key"] for item in conflicts["files"]], [str(taken)])
+        self.assertEqual((other.read_text(), taken.read_text()), ("## Z\n", "another"))
+        self.assertFalse(self.workbench.history.done)
+        # Asked again with the answer, as the window does.
+        self.workbench.command_op(**dict(conflicts["request"], choices={str(taken): "rename"}))
+        kept = taken.with_name("pixel-2.png")
+        self.assertIn("![](content/image/pixel-2.png)", other.read_text())
+        self.assertEqual((kept.read_text(), taken.read_text(), picture.read_text()),
+                         ("picture", "another", "picture"))
+        self.assertEqual(self.path.read_text(), STRUCTURED)
+        self.workbench.command_undo()
+        self.assertEqual((other.read_text(), kept.exists(), taken.read_text()), ("## Z\n", False, "another"))
+        self.workbench.command_undo(redo=True)
+        self.assertEqual(kept.read_text(), "picture")
+
+    def test_a_cut_pasted_elsewhere_moves_both_documents_in_one_step(self):
+        picture = self.picture()
+        other, said = self.elsewhere()
+        self.workbench.command_clip(str(self.path), [self.node("Beta"), self.node("Part three", "section")],
+                                    cut=True)
+        self.workbench.command_op("paste", str(other), target="doc")
+        moved = other.read_text()
+        self.assertEqual(titles(qmd.parse(moved)), ["Z", "Beta", "Part three", "Epsilon"])
+        self.assertNotIn("## Beta", self.path.read_text())
+        self.assertIsNone(self.workbench.clipboard)
+        # Never removed from the source, whatever moved away.
+        self.assertTrue(picture.is_file())
+        self.workbench.command_undo()
+        self.assertEqual((self.path.read_text(), other.read_text()), (STRUCTURED, "## Z\n"))
+        self.workbench.command_undo(redo=True)
+        self.assertEqual(other.read_text(), moved)
+        # A change made outside takes the step with it: nothing is written over it.
+        other.write_text(moved + "\nmore\n")
+        with self.assertRaisesRegex(qmd.EditError, "Nothing to undo"):
+            self.workbench.command_undo()
+        self.assertEqual(other.read_text(), moved + "\nmore\n")
+
+    def test_a_destination_changed_outside_receives_nothing(self):
+        self.picture()
+        other, said = self.elsewhere()
+        revision = self.workbench.document(str(other)).revision
+        other.write_text("## Outside\n")
+        with self.assertRaisesRegex(qmd.EditError, "changed"):
+            self.workbench.command_op("move", str(self.path), ids=[self.node("Beta")], dstDoc=str(other),
+                                      target="doc", dstRev=revision)
+        self.assertEqual((self.path.read_text(), other.read_text()), (STRUCTURED, "## Outside\n"))
+        self.assertFalse((other.parent / "content").exists())
 
     def test_a_cut_changed_outside_is_not_moved(self):
         self.workbench.command_clip(str(self.path), [self.node("Epsilon")], cut=True)
@@ -892,9 +1104,10 @@ class Writing(unittest.TestCase):
         destination = self.root / "d"
         destination.mkdir()
         (destination / "a.png").write_text("taken")
-        needs = project.Dependencies(source / "index.qmd", destination / "index.qmd")
-        text = needs.rewrite("![](a.png) ![](sub/a.png)")
-        needs.copy()
+        plan = resources.Plan(source / "index.qmd", destination / "index.qmd", boundary=self.root,
+                              choices={str(destination / "a.png"): "rename"})
+        text = plan.rewrite("![](a.png) ![](sub/a.png)")
+        project.commit({}, plan.copies)
         self.assertEqual(text, "![](a-2.png) ![](sub/a.png)")
         self.assertEqual((destination / "a-2.png").read_text(), "top")
 
