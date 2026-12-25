@@ -350,6 +350,21 @@ class Editing(unittest.TestCase):
         self.assertIn("<!~~ title: uno ~~>", renamed.text)
         self.assertIn("## A\n<!-- title: uno -->", qmd.toggle_hidden(renamed, [renamed.slides()[1].id])[0])
 
+    def test_a_hidden_slide_is_renamed_where_its_title_comment_is(self):
+        source = "## A\n\na\n\n<!-- title: old -->\n## B\n\nb\n\n## C\n\nc\n"
+        below = source.replace("<!-- title: old -->\n## B\n", "## B\n<!-- title: old -->\n")
+        # Written above the heading, the comment stays outside the wrapper; below it, goes inside.
+        for text, written in ((source, "<!-- title: new -->\n<!--\n## B"), (below, "## B\n<!~~ title: new ~~>")):
+            document = qmd.parse(text)
+            hidden = qmd.parse(qmd.toggle_hidden(document, [document.slides()[1].id])[0])
+            renamed = qmd.parse(qmd.rename(hidden, hidden.slides()[1].id, "new")[0])
+            self.assertIn(written, renamed.text)
+            self.assertEqual([(s.name, s.hidden) for s in renamed.slides()],
+                             [("", False), ("new", True), ("", False)])
+            emptied = qmd.parse(qmd.rename(renamed, renamed.slides()[1].id, "")[0])
+            self.assertNotIn("title:", emptied.text)
+            self.assertEqual([s.hidden for s in emptied.slides()], [False, True, False])
+
     def test_title_comment_of_a_first_slide_without_heading(self):
         document = qmd.parse("---\nformat: revealjs\n---\n\ntext\n\n## B\n")
         text, _ = qmd.rename(document, document.slides()[0].id, "Intro")

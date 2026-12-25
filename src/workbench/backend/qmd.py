@@ -987,9 +987,9 @@ def rename(document, identifier, name):
     name = " ".join(name.split())
     if any(delimiter in name for pair in ESCAPES for delimiter in pair):
         raise EditError("Choose a title without HTML comment delimiters.")
-    hidden = slide.opening is not None
     comment = f"<!-- title: {name} -->"
-    if hidden:
+    # Only inside the wrapper of a hidden slide: a comment written above it stays a plain one.
+    if slide.opening is not None and (slide.name_line is None or slide.name_line > slide.opening):
         for plain, escaped in ESCAPES:
             comment = comment.replace(plain, escaped)
     at = slide.name_line
