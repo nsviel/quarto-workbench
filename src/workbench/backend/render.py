@@ -206,8 +206,12 @@ def watched(arguments, cwd, timeout):
     return subprocess.CompletedProcess(arguments, process.returncode, output, errors)
 
 
-def q2_render(document, mirrors, execute=False, on_start=lambda: None):
-    """Return (html path, log). Raise RenderError with the log on failure."""
+def q2_render(document, mirrors, source=None, on_start=lambda: None):
+    """Return (html path, log, executed). Raise RenderError with the log on failure.
+
+    Code cells run only when `source` is given and is what the copy to be rendered holds.
+    --no-execute concerns cells alone: the scripts, filters and extensions of a project always run.
+    """
     command = shutil.which("q2") or str(Path.home() / ".local/bin/q2")
     if not os.access(command, os.X_OK):
         raise RenderError("Quarto 2 (q2) is not installed: expected it on PATH or in ~/.local/bin.")
@@ -230,6 +234,7 @@ def q2_render(document, mirrors, execute=False, on_start=lambda: None):
         page = target / relative.with_suffix(".html")
         sync(*lone_inventory(document, refused), target, outputs={page.name, f"{document.stem}_files"})
     previous = page.stat().st_mtime_ns if page.is_file() else 0
+    execute = source is not None and read(target / relative) == source
     arguments = [command, "render", str(relative), "--color", "never"]
     if configured:
         arguments += ["--output-dir", "_qwb"]
@@ -249,7 +254,7 @@ def q2_render(document, mirrors, execute=False, on_start=lambda: None):
                f"it: {', '.join(names[:5])}{more}.\n{log}").strip()
     if process.returncode or not page.is_file() or page.stat().st_mtime_ns == previous:
         raise RenderError(log or "q2 did not produce a page.")
-    return page, log
+    return page, log, execute
 
 
 # --- Chromium over the DevTools pipe --------------------------------------------------------------

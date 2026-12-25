@@ -49,7 +49,8 @@ Both modes operate on the same Quarto sources.
 The opened folder is a project holding one or several presentations, each a
 `.qmd` rendering as Reveal.js slides: independent Quarto projects side by side,
 or many sources under one `_quarto.yml`. No manifest is added. Each presentation
-keeps its own rendering, **Code** setting and place in the source.
+keeps its own rendering and place in the source. Code cells run only when asked, with
+[Render with execution](docs/quarto-workbench.md#code-execution).
 
 ## Installation
 

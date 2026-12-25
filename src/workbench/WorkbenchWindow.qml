@@ -66,8 +66,6 @@ FloatingWindow {
     property real dockShare: 0
     property real resourceSplit: 0.45
     property real diagnosticsShare: 0      // of the tools column; 0: compact
-    // Presentation -> whether rendering it executes its code.
-    property var runs: ({})
     // Presentation -> {id, hash}: where it was left, to come back to it.
     property var visits: ({})
 
@@ -76,7 +74,6 @@ FloatingWindow {
     property var orphan: null
     readonly property var presentations: orphan ? backend.presentations.concat([orphan])
         : backend.presentations
-    readonly property bool executeCode: runs[doc] === true
 
     // Content of the selected slide, to find it again when lines move under it.
     property string followed: ""
@@ -117,7 +114,7 @@ FloatingWindow {
         hash: backend.course ? slideOf(primary)?.hash ?? "" : saved.hash ?? "",
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
         workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
-        resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, runs, levels,
+        resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, levels,
         visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: slideOf(primary)?.hash ?? ""}})
             : visits
     })
@@ -243,7 +240,6 @@ FloatingWindow {
     function relisted(renamed, previous) {
         const listed = path => backend.presentations.some(item => item.path === path);
         expanded = rekeyed(expanded, renamed);
-        runs = rekeyed(runs, renamed);
         opened = rekeyed(opened, renamed);
         visits = rekeyed(visits, renamed);
         tree.renamed(renamed);
@@ -831,15 +827,26 @@ FloatingWindow {
                 wanted[window.doc] = [...new Set(shown.concat(wanted[window.doc] ?? []))];
             const paths = Object.keys(wanted).sort((a, b) => (b === window.doc) - (a === window.doc));
             backend.send("previews", {refresh: window.refreshPreviews, wanted: paths.map(path =>
-                ({doc: path, hashes: wanted[path], execute: window.runs[path] === true}))});
+                ({doc: path, hashes: wanted[path]}))});
             window.refreshPreviews = false;
         }
     }
 
     function render() {
         if (doc)
-            backend.send("render", {doc, execute: executeCode});
+            backend.send("render", {doc});
         prioritize();
+    }
+
+    // Runs the code cells of the presentation, this once: nothing is kept of the choice.
+    function renderWithExecution() {
+        if (!doc)
+            return;
+        const path = doc;
+        editor.whenSaved(() => {
+            backend.send("render", {doc: path, execute: true, rev: backend.trees[path]?.rev ?? ""});
+            prioritize();
+        }, "execute");
     }
 
     // --- Operations -----------------------------------------------------------------------------
@@ -1023,7 +1030,7 @@ FloatingWindow {
         const path = doc;
         editor.whenSaved(() => {
             presenting = true;
-            backend.send("present", {doc: path, execute: runs[path] === true});
+            backend.send("present", {doc: path});
         }, "present");
     }
 
@@ -1396,27 +1403,12 @@ FloatingWindow {
                     onChosen: overview => window.overview = overview
                 }
                 RowLayout {
+                    objectName: "windowActions"
                     anchors.right: parent.right
                     anchors.rightMargin: 6
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Shared.Config.compactSpacing
 
-                    Shared.PopupActionButton {
-                        compact: true
-                        quiet: true
-                        text: window.executeCode ? "Code: run" : "Code: skip"
-                        tooltip: "Whether rendering executes the code cells of this presentation"
-                        enabled: window.doc !== ""
-                        onClicked: {
-                            window.runs = Object.assign({}, window.runs,
-                                {[window.doc]: !window.executeCode});
-                            window.render();
-                        }
-                    }
-                    Shared.Separator {
-                        implicitWidth: Shared.Config.borderWidth
-                        implicitHeight: Shared.Config.controlHeight - 8
-                    }
                     Shared.PopupActionButton {
                         compact: true
                         quiet: true

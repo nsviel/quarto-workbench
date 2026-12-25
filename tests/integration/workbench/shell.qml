@@ -343,9 +343,9 @@ ShellRoot {
         function barSides(): string {
             const item = named(window.contentItem, "modeSwitch");
             const notice = named(window.contentItem, "notice");
-            const code = control(window.contentItem, "Code: skip");
+            const actions = named(window.contentItem, "windowActions");
             return JSON.stringify([notice.mapToItem(window.contentItem, notice.width, 0).x,
-                code.mapToItem(window.contentItem, 0, 0).x, notice.width]);
+                actions.mapToItem(window.contentItem, 0, 0).x, notice.width]);
         }
         function resize(width: int): void { mouse.Window.window.width = width; }
         function resizeHeight(height: int): void { mouse.Window.window.height = height; }
@@ -406,7 +406,7 @@ ShellRoot {
             const button = named(window.contentItem, "presentationButton");
             return JSON.stringify({shown: button.visible, name: window.documentTitle(window.doc),
                 all: window.presentations.map(item => window.documentTitle(item.path)),
-                paths: window.presentations.map(item => item.relative), code: window.executeCode,
+                paths: window.presentations.map(item => item.relative),
                 path: named(window.contentItem, "presentationPath").text, doc: window.doc,
                 log: backend.renderStatus.log, resources: backend.resources.root, classes: backend.completions.classes,
                 notice: named(window.contentItem, "notice").text, overview: window.overview,

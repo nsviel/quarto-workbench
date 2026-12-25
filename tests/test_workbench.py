@@ -841,44 +841,101 @@ class Thumbnails(unittest.TestCase):
             self.assertEqual(left(), ["0", "1"])
 
 
-class BackgroundExecution(unittest.TestCase):
-    """Thumbnails never run code: only a render the window asks for may, with Code: run."""
+class Execution(unittest.TestCase):
+    """Code cells run for a render asked with execution, once, on the text it was asked for."""
 
     def setUp(self):
-        self.renderer = backend.Renderer()
-        self.renders = []       # (path, execute) of what the thumbnails had rendered
-
-        def rendered(path, execute):
-            self.renders.append((str(path), execute))
-            self.renderer.decks[str(path)] = self.deck(("source", execute))
-
-        self.renderer.render = rendered
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        folder = Path(temporary.name)
+        self.path = folder / "index.qmd"
+        self.path.write_text("## A\n\n```{python}\nprint(1)\n```\n")
+        self.events, self.commands = [], []
+        for patch in (mock.patch.object(backend, "emit", lambda kind, **values: self.events.append((kind, values))),
+                      mock.patch.object(backend, "CACHE", folder / "cache"),
+                      mock.patch.object(backend, "STATE", folder / "state"),
+                      mock.patch.object(render, "watched", self.q2),
+                      mock.patch.object(render.os, "access", return_value=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.workbench = backend.Workbench()
+        self.renderer = self.workbench.renderer
+        self.workbench.refresh(self.path)
+        deck = mock.Mock(slides=[], keys=mock.Mock(return_value=[]))
+        self.renderer.load = lambda page: deck
         self.renderer.capture = mock.Mock()
+        self.doc = str(self.path)
 
-    def deck(self, key, generation=None):
-        return {"key": key, "generation": self.renderer.generation if generation is None else generation,
-                "indexes": {}, "planned": {}}
+    def q2(self, arguments, target, timeout):
+        """Stands for q2: notes whether cells were left out, and writes the page."""
+        self.commands.append("--no-execute" not in arguments)
+        page = target / "index.html"
+        page.write_text("page")
+        os.utime(page, ns=(len(self.commands), len(self.commands)))
+        return subprocess.CompletedProcess(arguments, 0, "", "")
 
-    def serve(self, execute, refresh=False, source="source"):
-        self.renderer.want([(path, ["slide.1"], execute, source) for path in ("/open.qmd", "/other.qmd")],
-                           refresh)
-        for _ in range(8):
-            self.renderer.serve()
+    def ask(self, **values):
+        self.workbench.command_render(self.doc, **values)
 
-    def test_code_run_presentations_are_never_executed_for_thumbnails(self):
-        self.renderer.current = "/open.qmd"
-        # Nothing rendered yet, then a refresh (Previews chosen), then a changed source.
-        self.serve(True)
-        self.renderer.decks.update({path: self.deck(("source", True)) for path in ("/open.qmd", "/other.qmd")})
-        self.serve(True, refresh=True)
-        self.serve(True, source="changed")
-        self.assertEqual(self.renders, [])
+    def with_execution(self):
+        self.ask(execute=True, rev=self.workbench.document(self.doc).revision)
 
-    def test_code_skip_presentations_are_still_refreshed_without_executing(self):
-        self.renderer.current = "/open.qmd"
-        self.renderer.decks["/open.qmd"] = self.deck(("source", False))
-        self.serve(False, refresh=True)
-        self.assertEqual(self.renders, [("/open.qmd", False), ("/other.qmd", False)])
+    def run_queued(self):
+        """What the worker does with what waits."""
+        while job := self.renderer.take("execution") or self.renderer.take("render"):
+            self.renderer.render(*job)
+
+    def test_execution_is_asked_once_and_changes_nothing_after(self):
+        self.ask()
+        self.run_queued()
+        self.with_execution()
+        self.run_queued()
+        self.ask()
+        self.run_queued()
+        self.renderer.want([(self.doc, [], self.path.read_text())], refresh=True)
+        self.renderer.serve()
+        self.assertEqual(self.commands, [False, True, False, False])
+        self.assertEqual([values["skippedCode"] for kind, values in self.events
+                          if kind == "render" and values["state"] == "ok"], [True, False, True, True])
+
+    def test_a_waiting_execution_is_not_lost_to_a_render_of_the_same_text(self):
+        self.ask()                  # the render the save just before asked for
+        self.with_execution()
+        self.ask()
+        self.assertIsNotNone(self.renderer.next_execution)
+        self.renderer.render(*self.renderer.take("execution"))
+        self.assertEqual(self.commands, [True])
+
+    def test_a_change_made_outside_is_never_executed(self):
+        self.with_execution()
+        self.run_queued()
+        self.path.write_text(self.path.read_text() + "\n## Outside\n")
+        self.workbench.watch()
+        self.run_queued()
+        self.assertEqual(self.commands, [True, False])
+
+    def test_a_text_changed_before_its_execution_is_not_executed(self):
+        self.with_execution()
+        self.path.write_text(self.path.read_text() + "\n## Outside\n")
+        self.renderer.render(*self.renderer.take("execution"))
+        self.assertEqual(self.commands, [False])
+        self.assertIn("notice", [kind for kind, _ in self.events])
+
+    def test_a_revision_the_window_did_not_show_is_refused(self):
+        with self.assertRaises(qmd.EditError):
+            self.ask(execute=True, rev="stale")
+        self.assertIsNone(self.renderer.next_execution)
+
+    def test_present_waits_for_an_execution_asked_first(self):
+        shown = []
+        self.renderer.show = shown.append
+        self.ask()
+        self.run_queued()
+        self.with_execution()
+        self.workbench.command_present(self.doc)
+        self.assertEqual(shown, [])
+        self.run_queued()
+        self.assertEqual((len(shown), self.commands), (1, [False, True]))
 
 
 class Saving(unittest.TestCase):
@@ -1559,30 +1616,30 @@ class Presenting(unittest.TestCase):
         self.renderer.show = self.pages.append
 
     def rendered(self, source):
-        self.renderer.decks["/c.qmd"] = {"page": "/c.html", "key": (source, False)}
+        self.renderer.decks["/c.qmd"] = {"page": "/c.html", "key": source}
 
     def states(self):
         return [values["state"] for kind, values in self.events if kind == "present"]
 
     def test_an_up_to_date_deck_opens_without_rendering(self):
-        self.renderer.request(Path("/c.qmd"), "a", False)
+        self.renderer.request(Path("/c.qmd"), "a")
         self.renderer.take("render")
         self.rendered("a")
-        self.renderer.present(Path("/c.qmd"), "a", False)
+        self.renderer.present(Path("/c.qmd"), "a")
         self.assertEqual((self.pages, self.states()), (["/c.html"], ["open"]))
         self.assertIsNone(self.renderer.next_render)
 
     def test_an_outdated_deck_is_rendered_first(self):
         self.rendered("a")
-        self.renderer.present(Path("/c.qmd"), "b", False)
+        self.renderer.present(Path("/c.qmd"), "b")
         self.assertEqual((self.pages, self.states()), ([], ["waiting"]))
         self.assertIsNotNone(self.renderer.take("render"))
         self.renderer.presentation_failed("/c.qmd")
         self.assertEqual((self.pages, self.states()), ([], ["waiting", "failed"]))
 
     def test_opening_another_document_gives_up_the_wait(self):
-        self.renderer.present(Path("/c.qmd"), "a", False)
-        self.renderer.request(Path("/d.qmd"), "d", False)
+        self.renderer.present(Path("/c.qmd"), "a")
+        self.renderer.request(Path("/d.qmd"), "d")
         self.assertEqual((self.states(), self.renderer.presenting), (["waiting", "failed"], None))
 
 

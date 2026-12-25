@@ -2900,7 +2900,7 @@ def presentations_scenario(session):
     assert "typed ## Gamma" in session.first.read_text(), session.first.read_text()
     session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 1, "render of the second")
     state = until(lambda v: v["resources"] == str(second / "content") and "only-two" in v["classes"], "its own")
-    assert "only-one" not in state["classes"] and state["name"] == "CM2" and not state["code"], state
+    assert "only-one" not in state["classes"] and state["name"] == "CM2", state
 
     # An undo reaching the presentation left behind says so.
     session.call("undo", "false")
@@ -2917,13 +2917,9 @@ def presentations_scenario(session):
             time.sleep(POLL)
         assert where.read_text().strip() == str(first), where.read_text()
 
-    # Code is allowed for one presentation only.
-    assert session.call("click", "Code: skip").strip() == "true"
-    until(lambda v: v["code"], "allowed")
     choose(session, "CM1")
     session.wait(lambda s: s["doc"] == str(session.first) and s["editor"].startswith("## Gamma"),
                  "back where it was left")
-    assert not view()["code"], view()
 
     # Both modes share the presentation; Overview still shows every document.
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
@@ -2933,13 +2929,11 @@ def presentations_scenario(session):
     session.wait(lambda s: s["doc"] == str(session.second), "chosen in Overview")
     assert session.call("click", "Edit").strip() == "true"
     session.wait(lambda s: s["editor"].startswith("## Delta"), "same in the editor")
-    assert view()["code"], view()
 
     # Where each was left outlives the window.
     session.persisted()
     session.restart()
     session.wait(lambda s: s["doc"] == str(session.second) and s["render"] == "ok", "resumed")
-    assert view()["code"], view()
     choose(session, "CM1")
     session.wait(lambda s: s["editor"].startswith("## Gamma"), "resumed in the other")
 
@@ -2947,7 +2941,7 @@ def presentations_scenario(session):
     session.call("openFolder", first)
     session.wait(lambda s: s["course"] == str(first) and s["editor"].startswith("## Gamma"), "alone")
     state = view()
-    assert not state["shown"] and state["all"] == ["CM1"] and not state["code"], state
+    assert not state["shown"] and state["all"] == ["CM1"], state
 
 
 def interrupted_presentations_scenario(session):
@@ -3070,6 +3064,52 @@ exec "{shutil.which('q2')}" "$@"
                          and s["editor"].startswith("<!-- BLOC: Second -->"), "the block after a kill")
     choose(session, "CM2")
     session.wait(lambda s: s["editor"].startswith("## Zeta"), "the other one kept")
+
+
+def execution_scenario(session):
+    """Code cells run for "Render with execution" alone, once: everything else leaves them out."""
+    calls, tools = session.directory / "renders", session.directory / "bin"
+    tools.mkdir()
+    # q2 as installed, noting what each render is asked for. The decks hold no cell: none is needed.
+    (tools / "q2").write_text(f"""#!/bin/sh
+if [ "$1" = render ]; then
+    case " $* " in *" --no-execute "*) echo "skip $2" ;; *) echo "run $2" ;; esac >> "{calls}"
+fi
+exec "{shutil.which('q2')}" "$@"
+""")
+    (tools / "q2").chmod(0o755)
+    session.env["PATH"] = f"{tools}{os.pathsep}{session.env['PATH']}"
+    session.restart()
+    session.wait(lambda s: True, "window")
+    opened(session)
+
+    def renders():
+        return [line.split()[0] for line in calls.read_text().splitlines()] if calls.is_file() else []
+
+    def after(action, what, expected="skip"):
+        """The renders `action` leads to, once the last of them is over."""
+        before = len(renders())
+        action()
+        session.until(lambda: len(renders()) > before, what, 30)
+        session.wait(lambda s: s["render"] == "ok" and not s["dirty"] and not s["inFlight"], what)
+        session.quiet(1)        # none of another kind follows
+        session.wait(lambda s: s["render"] == "ok", what)
+        assert set(renders()[before:]) == {expected}, (what, renders()[before:])
+
+    assert set(renders()) == {"skip"}, renders()
+    button = "Render with execution: run the code cells, this once"
+    after(lambda: session.accepted("click", button), "asked with execution", "run")
+    after(lambda: session.call("key", 0x01000034), "F5")
+    after(lambda: session.call("type", "typed "), "saved after typing")
+    after(lambda: choose(session, "CM2"), "another presentation")
+    after(lambda: (session.first.write_text(session.first.read_text() + "\n## Outside\n\no\n"),
+                   choose(session, "CM1")), "back, changed outside")
+    after(lambda: (session.second.write_text("---\nformat: revealjs\n---\n\n## Delta\n\nd2\n"),
+                   session.first.write_text(session.first.read_text() + "\nmore\n")), "outside change of the one shown")
+    assert renders().count("run") == 1, renders()
+    session.persisted()
+    assert "runs" not in json.loads(session.call("persisted"))
+    after(session.restart, "resumed")
 
 
 def shutdown_scenario(session):
@@ -3510,20 +3550,18 @@ def central_scenario(session):
     session.call("select", "Gamma", "single")
     session.wait(lambda s: s["editor"].startswith("## Gamma"), "a slide of the English one")
 
-    # Same folder: same resources; styles of the context; its own code setting.
+    # Same folder: same resources; styles of the context.
     local = str(course / "src/CM1/content")
     until(lambda v: v["resources"] == local and "shared-class" in v["classes"], "English resources")
-    assert session.call("click", "Code: skip").strip() == "true"
-    until(lambda v: v["code"], "allowed for the English one")
     show(fr, "Alpha")
     rendered(fr, 3)
     state = until(lambda v: v["resources"] == local, "shared resources")
-    assert not state["code"] and state["path"] == "src/CM1/fr.qmd", state
+    assert state["path"] == "src/CM1/fr.qmd", state
     session.call("select", "Beta", "single")
     session.wait(lambda s: s["editor"].startswith("## Beta"), "a slide of the French one")
     show(other, "Delta")
     rendered(other, 2)
-    until(lambda v: v["resources"] == str(course / "src/CM2/content") and not v["code"], "its own")
+    until(lambda v: v["resources"] == str(course / "src/CM2/content"), "its own")
     session.call("select", "Epsilon", "single")
     session.wait(lambda s: s["editor"].startswith("## Epsilon"), "a slide of the second")
 
@@ -3535,7 +3573,6 @@ def central_scenario(session):
 
     # Each is left on its slide.
     show(en, "Gamma")
-    assert view()["code"], view()
     show(fr, "Beta")
     show(other, "Epsilon")
 
@@ -3560,14 +3597,12 @@ def central_scenario(session):
     show(en, "Gamma")
     session.wait(lambda s: s["render"] == "ok" and not s["problems"], "recovered", 30)
 
-    # What is chosen comes back after a restart, with its setting.
+    # What is chosen comes back after a restart.
     session.persisted()
     session.restart()
     session.wait(lambda s: s["doc"] == str(en) and s["editor"].startswith("## Gamma") and s["render"] == "ok",
                  "restored", 60)
-    assert view()["code"], view()
     show(fr, "Beta")
-    assert not view()["code"], view()
 
     # A slide moves between presentations of one folder: nothing to copy.
     original = {path: path.read_text() for path in (fr, en, other, course / "_quarto.yml")}
@@ -3724,12 +3759,11 @@ def discovery_scenario(session):
     choose(session, "CM1")
     session.wait(lambda s: s["doc"] == str(session.first) and s["editor"], "the first")
 
-    # The active one renamed, with its folder: the same slide, setting and history.
+    # The active one renamed, with its folder: the same slide and history.
     session.call("select", "Alpha", "single")
     session.wait(lambda s: s["editor"].startswith("## Alpha"), "a slide")
     session.call("type", "typed ")
     session.wait(lambda s: not s["dirty"] and not s["inFlight"] and "typed ## Alpha" in session.first.read_text(), "saved")
-    assert session.call("click", "Code: skip").strip() == "true"
     assert session.call("click", "Fold all").strip() == "true"
     session.wait(lambda s: "Welcome" not in titles(s), "folded")
     moved = cm / "CM9/index.qmd"
@@ -3737,7 +3771,7 @@ def discovery_scenario(session):
     listed(second, "CM/CM9/index.qmd", what="the active one renamed")
     session.wait(lambda s: s["doc"] == str(moved) and "typed ## Alpha" in s["editor"] and s["render"] == "ok",
                  "followed", 60)
-    assert view()["code"] and view()["name"] == "CM9", view()
+    assert view()["name"] == "CM9", view()
     assert "Welcome" not in titles(session.state()), "folded still"
     assert session.call("click", "Unfold all").strip() == "true"
     session.call("undo", "false")
@@ -4378,7 +4412,7 @@ SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function 
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
-    interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
+    interrupted_presentations_scenario, execution_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
     structure_scenario, zoom_scenario, indicators_scenario, scale_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding", "signin")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.

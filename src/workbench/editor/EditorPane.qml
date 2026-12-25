@@ -1102,8 +1102,16 @@ Item {
                     compact: true
                     quiet: true
                     glyph: "󰑐"
-                    tooltip: "Render again (F5)"
+                    tooltip: "Render again, without running code cells (F5)"
                     onClicked: root.app.render()
+                }
+                Shared.PopupActionButton {
+                    compact: true
+                    quiet: true
+                    glyph: "\ueb2c"
+                    tooltip: "Render with execution: run the code cells, this once"
+                    enabled: root.doc !== ""
+                    onClicked: root.app.renderWithExecution()
                 }
                 Shared.PopupActionButton {
                     compact: true

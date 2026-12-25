@@ -35,7 +35,7 @@ maximises. A single instance is open.
 | Term | What it is | What it decides |
 |---|---|---|
 | **Project** | the opened folder | what is listed, the wider resources, the undo history |
-| **Presentation** | one `.qmd` that renders on its own as Reveal.js slides | identity, selection, render, **Code** setting |
+| **Presentation** | one `.qmd` that renders on its own as Reveal.js slides | identity, selection, render |
 | **Quarto context** | the folder of the nearest `_quarto.yml`, else that of the document | what is mirrored and rendered, inherited settings, extensions, declared resources |
 | **Document folder** | where the `.qmd` lies | relative paths, `content/`, new terminals |
 | Section, slide | structure inside a presentation | |
@@ -67,7 +67,7 @@ The folders are watched with inotify and the project is listed again only after
 such an event, 0.3 s after the last of a burst (2 s at most).
 
 - A renamed or moved presentation keeps what belongs to it: selected slide,
-  **Code** setting, folds, scroll, thumbnails, undo steps. A move that could not
+  folds, scroll, thumbnails, undo steps. A move that could not
   be observed, into a folder created an instant before, is recognised by the
   text being exactly the same.
 - When the active one is removed and everything typed is saved, the next
@@ -92,7 +92,7 @@ it.
 
 | Specific to each presentation | Specific to each context | Common to the window |
 |---|---|---|
-| last slide, **Code: skip/run**, render state and its log, errors of its render, scroll of its tree | extensions, inherited settings, suggested classes and shortcodes, render mirror | undo history, assistant and terminal tabs, **Errors** tab, layout |
+| last slide, render state and its log, errors of its render, scroll of its tree | extensions, inherited settings, suggested classes and shortcodes, render mirror | undo history, assistant and terminal tabs, **Errors** tab, layout |
 
 Switching presentation first saves the typing in progress; nothing changes while
 the save fails or a conflict is not settled. A terminal already open keeps its
@@ -125,7 +125,7 @@ processes and scroll positions remain.
   sections and blocks of the documents shown, then unfolds them; documents keep
   their state. Each presentation keeps its scroll position.
 - **Editor**: the QMD source of the selection only, with the line numbers of the
-  file. Its header carries undo, redo, recompile, search, maximise and fold.
+  file. Its header carries undo, redo, render again, [render with execution](#code-execution), search, maximise and fold.
 - **Slide**: the image in the native format of the slide, in the largest possible
   frame, and its bar, centred in the height of the pane.
 
@@ -141,7 +141,7 @@ the two modes, the active one on a coloured background:
 - **Edit** brings back the editor and the slide as they were.
 
 In a narrow window, the folder name and then the text beside it are shortened. On
-the right, **Code: skip/run**, then, after a separator, the icons with tooltips:
+the right, the icons with tooltips:
 
 - **Structure** and **Tools** show or hide the left column and the right one.
 
@@ -340,8 +340,7 @@ successful save.
 ### What is remembered
 
 In `$XDG_STATE_HOME/quarto-workbench/quickshell/workbench/`: working folder,
-document and selection, for each presentation the slide left and the **Code**
-setting, open branches, Overview mode, widths and folding of the side
+document and selection, for each presentation the slide left, open branches, Overview mode, widths and folding of the side
 columns, shares, folding and maximising of the panes, level of Overview for each
 project, share of the resource tree,
 type of the active tab, tab and height of the diagnostics.
@@ -369,7 +368,7 @@ tab opens on an empty conversation.
 | Editor | `Ctrl+D` | Duplicate the selection (else the line) |
 | Editor | `Ctrl+S`, `Esc` | Save at once, return to the tree |
 | Everywhere (outside text fields and terminals) | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo, redo |
-| Everywhere | `F5` | Recompile |
+| Everywhere | `F5` | Recompile, without running code cells |
 | Everywhere | `Ctrl+J` or ``Ctrl+` `` | Fold or unfold the dock |
 | Everywhere | `Ctrl+O` | Choose the working folder |
 
@@ -760,16 +759,36 @@ active one is rendered when its slides come into view. Entering **Previews**, or
 `F5`, renders the presentations in view again, which takes up a changed image,
 style or configuration.
 
-**Thumbnails never run code.** With **Code: run**, nothing is rendered for them:
-they are captured from the deck of the last render asked for (choosing the
-presentation, saving or editing it, `F5`, **Present**), else taken from the
-cache. Entering **Previews** therefore does not refresh such a presentation:
-`F5` does, on the active one. The cache is keyed by rendered content and the size and
-date of the resources; it keeps 4,000 images and 256 MB at most, the least
-recently asked for going first. After an error, the last valid thumbnails remain
-shown, else `…`. Code cells are not executed by default (**Code: skip/run** toggle of the toolbar). The "live"
-button of the preview, or a double click, opens the slide in an interactive
-Chromium window.
+**Thumbnails** are captured from the last deck of a presentation, rendered
+without execution when there is none or it is out of date. The cache is keyed by
+rendered content and the size and date of the resources; it keeps 4,000 images and
+256 MB at most, the least recently asked for going first. After an error, the last
+valid thumbnails remain shown, else `…`. The "live" button of the preview, or a
+double click, opens the slide in an interactive Chromium window.
+
+### Code execution
+
+Every render leaves executable code cells unexecuted (`q2 render --no-execute`):
+opening a folder, choosing a presentation, saving, an outside change, previews,
+`F5` and **Present**. Cells are shown as code, without output.
+
+**Render with execution**, beside **Render again** in the editor header, saves the
+typing and runs the cells of the active presentation **once**. Nothing is
+remembered. If the file changes before the render starts, nothing is run.
+
+The computed result stays until the next render of that presentation, which shows
+the cells as code again: a save, choosing it again, an outside change, `F5`,
+entering **Previews**. Until then **Present** opens it, and its thumbnails show the
+outputs; cached ones may still be shown at the next opening, until the first render
+replaces them. A non-executing render does not reuse computed outputs, except
+those a notebook stores.
+
+**This is not a sandbox.** It concerns code cells only. Every render still runs
+what the project itself configures: `pre-render` and `post-render` scripts, Lua
+filters and shortcodes, and those of its extensions, such as the Teaching ones.
+The JavaScript of a deck runs in the capturing Chromium, which may read local
+files. These are not confined to the render copy. Do not open a Quarto project
+you do not trust.
 
 A capture shows the settled slide: transitions are cut and the effects drawn over
 the page, such as confetti, do not appear in it. A slide with a video, `iframe` or
@@ -779,7 +798,7 @@ are until their slide changes.
 ## Presenting
 
 **Present** saves the typing in progress, then opens the last render if it matches
-the document and the **Code** setting. Otherwise it compiles first and opens as
+the document. Otherwise it compiles first, without execution, and opens as
 soon as the render is ready. If the compilation fails, or if another document is
 opened meanwhile, nothing is launched and a message says so. Layout and selection
 do not change. The window has its own Chromium profile (`present`); that of a
@@ -1008,8 +1027,7 @@ Synthetic slides are a few lines of text; real ones weigh about 25 KB each.
 - [Indicators](#indicators) count source slides, not the pages of the deck: a
   quiz counts once, and slides written in an included fragment or produced by
   code are not counted.
-- With **Code: run**, choosing or editing a presentation, in Overview too, renders
-  it and so runs its code; only thumbnails never do.
+- A [computed result](#code-execution) is not kept: the next render replaces it.
 - Typing in the name of a row is not covered by the offscreen tests; real mouse,
   touchpad and screen are to be tried in a graphical session.
 - No interactive preview built into the window (Qt WebEngine unavailable).
@@ -1098,7 +1116,8 @@ once what it changed is laid out, so the next one may click on it.
 `central` covers a centralized project: detection, shared context, resources,
 renders and failures per presentation, transfers and restoration. `discovery`
 covers the changes made under an open window, and the way from Overview to a
-slide and back. `zoom` covers the levels of Overview and the invalidation of
+slide and back. `execution` records what `q2` is asked: code cells run for
+Render with execution alone. `zoom` covers the levels of Overview and the invalidation of
 previews; `indicators` covers the counts at each level, after edits, undo, outside
 changes and transfers. With `--project`, Overview is also qualified on the copy:
 counts checked against the files, sections restructured and restored, a block

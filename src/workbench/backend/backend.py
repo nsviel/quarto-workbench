@@ -77,17 +77,21 @@ class Renderer(threading.Thread):
 
     Only the latest render and the latest preview asked for are worth running. Thumbnails are captured
     one at a time, for the slides the window last said it shows.
+
+    Code cells run only for a render asked with execution, once, on the text it was asked for. Every
+    other render leaves them as code.
     """
 
     def __init__(self):
         super().__init__(daemon=True)
         self.wake = threading.Condition()
-        self.next_render = None     # (path, execute)
+        self.next_render = None     # (path,)
+        self.next_execution = None  # (path, source): asked with execution, not yet started
         self.next_preview = None    # (path, name, step, fragment)
-        self.wanted = []            # (path, hashes, execute, source), the presentation shown first
+        self.wanted = []            # (path, hashes, source), the presentation shown first
         self.work = False           # there may be a wanted thumbnail to capture
         self.generation = 0         # raised to have the decks in view rendered again
-        self.failed = {}            # document -> (source, execute) that did not render
+        self.failed = {}            # document -> source that did not render
         self.broken = set()         # thumbnails that could not be captured
         self.captured = 0           # since the cache was last pruned
         self.current = None         # the document last asked to be rendered
@@ -98,14 +102,19 @@ class Renderer(threading.Thread):
         self.revision = 0
         # Present: what was last asked to be rendered, and the deck waiting for it.
         self.lock = threading.Lock()
-        self.latest = {}            # document -> (source, execute) of the last request
+        self.latest = {}            # document -> source of the last request
         self.rendering = None
         self.presenting = None      # document to open once its render is there
         self.show = None            # opens a rendered page; set by the workbench
 
     def submit(self, kind, *job):
         with self.wake:
-            if kind == "render":
+            if kind == "execution":
+                # It gives what a render of this document still waiting would, and more.
+                if self.next_render and self.next_render[0] == job[0]:
+                    self.next_render = None
+                self.next_execution = job
+            elif kind == "render":
                 self.next_render = job
             elif kind == "preview":
                 self.next_preview = job
@@ -132,14 +141,15 @@ class Renderer(threading.Thread):
     def reset(self):
         with self.wake:
             self.wanted, self.current = [], None
+            self.next_render = self.next_execution = None
             self.decks.clear()
             self.failed.clear()
             self.broken.clear()
 
-    def request(self, path, source, execute):
+    def request(self, path, source, execute=False):
         self.current = str(path)
         with self.lock:
-            self.latest[str(path)] = (source, execute)
+            self.latest[str(path)] = source
             # Only the latest render request is run: a deck waited for elsewhere will not come.
             dropped = self.presenting not in (None, str(path)) and self.presenting
             if dropped:
@@ -147,20 +157,25 @@ class Renderer(threading.Thread):
         if dropped:
             emit("present", doc=dropped, state="failed",
                  message="Not presented: another document was opened.")
-        self.submit("render", path, execute)
+        if execute:
+            self.submit("execution", path, source)
+        else:
+            self.submit("render", path)
 
-    def present(self, path, source, execute):
+    def present(self, path, source):
         """Open the deck of `path` at its start, as soon as it shows `source`."""
-        key, name = (source, execute), str(path)
+        name = str(path)
         with self.lock:
             entry = self.decks.get(name)
-            if entry and entry["key"] == key and self.rendering != name and self.latest.get(name) == key:
+            asked = self.next_execution is not None and str(self.next_execution[0]) == name
+            latest = self.latest.get(name) == source
+            if entry and entry["key"] == source and self.rendering != name and latest and not asked:
                 return self.open_presentation(name, entry["page"])
             self.presenting = name
-            waiting = self.latest.get(name) == key and (self.rendering == name or self.next_render is not None)
+            waiting = latest and (self.rendering == name or self.next_render is not None or asked)
         emit("present", doc=name, state="waiting")
         if not waiting:
-            self.request(path, source, execute)
+            self.request(path, source)
 
     def open_presentation(self, name, page):
         self.presenting = None
@@ -182,12 +197,13 @@ class Renderer(threading.Thread):
     def run(self):
         while True:
             with self.wake:
-                while not (self.stopping or self.next_render or self.next_preview or self.work):
+                while not (self.stopping or self.next_render or self.next_execution or self.next_preview
+                           or self.work):
                     self.wake.wait()
                 if self.stopping:
                     break
             preview = self.take("preview")
-            job = preview or self.take("render")
+            job = preview or self.take("execution") or self.take("render")
             if job:
                 self.attempt(self.preview if preview else self.render, *job)
                 self.work = True
@@ -214,18 +230,16 @@ class Renderer(threading.Thread):
         with self.wake:
             self.work = False
             wanted = self.wanted
-        for path, names, execute, source in wanted:
+        for path, names, source in wanted:
             entry = self.decks.get(path)
             current = path == self.current
             # The document shown is rendered when the window asks: here only to refresh it. Another
-            # one is rendered when its slides come into view. With Code: run, none is rendered here:
-            # code runs only for a render the window asks for.
+            # one is rendered when its slides come into view. Never with execution.
             stale = entry is None or entry["generation"] != self.generation \
-                or not current and entry["key"] != (source, execute)
-            if stale and not execute and not (current and entry is None) \
-                    and self.failed.get(path) != (source, execute):
-                if not self.attempt(self.render, Path(path), execute):
-                    self.failed[path] = (source, execute)
+                or not current and entry["key"] != source
+            if stale and not (current and entry is None) and self.failed.get(path) != source:
+                if not self.attempt(self.render, Path(path)):
+                    self.failed[path] = source
                 self.work = True
                 return
             if entry is None:
@@ -265,14 +279,17 @@ class Renderer(threading.Thread):
         self.deck = render.Deck(self.browser, page)
         return self.deck
 
-    def render(self, path, execute):
+    def render(self, path, source=None):
+        """Render `path`, executing its code only when given the `source` it was asked for."""
         text = project.read(path)
         document = parse(path, text)
         executable = render.executable_cells(text)
         with self.lock:
             self.rendering = str(path)
         emit("render", doc=str(path), state="running")
-        page, log = render.q2_render(path, CACHE / "render", execute)
+        page, log, executed = render.q2_render(path, CACHE / "render", source)
+        if source is not None and not executed:
+            emit("notice", message=f"{path.name} changed since execution was asked: nothing was run.")
         warnings = [line for line in log.splitlines() if re.match(r"\s*(Warning|Error)\b", line)]
         deck = self.load(page)
         mapping, exact = render.align(document, deck.slides)
@@ -286,11 +303,11 @@ class Renderer(threading.Thread):
                    for node, indexes in mapping.items()}
         entry = {"page": str(page), "indexes": {hashes[node]: indexes for node, indexes in mapping.items()},
                  "positions": [(slide["h"], slide["v"], slide["fragments"]) for slide in deck.slides]}
-        entry.update(key=(text, execute), generation=self.generation, planned=planned)
+        entry.update(key=text, generation=self.generation, planned=planned)
         self.decks[str(path)] = entry
         self.failed.pop(str(path), None)
         emit("render", doc=str(path), state="ok", log=log, warnings=len(warnings), exact=exact,
-             slides=len(deck.slides), skippedCode=executable and not execute)
+             slides=len(deck.slides), skippedCode=executable and not executed)
         with self.lock:
             self.rendering = None
             # A newer request is already queued: the presentation waits for that one.
@@ -363,7 +380,6 @@ class Workbench:
         self.course = None
         self.files = {}             # path -> [stat signature, text]
         self.seen = {}              # path -> revision the editor's lines were last taken from
-        self.execute = False
         self.current = None
         self.wide = False          # the scope of the resources last listed
         self.watcher = watch.Watcher(project.EXCLUDED)
@@ -539,24 +555,29 @@ class Workbench:
         for path in documents:
             self.load(path)
 
-    def command_render(self, doc, execute=False):
-        self.document(doc)
+    def command_render(self, doc, execute=False, rev=""):
+        """`execute` runs the code cells this once, of the revision `rev` the window showed."""
+        if execute:
+            self.watch()
+            if rev != self.document(doc).revision:
+                raise qmd.EditError("The document changed; nothing was run.")
+        else:
+            self.document(doc)
         if self.detached not in (None, doc):
             self.watcher.mark()     # left: it goes from the list
-        self.current, self.execute = doc, bool(execute)
-        self.request_render(doc)
+        self.current = doc
+        self.request_render(doc, execute)
 
-    def request_render(self, doc):
-        self.renderer.request(Path(doc), self.files[doc][1], self.execute)
+    def request_render(self, doc, execute=False):
+        self.renderer.request(Path(doc), self.files[doc][1], bool(execute))
 
     def command_previews(self, wanted, refresh=False):
         requests = []
         for item in wanted:
             if item["doc"] in self.files:
-                requests.append((item["doc"], list(item["hashes"]), bool(item["execute"]),
-                                 self.files[item["doc"]][1]))
+                requests.append((item["doc"], list(item["hashes"]), self.files[item["doc"]][1]))
         # Kept longest in the cache: what was shown last.
-        for doc, names, _, _ in requests:
+        for doc, names, _ in requests:
             planned = self.renderer.decks.get(doc, {}).get("planned", {})
             for target in (target for name in names for target in planned.get(name, ())):
                 try:
@@ -941,11 +962,11 @@ class Workbench:
             url += f"#/{horizontal}" + (f"/{vertical}" if vertical else "")
         self.chromium(url, "live")
 
-    def command_present(self, doc, execute=False):
+    def command_present(self, doc):
         self.watch()
         self.document(doc)
-        self.current, self.execute = doc, bool(execute)
-        self.renderer.present(Path(doc), self.files[doc][1], self.execute)
+        self.current = doc
+        self.renderer.present(Path(doc), self.files[doc][1])
 
     def show_presentation(self, page):
         # A running Chromium ignores --start-fullscreen for a new window: close the previous one.
