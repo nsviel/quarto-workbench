@@ -665,14 +665,6 @@ class Quiz(unittest.TestCase):
         first = qmd.parse(self.QUIZ)
         self.assertIn("title: Name", qmd.rename(first, first.slides()[0].id, "Name")[0])
 
-    def test_text_added_after_a_quiz_stays_in_its_last_answer(self):
-        for source in (self.DECK, qmd.toggle_hidden(qmd.parse(self.DECK), ["s2"])[0]):
-            document = qmd.parse(source)
-            quiz = document.slides()[1]
-            found, = qmd.gaps(document, quiz.start, quiz.end)
-            self.assertEqual([line.strip() for line in document.lines[found["line"]:] if line.strip()][:2],
-                             [":::", ":::"])
-
     def test_parts_follow_the_slides_the_quiz_renders_to(self):
         document = qmd.parse(self.DECK)
         self.assertEqual([slide.parts for slide in document.slides()][::2], [[], []])
@@ -773,6 +765,27 @@ class SyntaxProjection(unittest.TestCase):
         self.assertEqual(gaps(11, 13), [(13, False)])
         # One slide shown alone, with the next one touching it.
         self.assertEqual(gaps(4, 5), [(5, True)])
+
+    def test_slides_end_after_the_fences_closing_their_divs(self):
+        quiz = ("## Quiz\n\n::: {.quiz}\n- [A]{.correct}\n\n::: {.answer}\none\n:::\n\n"
+                "::: {.answer}\ntwo\n:::\n:::\n")
+        slides = [quiz, "## Simple\n\n::: {.note}\nx\n:::\n",
+                  "## Nested\n\n:::: {.columns}\n::: {.column}\nx\n:::\n::::\n",
+                  "## Successive\n\n::: a\nx\n:::\n\n::: b\ny\n:::\n", "## Plain\n\ntext\n", quiz]
+        # Apart or touching, and hidden in a comment: there the room stays inside it.
+        for separator in ("\n", ""):
+            source = separator.join(slides)
+            document = qmd.parse(source)
+            expected = [slide.end for slide in document.slides()]
+            self.assertEqual([gap["line"] for gap in qmd.gaps(document, 0, len(document.lines))], expected)
+            for slide in document.slides():
+                found, = qmd.gaps(document, slide.start, slide.end)
+                self.assertEqual(found["line"], slide.end)
+            self.assertEqual(document.text, source)
+        hidden = qmd.parse(qmd.toggle_hidden(qmd.parse("## A\n\n" + quiz), ["s2"])[0])
+        _, found = qmd.gaps(hidden, 0, len(hidden.lines))
+        self.assertEqual(hidden.lines[found["line"]].strip(), "-->")
+        self.assertEqual(hidden.lines[found["line"] - 1].strip(), ":::")
 
     def test_the_file_may_hold_the_buffer_without_its_unused_lines(self):
         self.assertEqual(syntax.compose("a\nB\nc\n", 1, "b\n", "B\n\n\n", "B\n"),

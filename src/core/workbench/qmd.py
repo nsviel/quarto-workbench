@@ -954,9 +954,9 @@ def gaps(document, start, end):
     """Where the slides shown in lines [start, end) end: [{line (of the document), apart}].
 
     `line` is the first one that is not blank after the slide's content, `end` when there is none
-    shown; inside a commented-out slide, it is the line closing it, and in a quiz the line closing
-    its last div, so that the text stays in the answer. `apart` says that text added there needs a
-    blank line before what follows.
+    shown; inside a commented-out slide, it is the line closing it. The fences closing its divs are
+    part of the slide's content. `apart` says that text added there needs a blank line before what
+    follows.
     """
     found = {}
     lines = document.lines
@@ -965,11 +965,6 @@ def gaps(document, start, end):
         closing = last - 1 > slide.start and slide.opening is not None and lines[last - 1].strip() == "-->"
         if closing:
             last -= 1
-        # A quiz ends with the fences of its last answer and of itself: nothing may follow them.
-        for _ in range(2 if slide.quiz else 0):
-            end_of_text = document.content_end(slide.start, last)
-            if end_of_text - 1 > slide.start and re.match(r"\s*:{3,}\s*$", lines[end_of_text - 1]):
-                last, closing = end_of_text - 1, True
         if not start < last <= end or slide.start < start:
             continue
         following = last
