@@ -567,6 +567,11 @@ each has its own page and `_files` folder.
   loose styles, scripts and images beside it, `content/`, `image/`, `images/`,
   `_extensions/`, `style/`, and the files it references at or below its folder
   (through included `.qmd` files too).
+- A symbolic link is followed, and what it names copied, only when that lies
+  inside the context (without `_quarto.yml`, the folder of the document) and is
+  not a folder on the way to the link. The other links are left out, and the
+  render log names them first. A copy of more than 100,000 files and folders is
+  refused: links between sibling folders can multiply the ways through them.
 - The sources are only read. Code run by a render works in the copy, but what it
   writes by an absolute path is not contained.
 - A change elsewhere than in the presentation shown (configuration, image,
@@ -805,8 +810,10 @@ unfold everything 41 → 37 ms, typing 16 → 20 ms, typing in a folded file
   [the copy](#rendering-and-thumbnails). Copies of projects moved or removed
   stay in `$XDG_CACHE_HOME/quarto-workbench/render` until it is emptied.
 - Presentations are not searched in folders named `archive`, `dist`, `_output`,
-  `_site`, `venv` or `node_modules`, nor through symbolic links to folders. A
-  link to a parent folder would be followed round by the render copy.
+  `_site`, `venv` or `node_modules`, nor through symbolic links to folders.
+- A shared folder linked from outside the context (a theme, `_extensions/`,
+  images) is not copied for rendering: move it inside, or put the `_quarto.yml`
+  above both.
 - Only `_quarto.yml` marks a context, not `_quarto.yaml`.
 - A `.qmd` kept as documentation (in `docs/`, say) under a project whose format
   is `revealjs`, with no format of its own, is listed as a presentation:

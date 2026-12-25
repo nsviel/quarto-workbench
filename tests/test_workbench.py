@@ -847,6 +847,42 @@ class Mirror(unittest.TestCase):
         for name in ("_qwb/page.html", "content/build/kept", "docs/kept"):
             self.assertTrue((self.target / name).is_file(), name)
 
+    def test_links_are_followed_only_inside_the_project_and_never_in_a_loop(self):
+        self.put("shared/a.css", "shared")
+        outside = self.source.parent / "outside"
+        outside.mkdir()
+        (outside / "secret").write_text("s")
+        self.put("deck/index.qmd")
+        for name, link in (("deck/shared", "../shared"), ("deck/style.css", "../shared/a.css"),
+                           ("deck/up", ".."), ("deck/self", "."), ("deck/away", "../../outside"),
+                           ("deck/secret", "../../outside/secret"), ("home", "/"),
+                           ("shared/back", "../deck"), ("broken", "nowhere")):
+            (self.source / name).symlink_to(link)
+        refused = []
+        folders, files = render.inventory(self.source, refused=refused)
+        render.sync(folders, files, self.target)
+        copied = sorted(path.relative_to(self.target).as_posix() for path in self.target.rglob("*")
+                        if not path.is_dir())
+        # What a link brings from inside is copied, once per way to it that does not come back.
+        self.assertEqual(copied, ["deck/index.qmd", "deck/shared/a.css", "deck/style.css",
+                                  "shared/a.css", "shared/back/index.qmd", "shared/back/style.css"])
+        self.assertFalse([path for path in self.target.rglob("*") if path.is_symlink()])
+        self.assertLessEqual({"deck/up", "deck/self", "deck/away", "deck/secret", "home",
+                              "deck/shared/back"}, {path.relative_to(self.source).as_posix() for path in refused})
+        refused = []
+        files = render.lone_inventory(self.put("lone/talk.qmd", "![](away.svg)\n"), refused)[1]
+        (self.source / "lone/away.svg").symlink_to("../../outside/secret")
+        (self.source / "lone/content").symlink_to("../../outside")
+        files = render.lone_inventory(self.source / "lone/talk.qmd", refused)[1]
+        self.assertEqual([path.as_posix() for path in files], ["talk.qmd"])
+        self.assertTrue(refused)
+        # A link made inside the mirror, by executed code for one, is removed and not written through.
+        shutil.rmtree(self.target / "shared")
+        (self.target / "shared").symlink_to(outside)
+        render.sync(*render.inventory(self.source), self.target)
+        self.assertEqual(sorted(path.name for path in outside.iterdir()), ["secret"])
+        self.assertFalse((self.target / "shared").is_symlink())
+
     def test_a_document_without_a_project_takes_what_it_names(self):
         document = self.put("talk.qmd", "![](docs/figure.svg)\n{{< include docs/part.qmd >}}\n"
                                         "![](../outside.svg)\n")

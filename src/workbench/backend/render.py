@@ -37,30 +37,72 @@ def image_format():
 
 # --- Mirror and q2 -------------------------------------------------------------------------------
 
-def inventory(source, skipped=""):
-    """(folders, {relative path: file}) of what a render may read below `source`."""
+def inventory(source, skipped="", scope=None, refused=None, limit=100_000):
+    """(folders, {relative path: file}) of what a render may read below `source`.
+
+    A symbolic link is followed only to what lies inside `scope`, `source` by default, and never back
+    into a folder on the way to it; the others are added to `refused`.
+    """
+    scope = Path(os.path.realpath(scope or source))
+    refused = [] if refused is None else refused
+    inside = lambda path: Path(os.path.realpath(path)).is_relative_to(scope)
     folders, files = set(), {}
+    if Path(source).is_symlink() and not inside(source):
+        refused.append(Path(source))
+        return folders, files
+    # The real folders from `source` down to each folder about to be walked.
+    chains = {os.fspath(source): {os.path.realpath(source)}}
     for directory, names, found in os.walk(source, followlinks=True):
         relative = Path(directory).relative_to(source)
-        names[:] = [name for name in names
-                    if name not in RENDER_EXCLUDED and (relative / name).as_posix() != skipped]
+        chain = chains.pop(directory)
+        descend = []
+        for name in names:
+            path = os.path.join(directory, name)
+            if name in RENDER_EXCLUDED or (relative / name).as_posix() == skipped:
+                continue
+            real = os.path.realpath(path)
+            if os.path.islink(path) and (real in chain or not inside(real)):
+                refused.append(Path(path))
+                continue
+            chains[path] = chain | {real}
+            descend.append(name)
+        names[:] = descend
         folders.add(relative)
-        files.update({relative / name: Path(directory) / name for name in found})
+        for name in found:
+            path = Path(directory) / name
+            if path.is_symlink() and not inside(path):
+                refused.append(path)
+            else:
+                files[relative / name] = path
+        # Links between sibling folders multiply the ways through them without making a loop.
+        if len(folders) + len(files) > limit:
+            raise RenderError("This project has too many files to be mirrored for rendering; "
+                              "check its symbolic links.")
     return folders, files
 
 
-def lone_inventory(document):
+def lone_inventory(document, refused=None):
     """The same for a document without a project: itself, the folders and loose files beside it that
     it can reasonably refer to, and whatever else it names at or below its folder."""
     root = document.parent
+    refused = [] if refused is None else refused
+    scope = Path(os.path.realpath(root))
     folders, files = {Path(".")}, {Path(document.name): document}
+
+    def allowed(path):
+        if Path(os.path.realpath(path)).is_relative_to(scope):
+            return True
+        refused.append(path)
+        return False
+
     for name in ("content", "image", "images", "_extensions", "style"):
         if (root / name).is_dir():
-            below, found = inventory(root / name)
+            below, found = inventory(root / name, scope=scope, refused=refused)
             folders.update(name / folder for folder in below)
             files.update({name / relative: path for relative, path in found.items()})
     files.update({Path(item.name): item for item in root.iterdir()
-                  if item.is_file() and item.suffix in (".css", ".scss", ".js", ".png", ".jpg", ".svg")})
+                  if item.is_file() and item.suffix in (".css", ".scss", ".js", ".png", ".jpg", ".svg")
+                  and allowed(item)})
     pending = [document]
     while pending:
         source = pending.pop()
@@ -70,7 +112,7 @@ def lone_inventory(document):
             continue
         for reference in named:
             path = Path(os.path.normpath(source.parent / reference.split("#")[0].split("?")[0]))
-            if not path.is_relative_to(root) or not path.is_file():
+            if not path.is_relative_to(root) or not path.is_file() or not allowed(path):
                 continue
             relative = path.relative_to(root)
             if relative not in files:
@@ -102,7 +144,9 @@ def sync(folders, files, target, outputs=(), limit=3 << 30):
         for name in names:
             if name in RENDER_EXCLUDED or name == ".quarto" or (relative / name).as_posix() in outputs:
                 continue
-            if relative / name in folders:
+            if (Path(directory) / name).is_symlink():
+                (Path(directory) / name).unlink()     # nothing is ever written through a link
+            elif relative / name in folders:
                 descend.append(name)
             else:
                 shutil.rmtree(Path(directory) / name)
@@ -172,15 +216,18 @@ def q2_render(document, mirrors, execute=False, on_start=lambda: None):
     target = mirrors / hashlib.sha256(str(root if configured else document).encode()).hexdigest()[:16]
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     relative = document.relative_to(root)
+    refused = []
     if configured:
         skipped = output_folder(root)
         if relative.is_relative_to(skipped or "_qwb"):
             skipped = ""
-        sync(*inventory(root, skipped), target)
+        folders, files = inventory(root, skipped, refused=refused)
+        files[relative] = document      # the one asked for, wherever it really is
+        sync(folders, files, target)
         page = target / "_qwb" / relative.with_suffix(".html")
     else:
         page = target / relative.with_suffix(".html")
-        sync(*lone_inventory(document), target, outputs={page.name, f"{document.stem}_files"})
+        sync(*lone_inventory(document, refused), target, outputs={page.name, f"{document.stem}_files"})
     previous = page.stat().st_mtime_ns if page.is_file() else 0
     arguments = [command, "render", str(relative), "--color", "never"]
     if configured:
@@ -193,6 +240,12 @@ def q2_render(document, mirrors, execute=False, on_start=lambda: None):
     except subprocess.TimeoutExpired:
         raise RenderError("The render took too long and was stopped.")
     log = (process.stdout + process.stderr).replace(str(target), str(root)).strip()
+    if refused:
+        # Said first: it is the likely cause of a resource q2 then does not find.
+        names = sorted({os.path.relpath(path, root) for path in refused})
+        more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+        log = (f"Not copied for rendering, symbolic links leading outside the project or back into "
+               f"it: {', '.join(names[:5])}{more}.\n{log}").strip()
     if process.returncode or not page.is_file() or page.stat().st_mtime_ns == previous:
         raise RenderError(log or "q2 did not produce a page.")
     return page, log
