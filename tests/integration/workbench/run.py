@@ -23,6 +23,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -32,8 +33,13 @@ import traceback
 import zlib
 
 CONFIG = Path(__file__).resolve().parents[3]
-# Between two looks at a condition. A look is one `qs ipc` process, about 20 ms.
+# Between two looks at a condition.
 POLL = 0.05
+# The parameter types of the functions of the test shell, for the arguments sent to them.
+SIGNATURES = {name: [part.split(":")[1].strip() for part in parameters.split(",") if part]
+              for name, parameters in re.findall(r"(?m)^ {8}function (\w+)\(([^)]*)\)",
+                                                 Path(__file__).with_name("shell.qml").read_text())}
+CONVERT = {"int": int, "real": float, "bool": lambda value: str(value).lower() == "true", "string": str}
 
 DECK = """---
 pagetitle: Test
@@ -118,6 +124,9 @@ class Session:
         if plugins:
             self.env["QML_IMPORT_PATH"] = plugins
         self.path = str(config / "shell.qml")
+        self.socket = runtime / "test.sock"
+        self.env["QWB_TEST_SOCKET"] = str(self.socket)
+        self.channel = None
         self.log = (directory / "quickshell.log").open("w")
         self.course = course
         self.launches = self.grabs = 0
@@ -125,6 +134,8 @@ class Session:
 
     def start(self):
         self.launches += 1
+        self.hang_up()
+        self.socket.unlink(missing_ok=True)
         self.process = subprocess.Popen(["qs", "-p", self.path], env=self.env, stdout=self.log, stderr=self.log)
 
     def restart(self):
@@ -134,11 +145,39 @@ class Session:
         self.start()
 
     def call(self, function, *arguments):
-        result = subprocess.run(["qs", "-p", self.path, "ipc", "call", "test", function, *map(str, arguments)],
-                                env=self.env, capture_output=True, text=True, timeout=10)
-        if result.returncode:
-            raise RuntimeError(result.stdout + result.stderr)
-        return result.stdout
+        """A function of the test shell. RuntimeError when the window is not there or it raises."""
+        types = SIGNATURES[function]
+        assert len(types) == len(arguments), (function, types, arguments)
+        request = [function, [CONVERT[kind](value) for kind, value in zip(types, arguments)]]
+        try:
+            if not self.channel:
+                connection = socket.socket(socket.AF_UNIX)
+                connection.settimeout(10)
+                connection.connect(str(self.socket))
+                self.channel = connection.makefile("rwb")
+                connection.close()      # the file keeps it open
+            self.channel.write(json.dumps(request).encode() + b"\n")
+            self.channel.flush()
+            line = self.channel.readline()
+        except OSError as error:
+            self.hang_up()
+            raise RuntimeError(f"{function}: {error}") from error
+        if not line.endswith(b"\n"):
+            self.hang_up()
+            raise RuntimeError(f"{function}: the window closed the channel")
+        reply = json.loads(line)
+        if "error" in reply:
+            raise RuntimeError(f"{function}: {reply['error']}")
+        result = reply["result"]
+        return result if isinstance(result, str) else "" if result is None else json.dumps(result)
+
+    def hang_up(self):
+        if self.channel:
+            try:
+                self.channel.close()
+            except OSError:
+                pass
+            self.channel = None
 
     def state(self):
         return json.loads(self.call("state"))
@@ -211,6 +250,7 @@ class Session:
         except subprocess.TimeoutExpired:
             print(f"warning: the window did not stop when asked, killed ({self.directory.name})")
             self.process.kill()
+        self.hang_up()
         self.log.close()
         self.gone()
 
@@ -1035,6 +1075,8 @@ def quiz_scenario(session, shots=None):
     assert lecture.read_text().index("second explanation") < lecture.read_text().index("## Before")
     undone()
     grab("quiz-tree")
+    lost = [line for line in session.warnings() if "Cannot open" in line]
+    assert not lost, lost
 
 
 def now_id(session):
@@ -2716,6 +2758,66 @@ exec "{shutil.which('q2')}" "$@"
     session.wait(lambda s: s["editor"].startswith("## Zeta"), "the other one kept")
 
 
+def shutdown_scenario(session):
+    """Closing while a presentation renders or loads leaves no process behind, at once."""
+    cache = session.directory / "xdg/cache"
+    # The two ways a window ends: the user closes it (Quickshell then kills the backend outright), or
+    # it is signalled (the backend only sees its pipe close).
+    by_user = lambda: session.call("close")
+    by_signal = lambda: session.process.terminate()
+
+    def closed(close, what):
+        close()
+        session.process.wait(10)
+        # Well under the 10 s the backend gave a worker nothing interrupted.
+        session.until(lambda: not session.leftovers(), f"processes left while {what}", 3, session.leftovers)
+
+    def ended(pid):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+        except OSError:
+            return True
+
+    def browsing():
+        return any(b"chromium" in Path(f"/proc/{pid}/cmdline").read_bytes() for pid in session.leftovers())
+
+    # A page that never starts Reveal: Chromium is waited for, 15 s.
+    session.first.write_text("## Never\n")
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", session.course)
+    session.until(lambda: list(cache.rglob("index.html")) and browsing(), "page being loaded", 30)
+    session.quiet(1)        # into the wait for Reveal, which nothing tells
+    assert session.state()["render"] == "running", session.state()["render"]
+    closed(by_signal, "a page loads")
+
+    # q2 still at work, with a process of its own, as when it runs code.
+    tools, child = session.directory / "bin", session.directory / "child"
+    tools.mkdir()
+    (tools / "q2").write_text(f"""#!/bin/sh
+if [ "$1" = render ]; then
+    sleep 600 &
+    echo $! > "{child}"
+    wait
+fi
+exec "{shutil.which('q2')}" "$@"
+""")
+    (tools / "q2").chmod(0o755)
+    session.env["PATH"] = f"{tools}{os.pathsep}{session.env['PATH']}"
+    for close, how in ((by_user, "closed"), (by_signal, "signalled")):
+        child.unlink(missing_ok=True)
+        session.start()         # the course comes back and is rendered again
+        session.until(lambda: child.is_file() and child.read_text().strip(), "q2 at work", 30)
+        pid = int(child.read_text())
+        try:
+            closed(close, f"q2 renders, {how}")
+            session.until(lambda: ended(pid), f"the process q2 had started, {how}", 3)
+        finally:
+            if not ended(pid):
+                os.kill(pid, 9)
+
+
+# On 32 threads the whole run stops shortening at 6, where the longest scenario sets its length.
+JOBS = max(1, min(6, (os.cpu_count() or 4) // 4))
 # Copies of a real project start without its render caches: every render is a first one.
 CACHES = (".quarto", "_qwb")
 
@@ -2781,12 +2883,13 @@ SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function 
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario,
-    interrupted_presentations_scenario, syntax_scenario, colors_scenario, folding_scenario)}
+    interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.
 PROFILES = {"smoke": ["smoke"], "full": [name for name in SCENARIOS if name != "smoke"]}
-# Started first when several run at once.
-LONGEST = ("main", "diagnostics", "interrupted_presentations", "columns", "folding")
+# Started first when several run at once: the slowest, so that none is left running alone at the end.
+LONGEST = ("main", "folding", "diagnostics", "interrupted_presentations", "quiz", "columns", "room",
+           "selection", "colors", "snippets")
 
 
 def keep_failure(session, name):
@@ -2833,7 +2936,7 @@ def main():
     parser.add_argument("--profile", action="append", default=[], choices=PROFILES)
     parser.add_argument("--only", action="append", default=[], help="scenario names, separated by commas")
     parser.add_argument("--project", type=Path, help="a real project: a copy of it is opened")
-    parser.add_argument("--jobs", type=int, default=4, help="scenarios run at once (default: %(default)s)")
+    parser.add_argument("--jobs", type=int, default=JOBS, help="scenarios run at once (default: %(default)s)")
     parser.add_argument("--list", action="store_true", help="name the scenarios and stop")
     arguments = parser.parse_args()
     if arguments.list:

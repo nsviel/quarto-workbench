@@ -76,7 +76,39 @@ ShellRoot {
 
     property var marked: []
 
+    // The tests' channel: one connection, one request a line, answered in order. A `qs ipc` process
+    // for each call cost more than most calls; the functions are those of the handler below.
+    SocketServer {
+        active: true
+        path: Quickshell.env("QWB_TEST_SOCKET") ?? ""
+        handler: Socket {
+            id: client
+            parser: SplitParser {
+                onRead: line => {
+                    client.write(shell.serve(line) + "\n");
+                    client.flush();
+                }
+            }
+        }
+    }
+    function serve(line: string): string {
+        try {
+            const [name, values] = JSON.parse(line);
+            const result = api[name](...values) ?? null;
+            // Answered once what the call changed is laid out: a menu opens before its entries have
+            // their place, and a click sent meanwhile is lost. Not once the window is closed: waiting
+            // there would let the application leave before it has answered.
+            const shown = mouse.Window.window;
+            if (shown?.visible && mouse.isPolishScheduled(shown))
+                mouse.waitForPolish(shown);
+            return JSON.stringify({result});
+        } catch (error) {
+            return JSON.stringify({error: `${error}\n${error.stack}`});
+        }
+    }
+
     IpcHandler {
+        id: api
         target: "test"
 
         function click(label: string): bool {

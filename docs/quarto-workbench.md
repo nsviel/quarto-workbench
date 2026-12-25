@@ -769,11 +769,16 @@ terminal scenarios do not run: that is not a qualification.
 
 ### Interface profiles
 
-`run.py` runs each scenario in its own window and temporary directory, four at a
-time (`--jobs`). One line per scenario; a failure also gives a directory holding
-the traceback, the log and one screenshot.
-The full profile took 40 s this way on 25 December 2026 (32 threads);
-one at a time (`--jobs 1`) took about 2 min 20.
+`run.py` runs each scenario in its own window and temporary directory, several at
+a time: a quarter of the CPU threads, 6 at most (`--jobs`). One line per scenario;
+a failure also gives a directory holding the traceback, the log and one
+screenshot. On 25 December 2026 (32 threads) the full profile took 24 s with 6,
+8 or 12 at once, 33 s with 4, 63 s with 2 and 2 min with 1: beyond 6 it is the
+length of the longest scenario, `main`.
+
+The scenarios speak to the window over one socket each (`SocketServer` in the
+test `shell.qml`, to the functions of its `IpcHandler`). A request is answered
+once what it changed is laid out, so the next one may click on it.
 
 | Profile | Command (after `--plugins …`) | What it covers |
 |---|---|---|
@@ -817,8 +822,8 @@ failure, open its screenshot only when the traceback and log do not explain it.
   itself. Say which, as everywhere it is used.
 - History merges what is typed at one place within 3 s. A step that must be
   undone on its own has to wait that long: fast runs no longer do so by accident.
-- A deck that is not `format: revealjs` never starts Reveal: its render waits
-  30 s, and the backend up to 10 s more when the window closes meanwhile.
+- A deck that is not `format: revealjs` never starts Reveal: its render fails
+  after 15 s. Give fixtures the format unless that is the point.
 
 `run.py` also exercises the folder picker next to the explorer of the bar,
 started in a separate process: navigation, filter, separate selection and
