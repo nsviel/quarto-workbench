@@ -43,9 +43,11 @@ FloatingWindow {
     property bool structureOpen: true
     property bool toolsOpen: true
     property bool overview: false       // in place of the editor and the slide
-    // Project -> mode of its Overview.
+    // Project -> mode of its Overview. A contact sheet was once called "thumbnails".
     property var modes: ({})
-    readonly property string overviewMode: modes[backend.course?.path] ?? "structure"
+    readonly property string overviewMode: ["sheet", "thumbnails"].includes(modes[backend.course?.path])
+        ? "sheet" : "timeline"
+    property real timelineZoom: 64          // pixels a slide takes along a track
     // Project -> the presentations left out of its Overview: a new one is shown.
     property var leftOut: ({})
     readonly property var excluded: leftOut[backend.course?.path] ?? []
@@ -54,10 +56,8 @@ FloatingWindow {
     readonly property string projectName: backend.courseTitle
         || (backend.course?.path.split("/").filter(Boolean).slice(-2).join(" / ") ?? "")
     readonly property var shortNames: Logic.shortNames(presentations, backend.trees, backend.courseTitle)
-    // The blocks closed in the Thumbnails mode, for as long as the window.
+    // The blocks closed in the contact sheet, for as long as the window.
     property var closedGroups: ({})
-    // What is opened in the Blocks mode, for as long as the window.
-    property var opened: ({})
     property bool editorOpen: true
     property bool previewOpen: true
     property bool resourcesOpen: true
@@ -65,6 +65,10 @@ FloatingWindow {
     // The pane taking its whole column for a while: "upper", "lower" or "".
     property string workMaximized: ""
     property string toolsMaximized: ""
+    // Those of the slide over the Overview, apart from the ones of Editor.
+    property bool overviewPreviewOpen: true
+    property string overviewMaximized: ""
+    property real overviewShare: 0
     readonly property bool dockMaximized: toolsMaximized === "lower"
     property string dockKind: "assistant"
     property string diagnosticsKind: "log"
@@ -99,8 +103,6 @@ FloatingWindow {
     property var closing: false
     onDisplayedChanged: if (overview) Qt.callLater(rebuildStructure)
     onOverviewChanged: {
-        if (overview && overviewMode === "thumbnails")
-            prioritize(true);
         // A structure going out of sight hands the keyboard to the one taking its place: no key
         // acts from a tree that is not seen. Looked at once the change is done, the editor having
         // perhaps taken the keyboard meanwhile.
@@ -126,6 +128,7 @@ FloatingWindow {
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
         workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
         resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, modes, leftOut,
+        overviewPreviewOpen, overviewMaximized, overviewShare, timelineZoom,
         visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: slideOf(primary)?.hash ?? ""}})
             : visits
     })
@@ -198,7 +201,7 @@ FloatingWindow {
         return {doc: path, id: visits[path]?.id ?? "", hash: visits[path]?.hash ?? ""};
     }
 
-    // Chosen in the project panel: the active one already is only brought into view.
+    // Chosen among the presentations of Overview: the active one already is only brought into view.
     function showPresentation(path) {
         if (path === doc)
             board.showColumn(path);
@@ -251,7 +254,7 @@ FloatingWindow {
     function relisted(renamed, previous) {
         const listed = path => backend.presentations.some(item => item.path === path);
         expanded = rekeyed(expanded, renamed);
-        opened = rekeyed(opened, renamed);
+        closedGroups = rekeyed(closedGroups, renamed);
         visits = rekeyed(visits, renamed);
         const kept = {};
         for (const project in leftOut)
@@ -413,6 +416,16 @@ FloatingWindow {
         return node.kind === "slide" ? node : Logic.slidesOf(node)[0] ?? null;
     }
 
+    // The active presentation and the place of the slide shown in its source.
+    readonly property string slidePlace: {
+        const data = backend.trees[doc];
+        const node = data && primary !== "title" ? slideOf(primary) : null;
+        const numbered = data ? Logic.numbers(data) : {};
+        const number = numbered[primary === "title" ? "title" : node?.id];
+        return number === undefined ? "" : (shortNames[doc] ?? documentTitle(doc))
+            + " · slide " + number + " of " + Object.keys(numbered).length;
+    }
+
     readonly property var currentSlide: {
         const node = slideOf(primary);
         return node ? {doc, hash: node.hash} : null;
@@ -566,19 +579,6 @@ FloatingWindow {
     function select(row, mode, rows = structure.rows) {
         if (!row || row.kind === "course")
             return;
-        // A run of loose slides stands for all of them.
-        if (row.kind === "run") {
-            const ids = row.doc === doc && mode === "toggle"
-                ? (row.ids.every(id => selection.includes(id)) ? selection.filter(id => !row.ids.includes(id))
-                    : selection.filter(id => id !== "doc" && !row.ids.includes(id)).concat(row.ids))
-                : row.ids;
-            if (row.doc === doc && mode === "range" && primary && primary !== "doc") {
-                extend(row, rows);
-            } else if (ids.length) {
-                setSelection(row.doc, ids, ids[0]);
-            }
-            return;
-        }
         if (row.kind === "document" && !backend.trees[row.doc])
             return;
         if (row.kind === "part") {
@@ -605,10 +605,9 @@ FloatingWindow {
 
     // From the first one chosen to `row`, in the order of the rows.
     function extend(row, rows) {
-        const holds = id => item => item.doc === doc && (item.id === id || item.kind === "run" && item.ids.includes(id));
-        let from = rows.findIndex(item => item.doc === doc && item.id === primary);
-        if (from < 0)
-            from = rows.findIndex(holds(primary));
+        // A section of the Overview also stands for its title slide.
+        const from = rows.findIndex(item => item.doc === doc
+            && (item.id === primary || item.kind === "section" && item.slide?.id === primary));
         const to = rows.findIndex(item => item.doc === doc && item.id === row.id);
         if (from < 0 || to < 0)
             return;
@@ -620,10 +619,10 @@ FloatingWindow {
             && item.id !== row.id && item.id !== primary;
         const ids = [].concat(...rows.slice(low, high + 1)
             .filter(item => item.doc === doc && !["document", "part"].includes(item.kind) && !beyond(item))
-            .map(item => item.kind === "cover" ? item.target : item.kind === "run" ? item.ids : item.id));
+            .map(item => item.kind === "cover" ? item.target : item.id));
         part = -1;
         selection = ids.filter((id, at) => ids.indexOf(id) === at);
-        lead = row.kind === "run" ? row.ids[row.ids.length - 1] : row.id;
+        lead = row.id;
         showSelection();
     }
 
@@ -636,8 +635,6 @@ FloatingWindow {
         modes = Object.assign({}, modes, {[backend.course.path]: mode});
         if (focused)
             Qt.callLater(focusTree);
-        if (mode === "thumbnails")
-            prioritize(true);
     }
 
     // Which presentations Overview shows; nothing is written in them.
@@ -654,42 +651,29 @@ FloatingWindow {
         leaveOut(all ? [] : presentations.map(item => item.path));
     }
 
-    function openRows(keys, open) {
-        const changed = Object.assign({}, opened);
-        for (const key of keys)
-            changed[key] = open;
-        opened = changed;
+    function closeGroup(key, closed) {
+        closedGroups = Object.assign({}, closedGroups, {[key]: closed});
         rebuildStructure();
     }
 
-    function closeGroup(key, closed) {
-        closedGroups = Object.assign({}, closedGroups, {[key]: closed});
+    function closeGroups(keys, closed) {
+        const changed = Object.assign({}, closedGroups);
+        for (const key of keys)
+            changed[key] = closed;
+        closedGroups = changed;
         rebuildStructure();
     }
 
     // Open the blocks down to what is selected.
     function openSelection() {
         const presentation = presentations.find(item => item.path === doc);
-        if (board.sheeted && presentation) {
-            const changed = Object.assign({}, closedGroups);
-            for (const row of Logic.sheet(backend.course, [presentation], backend.trees, {}))
-                if (row.doc === doc && selection.includes(row.id))
-                    for (const key of row.blocks ?? [])
-                        delete changed[key];
-            closedGroups = changed;
-            rebuildStructure();
-        } else if (board.planning && presentation)
-            openRows(Logic.revealing(backend.course, presentation, backend.trees, selection), true);
-    }
-
-    function openAll(open) {
-        if (!open) {
-            opened = {};
-            rebuildStructure();
+        if (!board.sheeted || !presentation)
             return;
-        }
-        openRows(Logic.plan(backend.course, displayed, backend.trees, null)
-            .filter(row => row.local).map(row => row.key), true);
+        const keys = [];
+        for (const row of Logic.sheet(backend.course, [presentation], backend.trees, {}))
+            if (row.doc === doc && selection.includes(row.id))
+                keys.push(...row.blocks ?? []);
+        closeGroups(keys, false);
     }
 
     // The description of a block is written in the source, on the line after its opening comment.
@@ -727,10 +711,6 @@ FloatingWindow {
     function toggle(row) {
         if (row.group) {
             closeGroup(row.key, row.open);
-            return;
-        }
-        if (row.local) {
-            openRows([row.key], !row.open);
             return;
         }
         expanded = Object.assign({}, expanded, {[row.key]: !row.open});
@@ -822,6 +802,11 @@ FloatingWindow {
 
     // Folding or unfolding a pane ends the maximisation in its column.
     function foldPane(name) {
+        if (name === "preview" && overview) {
+            overviewPreviewOpen = !overviewPreviewOpen;
+            overviewMaximized = "";
+            return;
+        }
         window[name + "Open"] = !window[name + "Open"];
         if (name === "editor" || name === "preview")
             workMaximized = "";
@@ -831,6 +816,11 @@ FloatingWindow {
 
     // The pane takes its column, or gives it back.
     function maximizePane(name) {
+        if (name === "preview" && overview) {
+            overviewMaximized = overviewMaximized ? "" : "upper";
+            overviewPreviewOpen = true;
+            return;
+        }
         const column = name === "editor" || name === "preview" ? "workMaximized" : "toolsMaximized";
         const side = name === "preview" || name === "resources" ? "upper" : "lower";
         window[column] = window[column] === side ? "" : side;
@@ -1483,6 +1473,7 @@ FloatingWindow {
                     Shared.PopupActionButton {
                         compact: true
                         quiet: true
+                        visible: !window.overview
                         glyph: "\uebf3"
                         tooltip: "Structure"
                         onClicked: window.structureOpen = !window.structureOpen
@@ -1547,37 +1538,31 @@ FloatingWindow {
                     return Math.max(structureMinimum, Math.min(wanted, width - workMinimum - splitterWidth
                         - (window.toolsOpen ? toolsMinimum + splitterWidth : 0)));
                 }
+                // The left column is that of Editor.
+                readonly property bool structureShown: window.structureOpen && !window.overview
                 function toolsFit(wanted) {
                     return Math.max(toolsMinimum, Math.min(wanted, width - workMinimum - splitterWidth
-                        - (window.structureOpen ? structureWidth + splitterWidth : 0)));
+                        - (structureShown ? structureWidth + splitterWidth : 0)));
                 }
                 readonly property real structureWidth: Math.round(structureFit(width * window.structureShare))
                 readonly property real toolsWidth: Math.round(toolsFit(width * window.toolsShare))
-                readonly property real workX: window.structureOpen ? structureWidth + splitterWidth : 0
+                readonly property real workX: structureShown ? structureWidth + splitterWidth : 0
                 readonly property real workWidth: width - workX
                     - (window.toolsOpen ? toolsWidth + splitterWidth : 0)
 
-                // The left column: the active presentation to edit, the whole project in Overview.
+                // The left column: the active presentation to edit.
                 StructurePane {
                     id: tree
-                    visible: window.structureOpen && !window.overview
+                    visible: columns.structureShown
                     width: columns.structureWidth
                     height: parent.height
                     backend: backend
                     app: window
                     thumbWidth: Math.max(96, Math.min(176, width * 0.3))
                 }
-                ProjectPane {
-                    objectName: "projectPane"
-                    visible: window.structureOpen && window.overview
-                    width: columns.structureWidth
-                    height: parent.height
-                    backend: backend
-                    app: window
-                }
                 Splitter {
                     objectName: "structureSplitter"
-                    visible: window.structureOpen
+                    visible: columns.structureShown
                     x: columns.structureWidth
                     width: implicitWidth
                     height: parent.height
@@ -1585,43 +1570,51 @@ FloatingWindow {
                         = columns.structureFit(columns.structureWidth + delta) / columns.width
                 }
 
-                // In the centre, the Overview or the slide over the editor.
-                StructurePane {
-                    id: board
-                    objectName: "overview"
-                    visible: window.overview
-                    x: columns.workX
-                    width: columns.workWidth
-                    height: parent.height
-                    backend: backend
-                    app: window
-                    columnar: true
-                }
+                // In the centre, the slide over the editor or over the Overview.
                 SplitColumn {
                     id: work
-                    visible: !window.overview
                     x: columns.workX + 4
                     y: 4
                     width: columns.workWidth - 8
                     height: parent.height - 8
                     name: "workSplitter"
                     upper: preview
-                    lower: editor
+                    lower: below
                     upperHeader: preview.implicitHeight
                     lowerHeader: editor.headerHeight
-                    upperOpen: window.previewOpen
-                    lowerOpen: window.editorOpen
-                    maximized: window.workMaximized
-                    share: window.editorShare
-                    // The slide over the whole width, the editor keeping at least half.
-                    preferred: height - Math.min(preview.heightFor(width), height * 0.5)
-                    onShareChosen: share => window.editorShare = share
+                    upperOpen: window.overview ? window.overviewPreviewOpen : window.previewOpen
+                    lowerOpen: window.overview || window.editorOpen
+                    maximized: window.overview ? window.overviewMaximized : window.workMaximized
+                    share: window.overview ? window.overviewShare : window.editorShare
+                    // In Editor the slide takes the whole width, the editor keeping at least half.
+                    preferred: window.overview ? height * 0.55
+                        : height - Math.min(preview.heightFor(width), height * 0.5)
+                    onShareChosen: share => {
+                        if (window.overview)
+                            window.overviewShare = share;
+                        else
+                            window.editorShare = share;
+                    }
 
-                    EditorPane {
-                        id: editor
-                        backend: backend
-                        app: window
-                        open: window.editorOpen
+                    Item {
+                        id: below
+                        EditorPane {
+                            id: editor
+                            visible: !window.overview
+                            anchors.fill: parent
+                            backend: backend
+                            app: window
+                            open: window.editorOpen
+                        }
+                        StructurePane {
+                            id: board
+                            objectName: "overview"
+                            visible: window.overview
+                            anchors.fill: parent
+                            backend: backend
+                            app: window
+                            overview: true
+                        }
                     }
                     Rectangle {
                         z: -1
@@ -1632,10 +1625,11 @@ FloatingWindow {
                     }
                     PreviewPane {
                         id: preview
-                        open: window.previewOpen
+                        open: window.overview ? window.overviewPreviewOpen : window.previewOpen
                         onToggled: window.foldPane("preview")
-                        maximized: window.workMaximized === "upper"
+                        maximized: (window.overview ? window.overviewMaximized : window.workMaximized) === "upper"
                         onMaximizeRequested: window.maximizePane("preview")
+                        detail: window.overview ? window.slidePlace : ""
                         backend: backend
                         app: window
                         slide: window.currentSlide

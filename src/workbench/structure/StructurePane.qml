@@ -6,28 +6,26 @@ import "../../ui" as Shared
 import "../Logic.js" as Logic
 
 // Lectures, sections, blocks and slides: in Edit mode one tree of the active presentation, with
-// thumbnails; in Overview the presentations shown, one column each, in one of three modes: a
-// StructureTree for Structure and Blocks, a ContactSheet for Thumbnails.
+// thumbnails; in Overview the presentations shown, as the tracks of a Timeline or in the columns of
+// a ContactSheet. The model, the selection, the drag and the operations are the same in all.
 Item {
     id: root
 
     required property var backend
     required property var app
     property var rows: []
-    property int thumbWidth: !columnar ? 128 : mode === "structure" ? 96 : 0
+    property int thumbWidth: overview ? 0 : 128      // of the tree; the Overview sizes its own
     // The mode of the Overview; the tree of Edit mode has none.
-    readonly property string mode: columnar ? app.overviewMode : ""
-    readonly property bool planning: mode === "blocks"
-    readonly property bool sheeted: mode === "thumbnails"
+    readonly property string mode: overview ? app.overviewMode : ""
+    readonly property bool sheeted: mode === "sheet"
+    readonly property bool timelined: mode === "timeline"
     // What tells the blocks of a presentation apart.
     readonly property var tints: [Shared.Config.accent, Shared.Config.stateGood, Shared.Config.stateWarning,
         Shared.Config.image, Shared.Config.code]
     // Presentation -> the shape of its slides, learnt from their pictures.
     property var ratios: ({})
     readonly property int indent: 18
-    // The Structure views, in Editor and Overview: their own ground, on which the lines need more.
-    readonly property bool structural: !planning && !sheeted
-    readonly property color guide: structural ? Shared.Config.splitter : Shared.Config.border
+    readonly property color guide: Shared.Config.splitter
 
     // Drag state: the rows being moved and where they would land.
     property var dragIds: []
@@ -48,7 +46,7 @@ Item {
     // What the selected sections and blocks carry along, and the rows a paste would move.
     readonly property var covered: Logic.covered(backend.trees[app.doc]?.tree, app.selection)
 
-    property bool columnar: false
+    property bool overview: false
     // In Overview, where each presentation starts among the rows and how many follow its header.
     readonly property var columns: {
         const result = [];
@@ -74,8 +72,11 @@ Item {
 
     // The branches the header button folds or unfolds together; documents keep their own state.
     property var branches: []
-    readonly property bool folded: planning ? !rows.some(row => row.local && row.open)
+    readonly property bool folded: sheeted
+        ? blockKeys.length > 0 && blockKeys.every(key => app.closedGroups[key] === true)
         : branches.length > 0 && branches.every(key => app.expanded[key] === false)
+    // The blocks of the contact sheet, those inside a closed one included.
+    property var blockKeys: []
 
     // The row whose name is being typed: {doc, id}, or null.
     property var renaming: null
@@ -94,7 +95,7 @@ Item {
 
     // Whether the active presentation is left out of Overview: nothing acts on what is not there.
     function unseen() {
-        return columnar && app.doc !== "" && app.excluded.includes(app.doc);
+        return overview && app.doc !== "" && app.excluded.includes(app.doc);
     }
 
     function editName() {
@@ -105,7 +106,7 @@ Item {
         if (!renamable(row))
             return;
         // A thumbnail has no title to type in.
-        if (sheeted) {
+        if (overview) {
             const subject = app.nameSubject(row.doc, row.id);
             app.askName("Name", subject.value, value => app.renameNode(subject, value));
             return;
@@ -119,14 +120,16 @@ Item {
         z: -1
         objectName: "structureGround"
         anchors.fill: parent
-        color: root.structural ? Shared.Config.surfaceStructure : Shared.Config.surfacePanel
+        color: root.overview ? Shared.Config.surfacePanel : Shared.Config.surfaceStructure
     }
 
     // --- Views ----------------------------------------------------------------------------------
 
     function views() {
-        if (!columnar)
+        if (!overview)
             return [single];
+        if (timelined)
+            return timeline.item ? [timeline.item] : [];
         const result = [];
         for (let i = 0; i < repeater.count; ++i) {
             const view = repeater.itemAt(i).tree;
@@ -147,7 +150,7 @@ Item {
         if (!view)
             return;
         view.show(index);
-        if (columnar) {
+        if (sheeted) {
             const column = view.parent.parent;
             board.contentX = Math.max(0, Math.min(column.x,
                 Math.max(board.contentX, column.x + column.width - board.width)));
@@ -158,7 +161,7 @@ Item {
     function scrollColumns(wheel) {
         const shifted = wheel.modifiers & Qt.ShiftModifier;
         const delta = wheel.angleDelta.x || (shifted ? wheel.angleDelta.y : 0);
-        if (!columnar || !delta)
+        if (!sheeted || !delta)
             return false;
         board.contentX = Math.max(0, Math.min(board.contentWidth - board.width, board.contentX - delta));
         return true;
@@ -166,9 +169,9 @@ Item {
 
     // The header of the column of a presentation, scrolled into view.
     function showColumn(path) {
-        const view = views().find(item => item.headRow?.doc === path);
-        if (view)
-            showRow(view.head);
+        const index = rows.findIndex(row => row.column && row.doc === path);
+        if (index >= 0)
+            showRow(index);
     }
 
     function renamed(map) {
@@ -188,30 +191,33 @@ Item {
     function rebuild() {
         const course = backend.course;
         const trees = backend.trees;
-        if (columnar) {
+        if (overview) {
             const before = {};
             for (const view of views())
-                before[view.headRow?.doc] = view.position();
+                before[view.headRow?.doc ?? ""] = view.position();
             // The column at the left edge stays there, whatever comes or goes before it.
             const left = columns.length ? Math.min(columns.length - 1, Math.floor(board.contentX / columnWidth)) : -1;
             const anchor = left < 0 ? "" : rows[columns[left].head]?.doc ?? "";
             const offset = board.contentX - Math.max(0, left) * columnWidth;
             const contentX = board.contentX;
-            // From the mode itself: `planning` and `sheeted` may not have followed it yet.
-            rows = mode === "blocks" ? Logic.plan(course, app.displayed, trees, app.opened)
-                : mode === "thumbnails" ? Logic.sheet(course, app.displayed, trees, app.closedGroups)
-                : Logic.overview(course, app.displayed, trees, app.expanded);
-            branches = mode === "thumbnails" ? [] : Logic.branches(course, app.displayed, trees);
+            // From the mode itself: `sheeted` may not have followed it yet.
+            const sheet = mode === "sheet";
+            rows = Logic.sheet(course, app.displayed, trees, sheet ? app.closedGroups : {});
+            blockKeys = sheet ? Logic.sheet(course, app.displayed, trees, {}).filter(row => row.group)
+                .map(row => row.key) : [];
+            branches = [];
             for (const view of views()) {
-                const path = view.headRow?.doc;
-                view.restore(before[moves[path] ?? path] ?? 0);
+                const path = view.headRow?.doc ?? "";
+                view.restore(before[moves[path] ?? path]);
             }
-            const now = columns.findIndex(column => {
-                const path = rows[column.head].doc;
-                return (moves[path] ?? path) === anchor;
-            });
-            board.contentX = Math.max(0, Math.min(now < 0 ? contentX : now * columnWidth + offset,
-                board.contentWidth - board.width));
+            if (sheet) {
+                const now = columns.findIndex(column => {
+                    const path = rows[column.head].doc;
+                    return (moves[path] ?? path) === anchor;
+                });
+                board.contentX = Math.max(0, Math.min(now < 0 ? contentX : now * columnWidth + offset,
+                    board.contentWidth - board.width));
+            }
             moves = {};
             app.prioritize();
             return;
@@ -231,26 +237,25 @@ Item {
     // Once everything that depends on the mode has followed it.
     onModeChanged: Qt.callLater(showMode)
     function showMode() {
-        if (!columnar || !visible)
+        if (!overview || !visible)
             return;
         renaming = null;
         cancelDrag();
         rebuild();
         for (const view of views())
-            view.restore(0);
+            view.restore(null);
         reveal();
     }
 
     // The row the cursor is on: the shown part when its slide is unfolded, else the node itself.
     function indexOfSelection() {
         const cursor = app.selection.includes(app.lead) ? app.lead : app.primary;
-        let whole = rows.findIndex(row => row.doc === app.doc && row.id === cursor);
+        let whole = rows.findIndex(row => row.doc === app.doc && stands(row, cursor));
         // The opening slide under a folded Cover is that row.
         if (whole < 0)
             whole = rows.findIndex(row => row.doc === app.doc && row.kind === "cover" && row.target === cursor);
         // Not shown in this mode: what holds it, else its presentation.
-        if (whole < 0 && (planning || sheeted) && cursor) {
-            whole = rows.findIndex(row => row.doc === app.doc && row.kind === "run" && row.ids.includes(cursor));
+        if (whole < 0 && overview && cursor) {
             const data = backend.trees[app.doc];
             const around = data ? Logic.ancestors(data.tree, cursor).reverse() : [];
             for (let i = 0; whole < 0 && i < around.length; ++i)
@@ -267,19 +272,21 @@ Item {
     // Whether something selected is inside a closed row: no key or menu acts on what is not seen.
     function hiddenSelection() {
         const data = backend.trees[app.doc];
-        if (!planning && !sheeted || !data)
+        if (!overview || !data)
             return false;
-        const shown = id => rows.some(row => row.doc === app.doc && (row.id === id
-            || row.kind === "cover" && row.target === id
-            || row.kind === "run" && row.ids.includes(id) && row.ids.every(item => app.selection.includes(item))));
+        const shown = id => rows.some(row => row.doc === app.doc && stands(row, id));
         return app.selection.includes("title") && !shown("title")
             || Logic.outermost(data.tree, app.selection).some(node => !shown(node.id));
     }
 
+    // Whether a row is how a node shows. In Overview a section is also its title slide, which the
+    // slide preview goes through on its own.
+    function stands(row, id) {
+        return row.id === id || overview && row.kind === "section" && row.slide?.id === id;
+    }
+
     function isSelected(row) {
-        if (row?.kind === "run")
-            return row.doc === app.doc && row.ids.every(id => app.selection.includes(id));
-        if (!row || row.doc !== app.doc || !app.selection.includes(row.id))
+        if (!row || row.doc !== app.doc || !app.selection.some(id => stands(row, id)))
             return false;
         const single = app.selection.length === 1 && app.currentPart >= 0;
         if (row.kind === "part")
@@ -298,17 +305,23 @@ Item {
     // The slides whose thumbnails are on screen or about to be, by presentation.
     function previewed() {
         const result = {};
-        if (!visible || !sheeted && thumbWidth <= 0)
+        if (!visible || !overview && thumbWidth <= 0)
             return result;
+        const add = i => {
+            const row = rows[i];
+            if (row?.slide && row.kind !== "document")
+                (result[row.doc] || (result[row.doc] = new Set())).add(row.slide.hash);
+        };
         for (const view of views()) {
+            if (view.visibleRows) {
+                view.visibleRows().forEach(add);
+                continue;
+            }
             const range = view.onScreen ? view.visibleRange() : null;
             if (!range)
                 continue;
-            for (let i = Math.max(view.first, range.first - 2); i <= Math.min(view.first + view.count - 1, range.last + 6); ++i) {
-                const row = rows[i];
-                if (row?.slide && row.kind !== "document")
-                    (result[row.doc] || (result[row.doc] = new Set())).add(row.slide.hash);
-            }
+            for (let i = Math.max(view.first, range.first - 2); i <= Math.min(view.first + view.count - 1, range.last + 6); ++i)
+                add(i);
         }
         for (const path in result)
             result[path] = [...result[path]];
@@ -322,7 +335,7 @@ Item {
     function moveCursor(step, extend) {
         let index = indexOfSelection() + step;
         // A range stays among the slides, sections and blocks.
-        const skipped = extend || sheeted ? ["course", "cover", "document"] : ["course", "cover"];
+        const skipped = extend || overview ? ["course", "cover", "document"] : ["course", "cover"];
         while (index >= 0 && index < rows.length && skipped.includes(rows[index].kind))
             index += step;
         if (index < 0 || index >= rows.length)
@@ -331,7 +344,7 @@ Item {
         showRow(index);
     }
 
-    // ↑ and ↓ among thumbnails: a line at a time.
+    // ↑ and ↓ among thumbnails: a line at a time, or a track.
     function moveLine(direction, extend) {
         const at = indexOfSelection();
         const index = viewOf(at)?.neighbour(at, direction) ?? -1;
@@ -376,18 +389,17 @@ Item {
             root.app.selectAll();
         else if (alt && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
             root.app.shift(event.key === Qt.Key_Up ? -1 : 1);
-        else if (sheeted && row?.group && row.open === (event.key === Qt.Key_Left)
+        else if (sheeted && !shift && row?.group && row.open === (event.key === Qt.Key_Left)
                 && (event.key === Qt.Key_Left || event.key === Qt.Key_Right))
             root.app.toggle(row);
-        else if (sheeted && (event.key === Qt.Key_Left || event.key === Qt.Key_Right))
+        else if (overview && (event.key === Qt.Key_Left || event.key === Qt.Key_Right))
             root.moveCursor(event.key === Qt.Key_Left ? -1 : 1, shift);
-        else if (sheeted && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
+        else if (overview && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
             root.moveLine(event.key === Qt.Key_Up ? -1 : 1, shift);
         else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
             root.moveCursor(event.key === Qt.Key_Up ? -1 : 1, shift);
         else if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && row) {
-            if (row.expandable && !(columnar && row.kind === "document" && !row.local)
-                        && row.open === (event.key === Qt.Key_Left))
+            if (row.expandable && row.open === (event.key === Qt.Key_Left))
                 root.app.toggle(row);
             else if (!row.expandable && row.slide)
                 root.app.browse(event.key === Qt.Key_Left ? -1 : 1);
@@ -487,11 +499,11 @@ Item {
         dragCancelled();
     }
 
-    // The view under the pointer. The single tree takes it wherever it is sideways.
+    // The view under the pointer. The tree and the timeline take it wherever it is sideways.
     function viewUnderPointer() {
         return views().find(view => {
             const at = root.mapToItem(view, pointer.x, pointer.y);
-            return !columnar || at.x >= 0 && at.x < view.width;
+            return !sheeted || at.x >= 0 && at.x < view.width;
         }) ?? null;
     }
 
@@ -533,21 +545,18 @@ Item {
         const dragged = Logic.outermost(source.tree, dragIds);
         if (!dragged.length)
             return;
-        // A run is its slides: before the first of them or after the last.
-        let aim = row.kind === "run" ? row.ids[ratio < 0.5 ? 0 : row.ids.length - 1] : row.id;
-        let node = row.kind === "document" ? data.tree : row.kind === "run" ? Logic.find(data.tree, aim) : row.node;
+        let aim = row.id;
+        let node = row.kind === "document" ? data.tree : row.node;
         let where;
         // Among thumbnails a section is its title slide: a drop goes before the section, or after
         // that slide.
-        if (sheeted && row.kind === "section") {
+        if (overview && row.kind === "section") {
             where = ratio < 0.5 ? "before" : "after";
             if (where === "after") {
                 node = node.children[0];
                 aim = node.id;
             }
-        } else if (row.kind === "run")
-            where = ratio < 0.5 ? "before" : "after";
-        else if (row.kind === "document")
+        } else if (row.kind === "document")
             where = "inside";
         else if (row.kind === "slide")
             where = !part && ratio < 0.5 ? "before" : "after";
@@ -582,7 +591,7 @@ Item {
             lineBelow = true;
         } else {
             // A thumbnail takes the line on its side; a block, after it, under its last slide.
-            lineIndex = where === "before" || sheeted && !row.group ? index : lastUnder(index);
+            lineIndex = where === "before" || overview && !row.group ? index : lastUnder(index);
             lineDepth = where === "inside" ? row.depth + 1 : row.depth;
             lineBelow = where !== "before";
         }
@@ -637,22 +646,18 @@ Item {
         repeat: true
         running: root.dragging
         onTriggered: {
-            const edge = 40;
             let moved = false;
-            if (root.columnar) {
+            if (root.sheeted) {
                 const x = root.pointer.x;
-                const sideways = x < edge ? -14 : x > board.width - edge ? 14 : 0;
+                const sideways = x < 40 ? -14 : x > board.width - 40 ? 14 : 0;
                 const before = board.contentX;
                 board.contentX = Math.max(0, Math.min(board.contentWidth - board.width, before + sideways));
                 moved = board.contentX !== before;
             }
             const view = root.viewUnderPointer();
             if (view) {
-                const y = root.mapToItem(view, root.pointer.x, root.pointer.y).y - view.headerHeight;
-                const step = y < edge ? -14 : y > view.view.height - edge ? 14 : 0;
-                // Over the header of a column nothing scrolls: the drop is on the document.
-                if (step && !(root.columnar && y < 0))
-                    moved = view.scrollBy(step) || moved;
+                const at = root.mapToItem(view, root.pointer.x, root.pointer.y);
+                moved = view.edgeScroll(at.x, at.y) || moved;
             }
             if (moved)
                 root.updateDrop();
@@ -677,7 +682,7 @@ Item {
         color: Shared.Config.surfaceHeader
         ViewControl {
             id: modeControl
-            visible: root.columnar
+            visible: root.overview
             anchors.left: parent.left
             anchors.leftMargin: Shared.Config.compactSpacing
             anchors.verticalCenter: parent.verticalCenter
@@ -686,26 +691,60 @@ Item {
         }
         Shared.PanelHeader {
             objectName: "structureHeader"
-            anchors.left: root.columnar ? modeControl.right : parent.left
+            anchors.left: root.overview ? modeControl.right : parent.left
             anchors.right: parent.right
             anchors.margins: Shared.Config.compactSpacing
-            anchors.leftMargin: root.columnar ? Shared.Config.controlSpacing : 0
+            anchors.leftMargin: root.overview ? Shared.Config.controlSpacing : 0
             // On the line of the other headers, under the same margin.
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 0
             height: Shared.Config.tabHeight
-            title: root.columnar ? "Overview" : "Structure"
+            title: root.overview ? "Overview" : "Structure"
             glyph: ""
             actions: [
+                // The scale of the timeline, also with Ctrl and the wheel.
+                Shared.ThinSlider {
+                    objectName: "timelineZoom"
+                    visible: root.timelined
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 110
+                    accent: Shared.Config.accent
+                    handleShown: true
+                    from: Math.log(3)
+                    to: Math.log(240)
+                    stepSize: 0
+                    value: Math.log(root.app.timelineZoom)
+                    Accessible.name: "Zoom"
+                    onMoved: timeline.item?.zoomTo(Math.exp(value))
+                },
                 Shared.PopupActionButton {
+                    objectName: "timelineFit"
+                    visible: root.timelined
+                    compact: true
+                    quiet: true
+                    glyph: "󰡏"
+                    tooltip: "Show the longest presentation whole"
+                    onClicked: timeline.item?.fit()
+                },
+                Shared.PopupActionButton {
+                    objectName: "foldAll"
                     compact: true
                     quiet: true
                     glyph: root.folded ? "\ueb95" : "\ueac5"
                     tooltip: root.folded ? "Unfold all" : "Fold all"
-                    visible: !root.sheeted
-                    enabled: root.planning || root.branches.length > 0
-                    onClicked: root.planning ? root.app.openAll(root.folded)
+                    visible: !root.timelined
+                    enabled: root.sheeted ? root.blockKeys.length > 0 : root.branches.length > 0
+                    onClicked: root.sheeted ? root.app.closeGroups(root.blockKeys, !root.folded)
                         : root.app.foldAll(root.branches, !root.folded)
+                },
+                Loader {
+                    active: root.overview
+                    visible: active
+                    sourceComponent: PresentationFilter {
+                        objectName: "presentationFilter"
+                        backend: root.backend
+                        app: root.app
+                    }
                 }
             ]
         }
@@ -716,11 +755,23 @@ Item {
         objectName: "tree"
         anchors.fill: parent
         anchors.topMargin: header.height
-        visible: !root.columnar
+        visible: !root.overview
         pane: root
-        // Empty in Overview: hidden, its name field would still take the keyboard from the column's.
-        count: root.columnar ? 0 : root.rows.length
+        // Empty in Overview: hidden, its name field would still take the keyboard.
+        count: root.overview ? 0 : root.rows.length
         thumbWidth: root.thumbWidth
+    }
+
+    Loader {
+        id: timeline
+        anchors.fill: parent
+        anchors.topMargin: header.height
+        active: root.timelined
+        visible: active
+        sourceComponent: Timeline {
+            objectName: "timeline"
+            pane: root
+        }
     }
 
     // Under the columns, for what their rows leave: the strip of a scroll bar, a separator.
@@ -735,7 +786,7 @@ Item {
         id: board
         anchors.fill: parent
         anchors.topMargin: header.height
-        visible: root.columnar
+        visible: root.sheeted
         clip: true
         contentWidth: root.columns.length * root.columnWidth
         contentHeight: height
@@ -754,7 +805,7 @@ Item {
             Repeater {
                 id: repeater
                 // A count, so that the columns and their scroll outlive a rebuild of the rows.
-                model: root.columnar ? root.columns.length : 0
+                model: root.sheeted ? root.columns.length : 0
                 delegate: Item {
                     id: column
                     required property int index
@@ -768,25 +819,7 @@ Item {
                         anchors.fill: parent
                         anchors.rightMargin: Shared.Config.borderWidth
                         anchors.bottomMargin: sideways.policy === ScrollBar.AlwaysOn ? sideways.height : 0
-                        sourceComponent: root.sheeted ? sheetColumn : treeColumn
-                    }
-                    Component {
-                        id: treeColumn
-                        StructureTree {
-                            objectName: "column"
-                            pane: root
-                            head: column.span.head
-                            first: column.span.head + 1
-                            count: column.span.count
-                            lifted: 2           // the course and the document
-                            thumbWidth: root.thumbWidth
-                            onScreen: column.x + column.width > board.contentX
-                                && column.x < board.contentX + board.width
-                        }
-                    }
-                    Component {
-                        id: sheetColumn
-                        ContactSheet {
+                        sourceComponent: ContactSheet {
                             objectName: "sheet"
                             pane: root
                             head: column.span.head
@@ -809,9 +842,9 @@ Item {
 
     Shared.Caption {
         objectName: "nothingShown"
-        visible: root.columnar && root.app.presentations.length > 0 && root.app.displayed.length === 0
+        visible: root.overview && root.app.presentations.length > 0 && root.app.displayed.length === 0
         anchors.centerIn: parent
-        text: "No presentation shown: choose some in Project"
+        text: "No presentation shown: choose some under Presentations"
         color: Shared.Config.textMuted
     }
 

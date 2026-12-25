@@ -195,16 +195,15 @@ function stats(presentation, trees) {
     return data.stats;
 }
 
-// The sums over a project; `largest` is what its biggest presentation shows.
+// The sums over a project.
 function totals(presentations, trees) {
-    const result = {presentations: presentations.length, visible: 0, hidden: 0, largest: 0};
+    const result = {presentations: presentations.length, visible: 0, hidden: 0};
     for (const presentation of presentations) {
         const found = stats(presentation, trees);
         if (!found)
             continue;
         result.visible += found.visible;
         result.hidden += found.hidden;
-        result.largest = Math.max(result.largest, found.visible);
     }
     return result;
 }
@@ -216,12 +215,6 @@ function plural(number, one, many) {
 // A bare number of slides counts those shown; hidden ones are always named.
 function slidesText(visible, hidden) {
     return hidden ? visible + " visible · " + hidden + " hidden" : plural(visible, "slide");
-}
-
-// The indicator at the end of a row.
-function rowCount(row) {
-    const hidden = row?.hidden ? row.hidden + " hidden" : "";
-    return row?.count === undefined ? hidden : row.count + (hidden ? " · " + hidden : "");
 }
 
 // The rows of the Overview: those of the tree, one run per presentation. Each run starts with the
@@ -236,84 +229,21 @@ function overview(course, presentations, trees, expanded) {
         Object.assign(run[0], {expandable: false, column: true, heading: run[0].title,
             detail: presentation.label, slides: found?.visible ?? null, hiddenSlides: found?.hidden ?? 0,
             quizzes: found?.quizzes ?? 0});
-        const data = trees[presentation.path];
         for (const row of run) {
-            if (row.kind === "section" || row.kind === "block")
+            if (row.kind === "block")
                 Object.assign(row, counts(row.node));
-            else if (row.kind === "cover") {
-                const hidden = !data.hasTitle && data.tree.children[0].hidden ? 1 : 0;
-                Object.assign(row, {count: 1 - hidden, hidden});
-            }
         }
         rows.push(...run);
     }
     return rows;
 }
 
-// The three ways Overview shows the presentations.
-const MODES = ["structure", "blocks", "thumbnails"];
+// The two ways Overview shows the presentations.
+const MODES = ["timeline", "sheet"];
 
-// The rows of the Blocks mode: the blocks of each presentation with what they count, and what lies
-// outside them - cover, sections, and loose slides in a row gathered in one "run" row. Each is closed
-// unless `opened` holds its key; a null `opened` opens them all. A block row carries its rank among
-// the blocks of its presentation, which the rows inside it share.
-function plan(course, presentations, trees, opened) {
-    const rows = [];
-    const isOpen = key => opened === null || opened[key] === true;
-    for (const presentation of presentations) {
-        const run = overview(course, [presentation], trees, {});
-        const quizzes = run[0].quizzes;
-        run[0].summary = quizzes ? plural(quizzes, "quiz", "quizzes") : "";
-        rows.push(run[0]);
-        let closed = -1;        // the depth under which rows are left out
-        let blocks = 0;
-        const around = [];      // the blocks being listed: {depth, tint}
-        for (let i = 1; i < run.length; ++i) {
-            const row = run[i];
-            while (around.length && row.depth <= around[around.length - 1].depth)
-                around.pop();
-            // Counted whether shown or not, so that a block keeps its colour.
-            const tint = row.kind === "block" ? blocks++ : around[around.length - 1]?.tint;
-            if (row.kind === "block")
-                around.push({depth: row.depth, tint});
-            if (closed >= 0 && row.depth > closed)
-                continue;
-            closed = -1;
-            row.tint = tint;
-            let end = i;
-            while (row.depth === 2 && row.kind === "slide" && run[end + 1]?.depth === 2
-                    && run[end + 1].kind === "slide")
-                end++;
-            if (end > i) {
-                const slides = run.slice(i, end + 1);
-                const key = presentation.path + "/run/" + row.key;
-                const open = isOpen(key);
-                const last = slides[slides.length - 1].last;
-                rows.push({key, doc: row.doc, id: "run:" + row.id, kind: "run", ids: slides.map(item => item.id),
-                    hidden: slides.filter(item => item.node.hidden).length,
-                    title: slides.length + " slides", depth: 2, guides: row.guides, last, local: true,
-                    expandable: true, open, node: null, slide: null});
-                if (open)
-                    slides.forEach((item, at) => rows.push(Object.assign({}, item, {depth: 3,
-                        guides: row.guides.concat([!last]), last: at === slides.length - 1})));
-                i = end;
-                continue;
-            }
-            if (["cover", "section", "block"].includes(row.kind)) {
-                const open = row.expandable && isOpen(row.key);
-                rows.push(Object.assign(row, {local: true, open}));
-                if (!open)
-                    closed = row.depth;
-            } else {
-                rows.push(row);
-            }
-        }
-    }
-    return rows;
-}
-
-// The rows of the Thumbnails mode: each presentation and, after it, its slides in source order, those
-// of a block under the row of that block, open unless `closed` holds its key. A slide opening a section
+// The rows of the Overview, in Timeline as in Contact Sheet: each presentation and, after it, its
+// slides in source order, those of a block under the row of that block, open unless `closed` holds
+// its key. A slide opening a section
 // is the row of that section, as in the tree. `within` is the innermost block of a row, `blocks` the
 // keys of all those around it.
 function sheet(course, presentations, trees, closed) {
@@ -321,6 +251,8 @@ function sheet(course, presentations, trees, closed) {
     for (const presentation of presentations) {
         // Whatever is folded in the tree, every slide is there.
         const run = overview(course, [presentation], trees, {[presentation.path]: true});
+        const quizzes = run[0].quizzes;
+        run[0].summary = quizzes ? plural(quizzes, "quiz", "quizzes") : "";
         rows.push(run[0]);
         const around = [];      // the blocks being listed: {depth, key, tint, open}
         let blocks = 0;
@@ -334,7 +266,7 @@ function sheet(course, presentations, trees, closed) {
             if (row.kind === "block") {
                 const open = closed[row.key] !== true;
                 if (shown)
-                    rows.push(Object.assign(row, {group: true, local: true, expandable: true, open}));
+                    rows.push(Object.assign(row, {group: true, expandable: true, open}));
                 around.push({depth: row.depth, key: row.key, tint, open});
             } else if (shown && row.slide && !["cover", "part"].includes(row.kind)) {
                 rows.push(row);
@@ -342,26 +274,6 @@ function sheet(course, presentations, trees, closed) {
         }
     }
     return rows;
-}
-
-// The keys to open in the Blocks mode so that these nodes of a presentation show.
-function revealing(course, presentation, trees, ids) {
-    const rows = plan(course, [presentation], trees, null);
-    const keys = [];
-    for (const id of ids) {
-        let at = rows.findIndex(row => row.kind !== "run" && (row.id === id || row.kind === "cover" && row.target === id));
-        if (at < 0)
-            continue;
-        let depth = rows[at].depth;
-        while (--at >= 0) {
-            if (rows[at].depth < depth) {
-                depth = rows[at].depth;
-                if (rows[at].local)
-                    keys.push(rows[at].key);
-            }
-        }
-    }
-    return keys;
 }
 
 // What each presentation is called in a selector: its title without the name of the project, which is

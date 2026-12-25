@@ -18,6 +18,7 @@ ColumnLayout {
     property var exact: null        // capture with a chosen number of fragments
     property bool open: true
     property bool maximized: false
+    property string detail: ""      // which slide of which presentation, where the panes around do not say
     signal toggled()
     signal maximizeRequested()
     readonly property var images: slide ? backend.thumbs[slide.doc]?.[slide.hash] ?? [] : []
@@ -110,6 +111,7 @@ ColumnLayout {
         Layout.fillWidth: true
         above: Shared.Config.compactSpacing
         title: "Slide"
+        detail: root.detail
         open: root.open
         onToggled: root.toggled()
         actions: [

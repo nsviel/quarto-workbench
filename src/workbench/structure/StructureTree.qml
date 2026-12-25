@@ -5,45 +5,42 @@ import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
 
-// One scrolling run of the rows of a StructurePane: all of them, or one presentation of the Overview
-// under its header. The pane keeps the model, the selection, the drag and the rename.
+// The tree of Editor mode: the rows of a StructurePane in one scrolling run. The pane keeps the
+// model, the selection, the drag and the rename.
 Item {
     id: root
 
     required property var pane
-    property int first: 0           // the first row of the pane shown here
     property int count: 0
-    property int lifted: 0          // levels of the tree left out on the left
-    property int head: -1           // the row shown as the header, if any
     property int thumbWidth: 128    // 0: titles alone
-    property bool onScreen: true    // a column scrolled out of the board loads no picture
+    // What the pane asks of any of its views; this one holds every row and has no header.
+    readonly property int first: 0
+    readonly property int head: -1
+    readonly property bool onScreen: true
+    readonly property int headerHeight: 0
     readonly property var app: pane.app
-    readonly property var headRow: pane.rows[head] ?? null
     readonly property alias view: list
-    readonly property int headerHeight: header.height
 
     function depthOf(row) {
-        return Math.max(0, (row?.depth ?? 0) - lifted);
+        return row?.depth ?? 0;
     }
 
-    // Whether a row shows its slide. In Overview the headers of sections stay compact.
+    // Whether a row shows its slide.
     function illustrates(row) {
-        return thumbWidth > 0 && !!row?.slide && row.kind !== "document" && !(pane.columnar && row.kind === "section");
+        return thumbWidth > 0 && !!row?.slide && row.kind !== "document";
     }
 
     // What a row writes as its title. The structure shows authored titles alone; the label made up
     // for the others stays what the row is known by.
     function shownTitle(row) {
-        return !pane.planning && ["slide", "section"].includes(row?.kind) && row.node ? Logic.authored(row.node)
+        return ["slide", "section"].includes(row?.kind) && row.node ? Logic.authored(row.node)
             : row?.title ?? "";
     }
 
     // The row of the pane at this height of the tree, or -1.
     function indexAt(y) {
-        if (y < headerHeight)
-            return y >= 0 ? head : -1;
-        const index = list.indexAt(10, y - list.y + list.contentY);
-        return index >= 0 && index < count ? first + index : -1;
+        const index = y < 0 ? -1 : list.indexAt(10, y + list.contentY);
+        return index >= 0 && index < count ? index : -1;
     }
 
     // What a drop at this point aims at: a row and how far down it, or null. The room under the
@@ -51,17 +48,16 @@ Item {
     function aim(x, y, dragDoc) {
         const index = indexAt(y);
         if (index < 0) {
-            if (y < headerHeight || y > height)
+            if (y < 0 || y > height)
                 return null;
-            return {index: headRow ? head : pane.rows.findIndex(row => row.kind === "document" && row.doc === dragDoc),
-                ratio: 0.5};
+            return {index: pane.rows.findIndex(row => row.kind === "document" && row.doc === dragDoc), ratio: 0.5};
         }
         const item = itemAt(index);
         return item ? {index, ratio: mapToItem(item, 0, y).y / item.height} : null;
     }
 
     function itemAt(index) {
-        return index === head ? header : list.itemAtIndex(index - first);
+        return list.itemAtIndex(index);
     }
 
     // The first and last rows of the pane on screen, null before the list is laid out.
@@ -71,12 +67,12 @@ Item {
         const at = y => list.indexAt(10, list.contentY + y);
         const top = at(1);
         const bottom = at(list.height - 1);
-        return {first: first + Math.max(0, top), last: first + (bottom < 0 ? count - 1 : bottom)};
+        return {first: Math.max(0, top), last: bottom < 0 ? count - 1 : bottom};
     }
 
     function show(index) {
-        if (index >= first && index < first + count)
-            list.positionViewAtIndex(index - first, ListView.Contain);
+        if (index >= 0 && index < count)
+            list.positionViewAtIndex(index, ListView.Contain);
     }
 
     // Kept across a rebuild of the rows.
@@ -95,24 +91,20 @@ Item {
         return list.contentY !== before;
     }
 
-    // The list is not interactive, a drag moves rows: the wheel is applied here.
-    function wheel(event) {
-        if (!pane.scrollColumns(event))
-            scrollBy(-(event.pixelDelta.y || event.angleDelta.y * 0.65));
+    // While dragging near an edge.
+    function edgeScroll(x, y) {
+        const step = y < 40 ? -14 : y > list.height - 40 ? 14 : 0;
+        return step ? scrollBy(step) : false;
     }
 
-    ColumnHeader {
-        id: header
-        width: parent.width
-        pane: root.pane
-        head: root.head
-        keyboard: list
+    // The list is not interactive, a drag moves rows: the wheel is applied here.
+    function wheel(event) {
+        scrollBy(-(event.pixelDelta.y || event.angleDelta.y * 0.65));
     }
 
     ListView {
         id: list
         anchors.fill: parent
-        anchors.topMargin: root.headerHeight
         clip: true
         model: root.count
         boundsBehavior: Flickable.StopAtBounds
@@ -131,7 +123,7 @@ Item {
         delegate: Item {
             id: line
             required property int index
-            readonly property int at: root.first + index     // in the rows of the pane
+            readonly property int at: index                  // in the rows of the pane
             readonly property var row: root.pane.rows[at] ?? null
             readonly property int depth: root.depthOf(row)
             readonly property bool illustrated: root.illustrates(row)
@@ -141,55 +133,28 @@ Item {
             readonly property var images: row?.kind === "part" ? allImages.slice(row.part, row.part + 1)
                 : allImages
             readonly property bool selected: root.pane.isSelected(row)
-            // A closed row of a summary holding what is selected.
-            readonly property bool holding: !selected && root.pane.planning && !!row?.local && !row.open
-                && row.doc === root.app.doc && (row.kind === "run" ? row.ids.some(id => root.app.selection.includes(id))
-                    : !!row.node && root.app.selection.some(id => Logic.find(row.node, id)))
             // Carried along by a selected section or block.
             readonly property bool covered: !selected && !!row && row.doc === root.app.doc
                 && root.pane.covered[row.id] === true
             readonly property bool cut: !!row && row.doc === root.app.clipboard?.doc
-                && (row.kind === "run" ? row.ids.every(id => root.app.cutIds.includes(id))
-                    : root.app.cutIds.includes(row.id))
-            // A block of the Blocks mode: an area of its colour holding its title and description.
-            readonly property bool card: root.pane.planning && row?.kind === "block"
-            readonly property color tint: root.pane.planning && row?.tint !== undefined
-                ? root.pane.tints[row.tint % root.pane.tints.length] : "transparent"
-            readonly property int titleHeight: card ? 26 : height
+                && root.app.cutIds.includes(row.id)
             readonly property bool target: root.pane.dragging && root.pane.dropIndex === at
                 && !root.pane.dropProblem
             readonly property bool insertion: root.pane.dragging && root.pane.lineIndex === at
                 && !root.pane.dropProblem
             width: list.width
-            height: card ? 26 + about.implicitHeight + 14
-                : illustrated ? Math.round(root.thumbWidth * 9 / 16) + 6 : 26
-
-            Rectangle {
-                objectName: "blockArea"
-                visible: line.tint.a > 0
-                x: line.card ? 2 + line.depth * root.pane.indent : 2
-                y: line.card ? 3 : 0
-                width: line.width - x - 4
-                height: line.height - y
-                color: Qt.alpha(line.tint, line.card ? 0.14 : 0.05)
-                Rectangle {
-                    width: 3
-                    height: parent.height
-                    color: line.tint
-                    opacity: line.card ? 1 : 0.5
-                }
-            }
+            height: illustrated ? Math.round(root.thumbWidth * 9 / 16) + 6 : 26
 
             // The open blocks around a row of the structure, each a lighter area from its header to
             // its last row shown.
             Repeater {
-                model: root.pane.planning ? 0 : line.row?.areas?.length ?? 0
+                model: line.row?.areas?.length ?? 0
                 delegate: Rectangle {
                     required property int index
                     readonly property var area: line.row?.areas?.[index] ?? ({depth: 0})
                     readonly property int round: Shared.Config.secondaryTabRadius
                     objectName: "groupArea"
-                    x: 2 + Math.max(0, area.depth - root.lifted) * root.pane.indent
+                    x: 2 + area.depth * root.pane.indent
                     y: area.top ? 1 : 0
                     width: line.width - x - 4
                     height: line.height - y - (area.bottom ? 1 : 0)
@@ -201,21 +166,18 @@ Item {
                 }
             }
 
-            // What is selected or pointed at: in the structure, a rounded area from the row's indentation.
+            // What is selected or pointed at: a rounded area from the row's indentation.
             Rectangle {
                 objectName: "rowHighlight"
-                readonly property bool rounded: !root.pane.planning
-                x: rounded ? 2 + line.depth * root.pane.indent : 0
-                y: rounded ? 1 : 0
-                width: line.width - x - (rounded ? 4 : 0)
+                x: 2 + line.depth * root.pane.indent
+                y: 1
+                width: line.width - x - 4
                 height: line.height - 2 * y
-                radius: rounded ? Shared.Config.secondaryTabRadius : 0
+                radius: Shared.Config.secondaryTabRadius
                 color: line.selected ? Shared.Config.accentSurface
                     : line.target && root.pane.dropWhere === "inside" ? Shared.Config.buttonHover
-                    : line.covered || line.holding ? Shared.Config.surfaceHover
-                    : root.pane.hoverIndex === line.at
-                        ? (rounded ? Shared.Config.surfaceControl : Shared.Config.surfaceHover) : "transparent"
-                opacity: line.card ? 0.55 : 1
+                    : line.covered ? Shared.Config.surfaceHover
+                    : root.pane.hoverIndex === line.at ? Shared.Config.surfaceControl : "transparent"
             }
 
             // Connection lines of the Unix tree command.
@@ -223,7 +185,7 @@ Item {
                 model: Math.max(0, line.depth - 1)
                 delegate: Rectangle {
                     required property int index
-                    visible: line.row?.guides[index + root.lifted] === true
+                    visible: line.row?.guides[index] === true
                     x: 10 + index * root.pane.indent
                     width: 1
                     height: line.height
@@ -234,13 +196,13 @@ Item {
                 visible: line.depth > 0
                 x: 10 + (line.depth - 1) * root.pane.indent
                 width: 1
-                height: line.row?.last ? line.titleHeight / 2 : line.height
+                height: line.row?.last ? line.height / 2 : line.height
                 color: root.pane.guide
             }
             Rectangle {
                 visible: line.depth > 0
                 x: 10 + (line.depth - 1) * root.pane.indent
-                y: Math.round(line.titleHeight / 2)
+                y: Math.round(line.height / 2)
                 width: root.pane.indent - 8
                 height: 1
                 color: root.pane.guide
@@ -250,7 +212,7 @@ Item {
                 id: fold
                 x: 4 + line.depth * root.pane.indent
                 width: 14
-                height: line.titleHeight
+                height: line.height
                 text: line.row?.expandable ? (line.row.open ? "▼" : "▶") : ""
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
@@ -263,10 +225,9 @@ Item {
                 visible: root.pane.renamingIndex !== line.at
                 anchors.left: fold.right
                 anchors.leftMargin: 3
-                height: line.titleHeight
+                height: line.height
                 width: Math.max(0, Math.min(implicitWidth,
-                    line.width - x - (line.illustrated ? root.thumbWidth + 34 : 8)
-                        - (total.visible ? total.implicitWidth + 24 : 0)))
+                    line.width - x - (line.illustrated ? root.thumbWidth + 34 : 8)))
                 text: root.shownTitle(line.row)
                 color: ["block", "cover"].includes(line.row?.kind) ? Shared.Config.structureBlock
                     : line.row?.untitled || line.row?.kind === "part" ? Shared.Config.textSecondary : Shared.Config.textPrimary
@@ -281,7 +242,7 @@ Item {
             Shared.Caption {
                 id: number
                 objectName: "rowNumber"
-                visible: !root.pane.planning && line.row?.number !== undefined
+                visible: line.row?.number !== undefined
                     && root.pane.renamingIndex !== line.at
                 x: !line.illustrated && name.text !== "" ? name.x + name.width + 8 : name.x
                 y: line.illustrated && name.text !== "" ? Math.round(line.height / 2) + 9
@@ -292,39 +253,13 @@ Item {
                 opacity: line.cut ? 0.45 : 1
             }
 
-            Shared.Caption {
-                id: total
-                objectName: "rowCount"
-                visible: text !== ""
-                anchors.right: line.illustrated ? preview.left : parent.right
-                anchors.rightMargin: 12
-                height: line.titleHeight
-                text: Logic.rowCount(line.row)
-                color: Shared.Config.textMuted
-                font.pixelSize: Shared.Config.popupFontMini
-            }
-
-            Shared.Caption {
-                id: about
-                objectName: "blockDescription"
-                visible: line.card
-                x: name.x
-                y: 28
-                width: Math.max(0, line.width - x - 14)
-                text: !line.card ? "" : line.row.node.description || "Double-click to describe"
-                wrapMode: Text.Wrap
-                maximumLineCount: 6
-                color: line.card && line.row.node.description ? Shared.Config.textSecondary : Shared.Config.textMuted
-                font.italic: line.card && !line.row.node.description
-            }
-
             // The line joining a title to its thumbnail; an open block does without.
             Rectangle {
                 objectName: "rowJoin"
-                visible: line.illustrated && (root.pane.planning || !line.row?.areas)
+                visible: line.illustrated && !line.row?.areas
                 anchors.left: name.text !== "" ? name.right : number.right
                 anchors.leftMargin: 8
-                anchors.right: total.visible ? total.left : preview.left
+                anchors.right: preview.left
                 anchors.rightMargin: 4
                 y: Math.round(line.height / 2)
                 height: 1
@@ -378,7 +313,7 @@ Item {
             Rectangle {
                 objectName: "insertionLine"
                 visible: line.insertion
-                x: 4 + Math.max(0, root.pane.lineDepth - root.lifted) * root.pane.indent
+                x: 4 + root.pane.lineDepth * root.pane.indent
                 width: parent.width - x - 8
                 y: root.pane.lineBelow ? parent.height - height : 0
                 height: 2
@@ -423,12 +358,6 @@ Item {
                 && x <= left + (shown ? metrics.advanceWidth(shown) : 24);
         }
 
-        Timer {
-            id: rename
-            interval: Qt.styleHints.mouseDoubleClickInterval
-            onTriggered: root.pane.editName()
-        }
-
         FontMetrics {
             id: metrics
             font.family: Shared.Config.fontFamily
@@ -445,12 +374,6 @@ Item {
                 mouseArea.pressedRow = null;
                 mouseArea.deferred = false;
             }
-        }
-
-        // Whether this point is on the description of a block, under its title.
-        function onDescription(y) {
-            const item = root.itemAt(indexAt(y));
-            return !!item?.card && mapToItem(item, 0, y).y > item.titleHeight;
         }
 
         onPressed: mouse => {
@@ -482,7 +405,7 @@ Item {
                 // Pressing inside a selection may start dragging all of it.
                 deferred = true;
                 // A click on the name of the only selected row renames it.
-                onName = root.app.selection.length === 1 && overName(row, mouse.x) && !onDescription(mouse.y);
+                onName = root.app.selection.length === 1 && overName(row, mouse.x);
             } else {
                 root.app.select(row, "single", root.pane.rows);
             }
@@ -505,9 +428,7 @@ Item {
                 root.pane.drop(!!(mouse.modifiers & Qt.ControlModifier));
             else if (deferred && pressedRow) {
                 root.app.select(pressedRow, toggling ? "toggle" : "single", root.pane.rows);
-                if (onName && root.pane.columnar)
-                    rename.restart();       // unless this click is the first of two
-                else if (onName)
+                if (onName)
                     root.pane.editName();
             }
             pressedRow = null;
@@ -517,17 +438,10 @@ Item {
         onWheel: wheel => root.wheel(wheel)
         onDoubleClicked: mouse => {
             const row = rowAt(mouse.y);
-            // In the tree a double click on a name is left to the renaming its first click began; in
-            // Overview it opens the slide, and that renaming is called off.
-            if (mouse.button !== Qt.LeftButton || !row || onFold(row, mouse.x)
-                    || !root.pane.columnar && overName(row, mouse.x))
+            // A double click on a name is left to the renaming its first click began.
+            if (mouse.button !== Qt.LeftButton || !row || onFold(row, mouse.x) || overName(row, mouse.x))
                 return;
-            rename.stop();
             deferred = false;
-            if (onDescription(mouse.y)) {
-                root.app.describeBlock(row.doc, row.id);
-                return;
-            }
             // A slide is opened by its arrow: a double click on it goes to its source, as on any slide.
             if (row.expandable && row.kind !== "slide")
                 root.app.toggle(row);
@@ -541,12 +455,12 @@ Item {
         id: nameField
         objectName: "rowName"
         readonly property var row: root.pane.rows[root.pane.renamingIndex] ?? null
-        readonly property int local: root.pane.renamingIndex - root.first
+        readonly property int local: root.pane.renamingIndex
         readonly property Item line: local >= 0 && local < root.count && list.contentHeight > 0
             ? list.itemAtIndex(local) : null
         visible: line !== null
         x: 4 + root.depthOf(row) * root.pane.indent + 17 - leftPadding
-        y: line ? list.y + line.y - list.contentY + (line.titleHeight - height) / 2 : 0
+        y: line ? line.y - list.contentY + (line.height - height) / 2 : 0
         width: list.width - x - (root.illustrates(row) ? root.thumbWidth + 20 : 8)
         subject: line && root.pane.renaming ? root.app.nameSubject(root.pane.renaming.doc, root.pane.renaming.id) : null
         onRenamed: (subject, value) => root.app.renameNode(subject, value)

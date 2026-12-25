@@ -465,11 +465,12 @@ def main_scenario(session, shots=None):
     session.call("mark")
     press("Overview (Ctrl+Shift+O)")
     shown = session.state()["layout"]
-    assert shown["overview"] and not shown["editor"] and not shown["preview"], shown
-    assert shown["resources"] and json.loads(session.call("widths"))["tree"] == edit_widths["tree"], shown
+    assert shown["overview"] and not shown["editor"] and shown["preview"], shown
+    assert shown["resources"] and not json.loads(session.call("widths"))["tree"], shown
     shot("5-overview")
     assert centred() == switch, "the switch stays where it is in both modes"
     assert press("Editor")[0] == edit_widths
+    press("Editor")
     for side in ("Structure", "Tools"):
         assert press(side)[0] != edit_widths
         shot("5-without-" + side.lower())
@@ -526,7 +527,7 @@ def main_scenario(session, shots=None):
         elif expected == "sides":
             widths = json.loads(session.call("widths"))
             assert not widths["tree"] and not widths["tools"], widths
-            assert state["layout"]["overview"] == widths["window"], (state["layout"], widths)
+            assert state["layout"]["overview"] == widths["window"] - 8, (state["layout"], widths)
         else:
             layout = state["layout"]
             assert abs(layout["resources"] - state["dock"]["height"]) <= 12, (layout, state["dock"])
@@ -2224,7 +2225,7 @@ def folding_scenario(session, shots=None):
 
 
 def columns_scenario(session):
-    """Overview: one column per presentation, scrolled and dragged across with the pointer."""
+    """Contact Sheet: one column per presentation, scrolled and dragged across with the pointer."""
     def columns():
         return json.loads(session.call("columns"))
 
@@ -2255,7 +2256,8 @@ def columns_scenario(session):
     session.call("set", "structureOpen", "false")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
-    session.call("mode", "structure")
+    session.call("set", "overviewPreviewOpen", "false")    # the columns over the whole height
+    session.call("mode", "sheet")
     until(lambda s, c: len(c["views"]) == 7, "one column per presentation")
     # A long name on the left, then a narrow window: the switch keeps to the middle.
     for width in (1500, 720):
@@ -2283,7 +2285,7 @@ def columns_scenario(session):
     assert [view["detail"] for view in board["views"]][-2:] == ["CM/CM6/a.qmd", "CM/CM6/b.qmd"], board
     assert [view["slides"] for view in board["views"]][1:] == [1, 40, 1, 1, 1, 2], board
     assert [view["active"] for view in board["views"]] == [True] + [False] * 6, board
-    assert column("CM6 · b")["rows"] == ["Cover", "Tau", "Hidden", "Upsilon"], board
+    assert column("CM6 · b")["rows"] == ["Tau", "Hidden", "Upsilon"], board
     # Folded documents show their slides too.
     assert "Delta" in column(second)["rows"] and "Welcome" in column(first)["rows"], board
 
@@ -2327,17 +2329,18 @@ def columns_scenario(session):
         session.wait(lambda s: session.first.read_text() == original
                      and "## Alpha" not in session.second.read_text(), "undo of the drop")
 
-    # The header button folds the branches of every document, then unfolds them.
+    # The header button folds the blocks of every presentation, then unfolds them.
     assert session.call("click", "Fold all").strip() == "true", "fold button"
-    until(lambda s, c: "Welcome" not in column(first)["rows"], "all folded")
-    assert "Cover" in column(first)["rows"] and len(columns()["views"]) == 7, columns()
+    until(lambda s, c: "Alpha" not in column(first)["rows"], "all folded")
+    assert "Intro" in column(first)["rows"] and len(columns()["views"]) == 7, columns()
     assert session.call("click", "Unfold all").strip() == "true", "unfold button"
-    until(lambda s, c: "Welcome" in column(first)["rows"], "all unfolded")
+    until(lambda s, c: "Alpha" in column(first)["rows"], "all unfolded")
 
-    # The project panel on the left: every presentation.
+    # The presentations of Overview: every one of the project.
     assert {path: path.read_bytes() for path in sources} == sources, "the edits above are all undone"
     session.call("set", "structureOpen", "true")
     session.settle()
+    assert not json.loads(session.call("widths"))["tree"], "no left column in Overview"
     session.stable(columns)
 
     def project():
@@ -2357,9 +2360,9 @@ def columns_scenario(session):
     until(lambda s, c: c["board"] == 0, "scrolled away")
     assert session.call("chooseEntry", "CM5").strip() == "true"
     until(lambda s, c: c["board"] > 0, "shown again")
-    # The cursor goes from one column to the next, through the header of the latter.
+    # The cursor goes from one column to the next.
     session.call("walk", "1")
-    session.wait(lambda s: s["doc"] == str(several / "a.qmd") and s["primary"] == "doc", "next column")
+    session.wait(lambda s: s["doc"] == str(several / "a.qmd") and s["primary"] == "s1", "next column")
     session.call("walk", "-1")
     session.wait(lambda s: s["editor"].startswith("## CM5 only"), "and back")
     assert session.call("chooseEntry", "CM6 · b").strip() == "true"
@@ -2403,7 +2406,7 @@ def columns_scenario(session):
     session.settle()
     session.stable(columns)
     widths = json.loads(session.call("widths"))
-    assert widths["tree"] >= 200 and widths["tools"] >= 212 and columns()["width"] >= 280, (widths, columns())
+    assert not widths["tree"] and widths["tools"] >= 212 and columns()["width"] >= 280, (widths, columns())
     assert {path: path.read_bytes() for path in sources} == sources, "navigating changed a source"
 
 
@@ -2456,10 +2459,11 @@ yes
 
 CTRL, SHIFT, ALT = 0x04000000, 0x02000000, 0x08000000
 ESCAPE, DELETE, UP, DOWN, CONTROL_KEY = 0x01000000, 0x01000007, 0x01000013, 0x01000015, 0x01000021
+LEFT, RIGHT = 0x01000012, 0x01000014
 
 
 def structure_scenario(session):
-    """Sections, clipboard, ranges and drag and drop in Overview: exact sources, one undo step each."""
+    """Sections, clipboard, ranges and drag and drop in the Contact Sheet: exact sources, one undo step each."""
     course = session.course
     deck = session.first
     deck.write_text(STRUCTURED)
@@ -2470,7 +2474,8 @@ def structure_scenario(session):
     session.wait(lambda s: s["render"] == "ok", "course open")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
-    session.call("mode", "structure")
+    session.call("set", "overviewPreviewOpen", "false")
+    session.call("mode", "sheet")
 
     def view():
         return json.loads(session.call("structure"))
@@ -2510,11 +2515,10 @@ def structure_scenario(session):
 
     until(lambda v: rows() and "Part three" in rows(), "column")
 
-    # A folded section is copied with everything in it, comment, shortcode and nested divs included.
-    session.call("foldRow", "Deck", "Part one")
-    until(lambda v: "Alpha" not in rows(), "folded")
+    # A section, told by its title slide, is copied with everything in it, comment, shortcode and
+    # nested divs included.
     pick("Part one")
-    assert view()["covered"], "what a folded section carries is known"
+    assert view()["covered"], "what a section carries is known"
     command("C")
     session.until(lambda: "## Beta {#beta}" in session.call("systemClipboard"), "system clipboard", 10)
     assert deck.read_text() == STRUCTURED
@@ -2529,8 +2533,7 @@ def structure_scenario(session):
     written(lambda now: now == text, "redo")
     undone()
 
-    # A cut writes nothing and dims its rows; its paste is one step and the section stays folded.
-    until(lambda v: "Alpha" not in rows(), "still folded")
+    # A cut writes nothing and dims its rows; its paste is one step.
     pick("Part one")
     command("X")
     until(lambda v: v["cut"] and v["cut"][0] == "Part one", "cut rows told")
@@ -2547,18 +2550,16 @@ def structure_scenario(session):
     command("V")
     moved = written(lambda text: order(text).index("Part one") > order(text).index("Epsilon"), "moved")
     assert outline(moved) == outline(STRUCTURED), "a cut and paste neither adds nor loses a line"
-    until(lambda v: "Part one" in rows() and "Alpha" not in rows() and not v["cut"], "folded where it went")
+    until(lambda v: "Part one" in rows() and not v["cut"], "where it went")
     undone()
-    session.call("foldRow", "Deck", "Part one")
-    until(lambda v: "Alpha" in rows(), "unfolded")
 
-    # Shift extends row by row from the anchor, and back.
+    # Shift extends slide by slide from the anchor, and back.
     pick("Alpha")
     for expected in (["Alpha", "Beta"], ["Alpha", "Beta", "Wrap"]):
-        key(DOWN, SHIFT)
+        key(RIGHT, SHIFT)
         until(lambda v: v["selected"] == expected, f"range {expected}")
     assert {"Part two", "Quiz · Question", "Delta"} <= set(view()["covered"]), view()
-    key(UP, SHIFT)
+    key(LEFT, SHIFT)
     until(lambda v: v["selected"] == ["Alpha", "Beta"], "range shrinks")
     key(ESCAPE)
     until(lambda v: v["selected"] == ["Alpha"], "Esc keeps one")
@@ -2596,10 +2597,10 @@ def structure_scenario(session):
         until(lambda v: not v["dragging"], "released")
         assert deck.read_text() == STRUCTURED, "an invalid drop writes nothing"
 
-    # The line is drawn under the whole of what the drop goes after, at the depth it will have.
+    # A section is its title slide: a drop after it goes beside that slide.
     session.call("dragHold", "Deck", "Epsilon", "Deck", "Part one", 0.8)
     now = view()
-    assert now["line"] == ["Beta", True, 1] and now["lines"] == 1 and now["label"].startswith("Move 1 item"), now
+    assert now["line"] == ["Part one", True, 0] and now["lines"] == 1 and now["label"].startswith("Move 1 item"), now
     # Ctrl tells a copy from a move while held; Esc gives the drag up.
     session.call("keyDown", CONTROL_KEY)
     until(lambda v: v["label"] == "Copy 1 item", "copy announced")
@@ -2990,12 +2991,12 @@ exec "{shutil.which('q2')}" "$@"
                 choose(session, "CM2")
             else:
                 session.call("set", "overview", "true")
-                session.call("mode", "structure")
+                session.call("mode", "sheet")
                 session.settle()
                 if leave == "row":
                     session.call("pressRow", "CM2", "Delta", "false")
                 else:
-                    assert session.call("chooseEntry", "CM2").strip() == "true", "project panel"
+                    assert session.call("chooseEntry", "CM2").strip() == "true", "presentation selector"
             state = session.wait(lambda s: any(p[1].startswith("Not saved") for p in s["problems"])
                                  and not s["inFlight"], f"failed save by the {leave}")
             session.quiet(1)
@@ -3106,6 +3107,14 @@ exec "{shutil.which('q2')}" "$@"
                    choose(session, "CM1")), "back, changed outside")
     after(lambda: (session.second.write_text("---\nformat: revealjs\n---\n\n## Delta\n\nd2\n"),
                    session.first.write_text(session.first.read_text() + "\nmore\n")), "outside change of the one shown")
+    # Overview, its modes and the pictures of every presentation: nothing is run for them.
+    session.call("set", "overview", "true")
+    for mode in ("timeline", "sheet", "timeline"):
+        session.call("mode", mode)
+        session.settle()
+    pictured(session)
+    session.quiet(1)
+    session.call("set", "overview", "false")
     assert renders().count("run") == 1, renders()
     session.persisted()
     assert "runs" not in json.loads(session.call("persisted"))
@@ -3344,7 +3353,10 @@ def independent_counts(path):
 def qualify_overview(session, paths):
     """On the real project, in Overview: counts, navigation, a transfer and live discovery."""
     def shown():
-        return json.loads(session.call("indicators"))
+        return dict(json.loads(session.call("indicators")),
+                    project=json.loads(session.call("shownState"))["total"])
+
+    session.call("mode", "sheet")
 
     def counted(extra, what):
         files = [session.course / path for path in paths] + extra
@@ -3352,14 +3364,11 @@ def qualify_overview(session, paths):
         heads = [f"{visible} visible · {hidden} hidden" if hidden else f"{visible} slides"
                  for visible, hidden in counts]
         total = f"{len(files)} presentations · {sum(map(sum, counts))} slides"
-        found = session.until(lambda: (lambda now: now if sorted(c["head"] for c in now["columns"]) == sorted(heads)
-                                       and now["project"] == total else None)(shown()), what, 60, shown)
-        assert not any(column["overlaps"] for column in found["columns"]), (what, found)
-        return found
+        return session.until(lambda: (lambda now: now if sorted(now["heads"]) == sorted(heads)
+                                      and now["project"] == total else None)(shown()), what, 60, shown)
 
     found = counted([], "counts of the real project")
-    print("project: indicators", found["project"], [column["head"] for column in found["columns"]],
-          found["bars"], flush=True)
+    print("project: indicators", found["project"], found["heads"], flush=True)
 
     # A block with pictures goes to another presentation, with its files; undo, redo, undo.
     source, destination = paths[0], paths[1]
@@ -3408,10 +3417,33 @@ def qualify_overview(session, paths):
             session.call("mode", mode)
             session.settle()
             assert session.state()["selection"] == selected, mode
-        session.call("doubleRow", source, node["title"], "false")
+        session.call("doubleRow", source, node["title"])
         session.wait(lambda s: node["title"] in s["editor"] and not zoomed_overview(session), "slide in the editor")
         session.call("set", "overview", "true")
         session.settle()
+
+
+def qualify_timeline(session, paths):
+    """The tracks of the real project: aligned, on one scale, pictured where the scroll stands."""
+    def line():
+        return json.loads(session.call("timelineState"))
+
+    session.call("mode", "timeline")
+    session.until(lambda: len(line()["tracks"]) == len(paths), "a track each", 30)
+    shown = session.stable(line)
+    assert len({track["cells"][0]["x"] for track in shown["tracks"]}) == 1, "tracks start together"
+    assert len({cell["width"] for track in shown["tracks"] for cell in track["cells"]}) == 1, "one scale"
+    session.call("watchGaps")
+    for step in (0.25, 0.5, 0.75):
+        session.call("scrollBoard", 0, step)
+    pictured(session, "pictures of the tracks", 180)
+    session.call("set", "timelineZoom", "6")
+    low = session.stable(line)
+    assert not any(cell["pictured"] for track in low["tracks"] for cell in track["cells"]), "blocks alone"
+    session.call("set", "timelineZoom", "64")
+    session.call("scrollBoard", 0, 0)
+    print(f"project: timeline of {len(paths)} tracks, {[track['count'] for track in shown['tracks']]}; longest "
+          f"gap over scrolls and zooms {float(session.call('longestGap')):.0f} ms", flush=True)
 
 
 def project_scenario(session, project):
@@ -3446,9 +3478,10 @@ def project_scenario(session, project):
 
     active = session.state()["doc"]
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
+    qualify_timeline(session, paths)
     measure_modes(session, "real project")
     start = time.monotonic()
-    session.call("mode", "thumbnails")
+    session.call("mode", "sheet")
     session.until(lambda: json.loads(session.call("pictures"))["ready"] >= 1, "a first picture", 120)
     first_picture = time.monotonic() - start
     shown = pictured(session, timeout=180)
@@ -3463,8 +3496,6 @@ def project_scenario(session, project):
     sheet = json.loads(session.call("sheetLayout"))
     assert sheet["sheets"] == len(paths) and len({cell["y"] for cell in sheet["cells"]}) >= 2, sheet["sheets"]
     print(f"project: {sheet['sheets']} contact sheets of {sheet['columns']} abreast, {sheet['width']:.0f} px", flush=True)
-    session.call("mode", "structure")
-    session.until(lambda: len(json.loads(session.call("columns"))["views"]) == len(labels), "columns", 30)
     views = session.stable(lambda: json.loads(session.call("columns")))["views"]
     assert [view["heading"] for view in views] == labels, views
     assert all(view["slides"] and view["width"] >= 279 for view in views), views
@@ -3664,7 +3695,7 @@ def central_scenario(session):
 
     # Overview: one column each, and a drag between two of them.
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
-    session.call("mode", "structure")
+    session.call("mode", "sheet")
     session.until(lambda: len(json.loads(session.call("columns"))["views"]) == 3, "columns", 20)
     board = json.loads(session.call("columns"))["views"]
     assert [(item["heading"], item["detail"]) for item in board] == [
@@ -3848,8 +3879,10 @@ def discovery_scenario(session):
     listed(*paths, what="five")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
-    session.call("mode", "structure")
+    session.call("mode", "sheet")
     session.until(lambda: len(columns()["views"]) == 5, "five columns")
+    session.call("resize", 1200)          # less than the five columns take
+    session.until(lambda: json.loads(session.call("widths"))["window"] == 1200, "resized", 10)
     session.settle()
     session.call("wheel", "CM3", 0, -600)
     session.call("wheel", "CM2", -300, 0)
@@ -3862,7 +3895,7 @@ def discovery_scenario(session):
     listed("CM/CM0/index.qmd", *paths, what="one more before")
     session.until(lambda: len(columns()["views"]) == 6, "six columns")
     session.until(lambda: [item[0] for item in json.loads(session.call("project"))]
-                  == ["CM0", "CM1", "CM2", "CM3", "CM4", "CM5"], "project panel", 10)
+                  == ["CM0", "CM1", "CM2", "CM3", "CM4", "CM5"], "presentation selector", 10)
     after = session.stable(columns)
     assert column("CM/CM3/index.qmd")["y"] == scrolled["y"], after
     now = after["views"][int(after["board"] // after["views"][1]["x"])]["detail"]
@@ -3875,15 +3908,13 @@ def discovery_scenario(session):
     assert column("CM/CM6/index.qmd")["y"] == scrolled["y"], columns()
 
     # A double click opens the editor on that slide, from any column; Overview is found as it was.
-    for document, path, slide, on_name in (("CM1", first, "Gamma", False), ("CM2", second, "Delta", True),
-                                           ("CM2", second, "Delta", True)):
+    for path, slide in ((first, "Gamma"), (second, "Delta"), (second, "Delta")):
         session.stable(columns)
-        session.call("doubleRow", path, slide, str(on_name).lower())
+        session.call("doubleRow", path, slide)
         session.wait(lambda s: s["doc"] == str(course / path) and s["editor"].startswith("## " + slide)
                      and not editor()["overview"], f"{slide} in the editor")
         state = editor()
         assert state["focused"] and not state["renaming"], state
-        kept_columns = None
         assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
         session.settle()
         kept_columns = session.stable(columns)
@@ -3892,18 +3923,8 @@ def discovery_scenario(session):
         assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
         session.settle()
         assert session.stable(columns) == kept_columns, (kept_columns, columns())
-        session.quiet(0.6)      # past the double click interval: no renaming comes late
-        assert not editor()["renaming"], editor()
-    # A single click on the name of the selected slide still renames it, once no second one follows.
-    session.call("pressRow", first, "Alpha", "false")
-    session.wait(lambda s: s["editor"].startswith("## Alpha"), "selected")
-    session.quiet(0.6)
-    session.call("clickRowName", first, "Alpha")
-    session.until(lambda: editor()["renaming"], "renaming", 10)
-    assert editor()["overview"], editor()
 
     # A folder that holds no presentation yet takes up the first one written in it.
-    session.call("key", 0x01000000)     # Qt.Key_Escape
     session.call("set", "overview", "false")
     empty = session.directory / "courses/Empty"
     empty.mkdir()
@@ -3916,7 +3937,7 @@ def discovery_scenario(session):
 
 # --- Overview modes ------------------------------------------------------------------------------
 
-MODES = ("structure", "blocks", "thumbnails")
+MODES = ("timeline", "sheet")
 
 SECTIONS = """---
 format: revealjs
@@ -3986,7 +4007,7 @@ def measure_modes(session, label):
     """Time the interface is held by each change of mode, and the whole request."""
     before = overview(session)["mode"]
     times = []
-    for mode in MODES[1:] + MODES[:2]:
+    for mode in MODES[::-1] * 2:
         start = time.monotonic()
         held = float(session.call("timedMode", mode))
         times.append(f"{mode} {held:.0f}/{(time.monotonic() - start) * 1000:.0f}")
@@ -3996,18 +4017,20 @@ def measure_modes(session, label):
 
 
 def modes_scenario(session):
-    """The three modes of Overview: rows, selection, descriptions, the displayed presentations, the
-    contact sheet, operations and persistence."""
-    for name, text in (("CM3", SECTIONS), ("CM4", LOOSE)):
+    """Timeline and Contact Sheet: alignment and scale, the shared selection and preview, zoom, block
+    descriptions, operations across tracks, the displayed presentations and persistence."""
+    for name, text in (("CM3", SECTIONS + '\n## Two b {visibility="hidden"}\n\n## Check\n\n'
+                        '::: {.quiz}\n\n- a\n- [b]{.correct .fragment}\n\n:::\n'),
+                       ("CM4", "---\nformat: revealjs\n---\n" + "".join(f"\n## L{n}\n" for n in range(1, 41)))):
         lecture = session.course / "CM" / name
         lecture.mkdir()
         (lecture / "index.qmd").write_text(text)
-    third, loose = session.course / "CM/CM3/index.qmd", session.course / "CM/CM4/index.qmd"
+    third, long = session.course / "CM/CM3/index.qmd", session.course / "CM/CM4/index.qmd"
     (session.course / "_quarto.yml").write_text('project:\n  title: "Big Data"\n')
-    for path, name in ((session.second, "CM2"), (third, "CM3"), (loose, "CM4")):
+    for path, name in ((session.second, "CM2"), (third, "CM3"), (long, "CM4")):
         path.write_text(path.read_text().replace("format: revealjs\n",
                                                  f'pagetitle: "{name} - Big Data"\nformat: revealjs\n'))
-    original = {path: path.read_text() for path in (session.first, session.second, third, loose)}
+    original = {path: path.read_text() for path in (session.first, session.second, third, long)}
     session.wait(lambda s: True, "window")
     opened(session)
     session.call("set", "toolsOpen", "false")
@@ -4015,20 +4038,17 @@ def modes_scenario(session):
     def unchanged(what):
         session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), what)
 
+    def line():
+        return json.loads(session.call("timelineState"))
+
+    def preview():
+        return json.loads(session.call("previewState"))
+
     def view():
         return overview(session)
 
-    def rows(column, *fields):
-        return [tuple(row[field] for field in fields) if len(fields) > 1 else row[fields[0]]
-                for row in view()["views"][column]["rows"]]
-
-    def until(condition, what):
-        return session.until(lambda: condition(view()), what, 20, view)
-
-    def at(mode):
-        session.call("mode", mode)
-        until(lambda v: v["mode"] == mode, mode)
-        session.settle()
+    def until(read, condition, what):
+        return session.until(lambda: (lambda now: now if condition(now) else None)(read()), what, 30, read)
 
     # The project by the title of its configuration, a presentation by its page title without it.
     session.call("set", "overview", "true")
@@ -4059,62 +4079,126 @@ def modes_scenario(session):
     switch = json.loads(session.call("overviewHeader"))
     assert switch["segments"] == sorted(switch["segments"]) and switch["segments"][-1] < switch["title"], switch
     assert switch["resources"] == "CM2", switch
+    assert not json.loads(session.call("widths"))["tree"], "no left column in Overview"
 
-    # Structure is the default: the hierarchy.
-    until(lambda v: len(v["views"]) == 4, "four presentations")
-    assert view()["mode"] == "structure", view()["mode"]
-    assert rows(0, "title")[:3] == ["Cover", "Welcome", "Intro"], rows(0, "title")
+    # Timeline is the default: a track each, starting together, on one scale.
+    assert view()["mode"] == "timeline", view()["mode"]
+    shown = until(line, lambda t: len(t["tracks"]) == 4 and all(track["cells"] for track in t["tracks"]), "tracks")
+    shown = session.stable(line)
+    assert [track["title"] for track in shown["tracks"]] == ["CM1", "CM2", "CM3", "CM4"], shown
+    assert [track["count"] for track in shown["tracks"]] == ["5 slides", "1 slide", "6 visible · 1 hidden · 1 quiz",
+                                                           "40 slides"], shown
+    assert [track["active"] for track in shown["tracks"]] == [False, True, False, False], shown
+    assert len({track["cells"][0]["x"] for track in shown["tracks"]}) == 1, shown
+    assert len({cell["width"] for track in shown["tracks"] for cell in track["cells"]}) == 1, shown
+    for track in shown["tracks"]:
+        cells = track["cells"]
+        assert [cell["number"] for cell in cells] == list(range(1, len(cells) + 1)), track
+        assert all(cell["x"] == cells[0]["x"] + at * shown["unit"] for at, cell in enumerate(cells)), track
+    assert shown["marks"][0] == [1, cells[0]["x"]], shown["marks"]
+    assert all(x == cells[0]["x"] + (number - 1) * shown["unit"] for number, x in shown["marks"]), shown["marks"]
+    # Blocks are contiguous segments over their slides, as wide as these are many.
+    intro, second = shown["tracks"][0]["blocks"]
+    assert (intro["title"], second["title"]) == ("Intro", "Second"), shown["tracks"][0]
+    assert intro["x"] == shown["tracks"][0]["cells"][1]["x"] and second["x"] == intro["x"] + 2 * shown["unit"], intro
+    assert intro["width"] == second["width"] == 2 * shown["unit"] - 1, (intro, second)
+    hidden = [cell["title"] for cell in shown["tracks"][2]["cells"] if cell["hidden"]]
+    assert hidden == ["Two b"] and [cell["quiz"] for cell in shown["tracks"][2]["cells"]][-1], shown["tracks"][2]
+    # Only the slides in sight exist.
+    assert len(shown["tracks"][3]["cells"]) < 40, len(shown["tracks"][3]["cells"])
+    # A hidden slide is not in the deck: it has no picture.
+    until(line, lambda t: all(cell["ready"] for track in t["tracks"] for cell in track["cells"]
+                              if cell["x"] < t["width"] and not cell["hidden"]), "pictures of the slides in sight")
+
+    # One selection for the editor, the preview and both modes.
     session.call("pressRow", "CM/CM1/index.qmd", "Gamma", "false")
     session.wait(lambda s: s["editor"].startswith("## Gamma"), "Gamma")
+    found = until(preview, lambda p: p["detail"] == "CM1 · slide 4 of 5" and p["image"], "preview of Gamma")
+    assert found["visible"] and found["board"] and found["height"] > 200, found
     selected = view()["selection"]
-    for mode in ("blocks", "thumbnails", "structure"):
-        at(mode)
-        now = view()
-        assert (now["doc"], now["selection"]) == (str(session.first), selected), (mode, now)
-
-    # Blocks: a coloured area each, counted; a selection inside one is shown before it is acted on.
-    at("blocks")
-    assert rows(0, "kind", "title", "count") == [("cover", "Cover", 1), ("block", "Intro", 2),
-                                                 ("block", "Second", 2)], rows(0, "title")
-    assert rows(3, "kind", "title") == [("cover", "Cover"), ("run", "2 slides")], rows(3, "kind", "title")
-    cards = json.loads(session.call("blockCards"))
-    assert [card["title"] for card in cards] == ["Intro", "Second"] and cards[0]["tint"] != cards[1]["tint"], cards
-    assert all(card["area"] and card["fits"] and card["text"] == "Double-click to describe" for card in cards), cards
+    for mode in ("sheet", "timeline", "sheet", "timeline"):
+        session.call("mode", mode)
+        session.settle()
+        assert (view()["doc"], view()["selection"]) == (str(session.first), selected), (mode, view())
+        assert preview()["slide"] == found["slide"], (mode, preview())
+    for label in ("Editor", "Overview (Ctrl+Shift+O)"):
+        assert session.call("click", label).strip() == "true"
+        session.settle()
+        state = session.state()
+        assert state["selection"] == selected and state["editor"].startswith("## Gamma"), (label, state["editor"])
+    assert session.call("click", "Next slide").strip() == "true"
+    until(preview, lambda p: p["detail"] == "CM1 · slide 5 of 5", "next from the preview")
+    until(line, lambda t: [c["number"] for c in t["tracks"][0]["cells"] if c["selected"]] == [5], "selected there")
     session.call("focusOverview")
-    session.call("key", 0x01000007)     # Qt.Key_Delete
-    until(lambda v: [row["title"] for row in v["views"][0]["rows"] if row["selected"]] == ["Gamma"], "shown first")
-    session.quiet(1)
-    assert session.first.read_text() == original[session.first], "nothing deleted unseen"
-    session.call("openAll", "false")
+    session.call("key", LEFT)
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "back by the arrow")
+    session.call("key", DOWN)
+    session.wait(lambda s: s["doc"] == str(session.second), "the track under")
+    session.call("key", UP)
+    session.wait(lambda s: s["doc"] == str(session.first) and s["editor"].startswith("## Welcome"), "and above")
 
-    # A description: written under the opening comment, seen on the card and by the assistant.
+    # The scale: Ctrl and the wheel about the selected slide, the fit, pictures from a width on.
+    session.call("pressRow", "CM/CM4/index.qmd", "L9", "false")
+    session.wait(lambda s: s["editor"].startswith("## L9"), "L9")
+
+    def place(t):
+        return next((cell["x"] + cell["width"] / 2 for cell in t["tracks"][3]["cells"] if cell["selected"]), None)
+
+    before = session.stable(line)
+    session.call("timelineWheel", 600, 120, CTRL)
+    after = until(line, lambda t: t["unit"] > before["unit"], "zoomed in")
+    after = session.stable(line)
+    assert abs(place(after) - place(before)) <= 3, ("the selected slide moved", place(before), place(after))
+    session.call("set", "timelineZoom", "8")
+    low = until(line, lambda t: t["unit"] == 8, "zoomed out")
+    low = session.stable(line)
+    assert not any(cell["pictured"] for track in low["tracks"] for cell in track["cells"]), low
+    assert len(low["tracks"][3]["cells"]) == 40 and low["tracks"][0]["blocks"], low
+    assert [cell["selected"] for cell in low["tracks"][3]["cells"]].index(True) == 8, low
+    session.call("click", "Show the longest presentation whole")
+    fit = until(line, lambda t: t["scrollX"] == 0 and t["content"] <= t["width"] - t["headerWidth"] + 1, "fitted")
+    assert len(fit["tracks"][3]["cells"]) == 40, fit
+    # A sideways scroll moves every track and the ruler, the headers staying.
+    session.call("set", "timelineZoom", "64")
+    session.call("scrollBoard", 0, 0)
+    start = session.stable(line)
+    session.call("timelineWheel", 400, -360, 0x02000000)    # Shift
+    moved = until(line, lambda t: t["scrollX"] > 0, "scrolled along")
+    moved = session.stable(line)
+    assert [track["header"] for track in moved["tracks"]] == [0] * 4, moved
+    assert all(x == moved["headerWidth"] - moved["scrollX"] + (number - 1) * 64 for number, x in moved["marks"]), moved
+    session.call("scrollBoard", 0, 0)
+
+    # A description, from the button of its segment: written under the opening comment.
     session.call("describe", "CM/CM1/index.qmd", "Intro")
     session.until(lambda: session.call("writeDescription", "Aim: the words.\nThen an example.").strip() == "true",
                   "dialog", 10)
-    # A block named in its marker is written in the present form once edited.
     written = ("<!-- BLOC -->\n<!-- title: Intro -->\n<!-- description:\nAim: the words.\nThen an example."
                "\n-->\n")
     session.wait(lambda s: written in session.first.read_text(), "description written")
     described = session.first.read_text()
     assert described == original[session.first].replace("<!-- BLOC: Intro -->\n", written), described
-    card = session.until(lambda: next((card for card in json.loads(session.call("blockCards"))
-                                       if card["text"].startswith("Aim")), None), "on the card", 10)
-    assert card["fits"] and card["height"] > cards[0]["height"], (card, cards[0])
+
+    def texts():
+        return json.loads(session.call("blockTexts"))
+
+    until(texts, lambda t: any(b["about"].startswith("Aim: the words. Then") for b in t), "on the segment")
     session.wait(lambda s: s["render"] == "ok", "rendered", 60)
     assert not session.state()["problems"], session.state()["problems"]
-    session.call("undo", "false")
-    unchanged("description undone")
-    session.call("undo", "true")
-    session.wait(lambda s: session.first.read_text() == described, "description redone")
+    session.call("mode", "sheet")
+    until(texts, lambda t: any(b["about"].startswith("Aim") for b in t), "under the title in the sheet")
+    session.call("doubleDescription", "CM/CM1/index.qmd", "Intro")
+    session.until(lambda: session.call("writeDescription", "Aim: the words.\nThen an example.").strip() == "true",
+                  "the same dialog from the sheet", 10)
+    session.call("mode", "timeline")
+    session.call("doubleDescription", "CM/CM1/index.qmd", "Intro")
+    session.until(lambda: session.call("writeDescription", "Aim: the words.\nThen an example.").strip() == "true",
+                  "the same dialog from a double click on the segment", 10)
+    assert session.first.read_text() == described
 
-    # It goes with its block: hidden, moved, across presentations.
+    # It goes with its block: moved, and across tracks; undone and redone.
     session.call("pressRow", "CM/CM1/index.qmd", "Intro", "false")
     session.wait(lambda s: s["editor"].startswith("<!-- BLOC -->"), "block selected")
-    session.call("operate", "hide", "{}")
-    session.wait(lambda s: session.first.read_text().count("<!--\n") >= 2, "hidden")
-    assert written in session.first.read_text(), session.first.read_text()
-    session.call("undo", "false")
-    session.wait(lambda s: session.first.read_text() == described, "shown again")
     session.call("shift", "1")
     session.wait(lambda s: session.first.read_text().index("BLOC: Second")
                  < session.first.read_text().index("title: Intro"), "moved down")
@@ -4123,129 +4207,144 @@ def modes_scenario(session):
     session.wait(lambda s: session.first.read_text() == described, "moved back")
     session.call("pointerDrag", "CM/CM1/index.qmd", "Intro", "CM/CM2/index.qmd", "CM/CM2/index.qmd", "0.5")
     session.wait(lambda s: written in session.second.read_text() and "title: Intro" not in session.first.read_text(),
-                 "block and description in the other presentation")
+                 "block and description on the other track")
     session.call("undo", "false")
     session.wait(lambda s: session.first.read_text() == described
                  and session.second.read_text() == original[session.second], "transfer undone")
-    # Renamed, only its title changes, and it stays open: it is not told by its title.
-    session.call("foldRow", "CM1", "Intro")
-    until(lambda v: "Alpha" in [row["title"] for row in v["views"][0]["rows"]], "block opened")
-    session.call("operate", "rename", json.dumps({"doc": str(session.first), "target": "b1", "ids": ["b1"],
-                                                 "value": "Opening"}))
-    session.wait(lambda s: session.first.read_text() == described.replace("title: Intro", "title: Opening"),
-                 "title alone renamed")
-    until(lambda v: [row["title"] for row in v["views"][0]["rows"]][1:3] == ["Opening", "Alpha"], "still open")
+    session.call("undo", "true")
+    session.wait(lambda s: written in session.second.read_text(), "redone")
     session.call("undo", "false")
-    session.wait(lambda s: session.first.read_text() == described, "rename undone")
-    session.call("openAll", "false")
     session.call("undo", "false")
     unchanged("all undone")
+    # A slide reordered on its track, then taken to another one.
+    session.call("pointerDrag", "CM/CM1/index.qmd", "Gamma", "CM/CM1/index.qmd", "Alpha", "0.2")
+    session.wait(lambda s: session.first.read_text().index("## Gamma") < session.first.read_text().index("## Alpha"),
+                 "reordered")
+    session.call("undo", "false")
+    unchanged("reorder undone")
+    session.call("pointerDrag", "CM/CM1/index.qmd", "Gamma", "CM/CM3/index.qmd", "One b", "0.2")
+    session.wait(lambda s: "## Gamma" in third.read_text() and "## Gamma" not in session.first.read_text(), "across")
+    session.call("undo", "false")
+    unchanged("slide transfer undone")
 
-    # A run of loose slides still stands for all of them.
-    session.call("pressRow", "CM/CM4/index.qmd", "2 slides", "false")
-    session.wait(lambda s: s["doc"] == str(loose) and len(s["selection"]) == 2, "run selected")
-    session.call("openAll", "true")
-    until(lambda v: "L2" in [row["title"] for row in v["views"][3]["rows"]], "blocks opened")
-    session.call("openAll", "false")
+    # The preview goes through the title slide of a section: the track shows it selected, and it is
+    # not taken for something out of sight.
+    session.call("pressRow", "CM/CM3/index.qmd", "One b", "false")
+    session.wait(lambda s: s["editor"].startswith("## One b"), "One b")
+    assert session.call("click", "Next slide").strip() == "true"
+    session.wait(lambda s: s["editor"].startswith("# Part two"), "the title slide of the section")
+    until(line, lambda t: [c["title"] for c in t["tracks"][2]["cells"] if c["selected"]] == ["Part two"],
+          "shown selected")
+    session.call("focusOverview")
+    session.call("key", RIGHT)
+    session.wait(lambda s: s["editor"].startswith("## Two a"), "and on from it")
+
+    # Several slides gathered, copied to another track and undone; a drop past the end of a track.
+    session.call("pressRow", "CM/CM1/index.qmd", "Alpha", "false")
+    session.call("pressWith", "CM/CM1/index.qmd", "Gamma", CTRL)
+    session.wait(lambda s: len(s["selection"]) == 2, "two gathered")
+    session.call("focusOverview")
+    session.call("keyWith", ord("C"), CTRL)
+    session.wait(lambda s: "Copied" in s["notice"], "copied")
+    session.call("pressRow", "CM/CM2/index.qmd", "Delta", "false")
+    session.wait(lambda s: s["doc"] == str(session.second), "other track")
+    session.call("focusOverview")
+    session.call("keyWith", ord("V"), CTRL)
+    session.wait(lambda s: all(name in session.second.read_text() for name in ("## Alpha", "## Gamma")), "pasted")
+    session.call("undo", "false")
+    unchanged("paste undone")
+    session.call("dragPast", "CM/CM1/index.qmd", "Alpha", "CM/CM2/index.qmd")
+    session.wait(lambda s: "## Alpha" in session.second.read_text()
+                 and session.second.read_text().index("## Delta") < session.second.read_text().index("## Alpha"),
+                 "appended")
+    session.call("undo", "false")
+    unchanged("append undone")
+    # A drag held at the edge of the tracks goes along them.
+    session.call("scrollBoard", 0, 0)
+    session.call("dragEdge", "CM/CM4/index.qmd", "L1")
+    until(line, lambda t: t["scrollX"] > 200, "scrolled by the drag")
+    session.call("key", 0x01000000)     # Qt.Key_Escape
+    session.call("release", 0)
+    session.quiet(0.5)
+    assert all(path.read_text() == text for path, text in original.items())
+    session.call("scrollBoard", 0, 0)
 
     # Which presentations are shown, apart from which one is active.
-    def shown():
+    def shown_state():
         return json.loads(session.call("shownState"))
 
     def displayed(count, what):
-        session.until(lambda: len(view()["views"]) == count, what, 10, view)
+        until(view, lambda v: len(v["views"]) == 1 or True, what)
+        until(line, lambda t: len(t["tracks"]) == count, what)
 
-    assert shown()["text"].startswith("4 shown · "), shown()
+    session.call("pressRow", "CM/CM4/index.qmd", "L2", "false")
+    session.wait(lambda s: s["doc"] == str(long), "long one")
+    assert shown_state()["text"].startswith("4 shown · "), shown_state()
     session.call("toggleDisplayed", "CM4")
     displayed(3, "one left out")
-    now = shown()
+    now = shown_state()
     assert now["text"].startswith("3 shown · ") and now["entries"][3] == ["CM4", False, True], now
-    assert session.state()["doc"] == str(loose), "leaving it out keeps it active"
-    before = loose.read_text()
+    assert session.state()["doc"] == str(long), "leaving it out keeps it active"
+    before = long.read_text()
     session.call("focusOverview")
-    session.call("key", 0x01000007)     # nothing shown of the active one: no key acts on it
+    session.call("key", DELETE)     # nothing shown of the active one: no key acts on it
     session.quiet(1)
-    assert loose.read_text() == before, "deleted out of sight"
+    assert long.read_text() == before, "deleted out of sight"
+    session.call("openFilter")
     assert session.call("click", "Show no presentation in Overview").strip() == "true"
+    session.call("closeFilter")
     displayed(0, "none")
-    assert shown()["nothing"] and shown()["text"] == "0 shown · 0 slides", shown()
+    assert shown_state()["nothing"] and shown_state()["text"] == "0 shown · 0 slides", shown_state()
+    session.call("openFilter")
     assert session.call("click", "Show every presentation in Overview").strip() == "true"
+    session.call("closeFilter")
     displayed(4, "all")
     session.call("toggleDisplayed", "CM2")
     displayed(3, "second left out")
-    assert loose.read_text() == before and all(path.read_text() == text for path, text in original.items())
+    assert all(path.read_text() == text for path, text in original.items())
 
-    # Thumbnails: a column per presentation, as in the other modes, its slides in as many as fit abreast.
-    at("thumbnails")
-    session.call("scrollBoard", 0, 0)
-    pictured(session)
+    # The slide over the workspace folds and takes the column with the controls of its pane.
+    both = preview()
+    session.call("click", "Slide")
+    folded = until(preview, lambda p: not p["open"], "folded")
+    assert folded["boardHeight"] > both["boardHeight"] + 100, (both, folded)
+    session.call("click", "Slide")
+    until(preview, lambda p: p["open"], "unfolded")
+    session.call("maximizePane", "preview")
+    until(preview, lambda p: p["maximized"] and not p["board"], "maximised")
+    session.call("maximizePane", "preview")
+    until(preview, lambda p: p["board"], "given back")
+    session.call("dragSplitter", "workSplitter", 0, -80)
+    moved = until(preview, lambda p: abs(p["boardHeight"] - both["boardHeight"] - 80) <= 2, "splitter moved")
 
-    def sheet():
-        return json.loads(session.call("sheetLayout"))
-
-    def laid_out():
-        found = session.stable(sheet)
-        assert found["visible"] and found["cells"] and found["sheets"] == 3, found
-        lines, spans = {}, {}
-        for cell in found["cells"]:
-            lines.setdefault((cell["column"], cell["y"]), []).append(cell)
-            spans.setdefault(cell["column"], []).append(cell)
-        assert all(len({cell["doc"] for cell in cells}) == 1 for cells in spans.values()), found
-        assert all(max(cell["x"] + cell["width"] for cell in spans[left]) <= min(cell["x"] for cell in spans[left + 1])
-                   for left in range(len(spans) - 1)), found
-        assert all(len(line) <= found["columns"] for line in lines.values()), found
-        assert all(abs(cell["width"] / cell["height"] - 1050 / 700) < 0.05 and cell["inside"]
-                   for cell in found["cells"]), found
-        return found, max(map(len, lines.values()))
-
-    wide, most = laid_out()
-    assert wide["columns"] >= 2 and most >= 2, (wide["columns"], most)
-    session.call("resize", 2400)
-    session.until(lambda: sheet()["columns"] > wide["columns"], "more abreast", 10, sheet)
-    laid_out()
-    session.call("resize", 1500)
-    session.until(lambda: sheet()["columns"] == wide["columns"], "as before", 10, sheet)
-
-    # Each mode draws the same whatever mode was left for it.
-    def drawn(mode):
-        at(mode)
-        return session.stable(lambda: json.loads(session.call("modeLayout")))
-
-    first = {mode: drawn(mode) for mode in MODES}
-    for mode in ("structure", "thumbnails", "blocks", "structure", "blocks", "thumbnails", "structure",
-                 "thumbnails"):
-        now = drawn(mode)
-        assert now == first[mode], (mode, [row for row in now if row not in first[mode]][:4], len(now),
-                                    len(first[mode]))
-
-    # Operations from thumbnails: reorder by drag, across presentations, and back.
-    session.call("pointerDrag", "CM/CM1/index.qmd", "Gamma", "CM/CM1/index.qmd", "Alpha", "0.5")
-    session.wait(lambda s: session.first.read_text() != original[session.first], "dragged in the sheet")
-    session.call("undo", "false")
-    unchanged("drag undone")
-    session.call("pointerDrag", "CM/CM1/index.qmd", "Gamma", "CM/CM3/index.qmd", "CM/CM3/index.qmd", "0.5")
-    session.wait(lambda s: "## Gamma" in third.read_text(), "across the sheet")
-    session.call("undo", "false")
-    unchanged("transfer from the sheet undone")
-
-    # Persisted by project: the mode and what is shown.
+    # Persisted: the mode and what is shown by project, the splitter and the scale.
+    session.call("mode", "sheet")
+    session.call("set", "timelineZoom", "90")
     session.persisted()
     session.restart()
     session.wait(lambda s: s["doc"], "restored")
-    until(lambda v: v["mode"] == "thumbnails" and len(v["views"]) == 3, "mode and filter kept")
+    until(view, lambda v: v["mode"] == "sheet" and len(v["views"]) == 3, "mode and filter kept")
+    assert abs(preview()["boardHeight"] - moved["boardHeight"]) <= 2, (preview(), moved)
+    session.call("mode", "timeline")
+    until(line, lambda t: t["unit"] == 90, "scale kept")
+    session.call("mode", "sheet")
     other = session.directory / "courses/Other"
     other.mkdir()
     (other / "deck.qmd").write_text(LOOSE)
     session.call("openFolder", other)
     session.wait(lambda s: s["doc"] == str(other / "deck.qmd"), "other project")
-    until(lambda v: v["mode"] == "structure" and len(v["views"]) == 1, "another project has its own")
+    until(view, lambda v: v["mode"] == "timeline" and len(v["views"]) == 1, "another project has its own")
     session.call("openFolder", session.course)
     session.wait(lambda s: s["doc"].startswith(str(session.course)), "back")
-    until(lambda v: v["mode"] == "thumbnails" and len(v["views"]) == 3, "found as left")
+    until(view, lambda v: v["mode"] == "sheet" and len(v["views"]) == 3, "found as left")
 
-    # A double click on a thumbnail opens the editor on that slide.
-    pictured(session)
-    session.call("doubleRow", "CM/CM3/index.qmd", "Two a", "false")
+    # A mode kept from before these two is read as one of them.
+    for old, now in (("thumbnails", "sheet"), ("blocks", "timeline")):
+        session.call("set", "modes", json.dumps({str(session.course): old}))
+        until(view, lambda v: v["mode"] == now, old)
+
+    # A double click on a slide of a track opens the editor on it.
+    session.call("doubleRow", "CM/CM3/index.qmd", "Two a")
     session.wait(lambda s: s["doc"] == str(third) and s["editor"].startswith("## Two a")
                  and not zoomed_overview(session), "slide in the editor")
 
@@ -4311,7 +4410,7 @@ format: revealjs
 
 
 def sheet_scenario(session):
-    """Thumbnails grouped by block, blocks closed there, and the pictures of the Structure mode."""
+    """The Contact Sheet grouped by block and folded there, and the numbers of the source in the tree."""
     deck = session.course / "CM/CM3/index.qmd"
     deck.parent.mkdir()
     deck.write_text(GROUPED)
@@ -4327,44 +4426,34 @@ def sheet_scenario(session):
         session.call("pressRow", label, title, "false")
         session.wait(lambda s: s["doc"] == str(deck), "its presentation")
 
-    # Structure: each slide beside its picture, the headers of sections and blocks without one.
+    # The tree of Editor: each slide beside its picture, the headers of blocks without one.
+    session.call("mode", "sheet")
     press("Lead")
-
-    def drawn():
-        return {row[1]: row for row in session.stable(lambda: json.loads(session.call("modeLayout")))}
-
-    rows = drawn()
-    for title in ("Lead", "A1", "A2", "Between", "B1", "Last"):
-        height, pictured_, offset = rows[title][5:8]
-        assert pictured_ and height > 40 and offset <= 1, (title, rows[title])
-    for title in ("First", "Part", "Second"):
-        assert rows[title][5:7] == [26, False], (title, rows[title])
+    session.call("set", "overview", "false")
 
     # Numbers of the source under the titles, open blocks on their own ground, rounded highlights.
-    def looks(overview_):
-        def read():
-            return json.loads(session.call("structureLook"))
+    def read():
+        return json.loads(session.call("structureLook"))
 
-        session.until(lambda: any(row["number"] for row in read()), "numbered", 30, read)
-        found = {row["title"]: row for row in session.stable(read)}
-        numbers = [found[title]["number"] for title in ("Lead", "A1", "A2", "Between", "B1", "Last")]
-        assert numbers == ["2", "3", "4", "5", "7", "8"], (overview_, numbers)
-        # The title slide of a section is a slide, numbered beside its title in the compact header.
-        assert (found["Part"]["number"], found["Part"]["beside"]) == ("6", overview_), found["Part"]
-        assert all(row["below"] and row["radius"] > 0 and row["inset"] for row in found.values()), found
-        assert all(found[title]["bold"] for title in ("First", "Part", "Second")), found
-        assert found["First"]["area"][0] > 0 and found["First"]["area"][1] == 0, found["First"]
-        assert found["A1"]["area"] == [0, 0] and found["A2"]["area"][1] > 0, (found["A1"], found["A2"])
-        assert found["Lead"]["area"] is None and found["Between"]["area"] is None, found
-        # A block is recessed in a lighter panel, its rows without the line to their thumbnail.
-        assert found["A1"]["grounds"] == ["#171717", "#121212"], found["A1"]
-        assert [found[title]["joined"] for title in ("Lead", "A1", "A2", "B1", "Last")] \
-            == [True, False, False, False, True], (overview_, found)
-
-    looks(True)
-    session.call("set", "overview", "false")
-    looks(False)
-    session.call("set", "overview", "true")
+    session.until(lambda: any(row["number"] for row in read()), "numbered", 30, read)
+    found = {row["title"]: row for row in session.stable(read)}
+    for title in ("Lead", "A1", "A2", "Between", "B1", "Last"):
+        assert found[title]["height"] > 40, (title, found[title])
+    for title in ("First", "Second"):
+        assert found[title]["height"] == 26, (title, found[title])
+    numbers = [found[title]["number"] for title in ("Lead", "A1", "A2", "Between", "B1", "Last")]
+    assert numbers == ["2", "3", "4", "5", "7", "8"], numbers
+    # The title slide of a section is a slide, numbered under its title.
+    assert (found["Part"]["number"], found["Part"]["beside"]) == ("6", False), found["Part"]
+    assert all(row["below"] and row["radius"] > 0 and row["inset"] for row in found.values()), found
+    assert all(found[title]["bold"] for title in ("First", "Part", "Second")), found
+    assert found["First"]["area"][0] > 0 and found["First"]["area"][1] == 0, found["First"]
+    assert found["A1"]["area"] == [0, 0] and found["A2"]["area"][1] > 0, (found["A1"], found["A2"])
+    assert found["Lead"]["area"] is None and found["Between"]["area"] is None, found
+    # A block is recessed in a lighter panel, its rows without the line to their thumbnail.
+    assert found["A1"]["grounds"] == ["#171717", "#121212"], found["A1"]
+    assert [found[title]["joined"] for title in ("Lead", "A1", "A2", "B1", "Last")] \
+        == [True, False, False, False, True], found
 
     # Numbers come from the source, identical and hidden slides each their own, a quiz one, whatever
     # the render does: this deck has none. Only authored titles are written.
@@ -4416,21 +4505,25 @@ secret
              "", "Quiz · Check", "End"]
     numbered(every, "numbered from the source")
     assert deck.read_text() == bare
-    press("Between")
+    session.call("select", "Between", "single")
+    session.wait(lambda s: s["editor"].startswith("## Between"), "Between")
     session.call("operate", "delete", "{}")
     numbered([label for label in every if label != "Between"], "renumbered at once")
     session.call("undo", "false")
     numbered(every, "and back")
+    session.call("set", "overview", "true")
     press("made up text")
     session.call("focusOverview")
     session.call("key", 0x01000031)     # Qt.Key_F2
     session.until(lambda: session.call("accept_field", "Given").strip() == "true", "name field", 10)
     session.wait(lambda s: deck.read_text() != bare, "named")
+    session.call("set", "overview", "false")
     numbered(every[:8] + ["Given"] + every[9:], "its title")
     session.call("undo", "false")
     session.wait(lambda s: deck.read_text() == bare, "name undone")
     deck.write_text(GROUPED)
     numbered(every[:8], "as before")
+    session.call("set", "overview", "true")
 
     def sheet():
         return json.loads(session.call("sheetLayout"))
@@ -4442,7 +4535,6 @@ secret
         return session.stable(sheet)
 
     # Thumbnails: each block a grid under its header, every slide once, in source order.
-    session.call("mode", "thumbnails")
     every = ["Title slide", "Lead", "A1", "A2", "Between", "Part", "B1", "Last"]
     opened_ = [("First", "2 slides", True), ("Second", "1 slide", True)]
     found = shows(every, opened_, "grouped")
@@ -4481,6 +4573,15 @@ secret
     session.call("undo", "false")
     session.wait(lambda s: deck.read_text() == GROUPED, "undone")
 
+    # Every block at once, by the header button.
+    session.call("foldGroup", label, "Second")
+    shows(every, opened_, "both open")
+    assert session.call("click", "Fold all").strip() == "true"
+    shows(["Title slide", "Lead", "Between", "Part", "Last"],
+          [("First", "2 slides", False), ("Second", "1 slide", False)], "all folded")
+    assert session.call("click", "Unfold all").strip() == "true"
+    shows(every, opened_, "all unfolded")
+
 
 def indicators_scenario(session):
     """The counts of Overview: at each level, after edits, undo, outside changes and transfers."""
@@ -4496,35 +4597,31 @@ def indicators_scenario(session):
     session.call("set", "overview", "true")
 
     def shown():
-        return json.loads(session.call("indicators"))
+        found = json.loads(session.call("indicators"))
+        state = json.loads(session.call("shownState"))
+        return dict(found, project=state["total"], hidden=state["hidden"])
 
     def counted(heads, project, hidden, what):
-        found = session.until(lambda: (lambda now: now if [column["head"] for column in now["columns"]] == heads
-                                       and (now["project"], now["hidden"]) == (project, hidden) else None)(shown()),
-                              what, 20, shown)
-        assert not any(column["overlaps"] for column in found["columns"]), (what, found)
-        assert not found["truncated"], (what, found)
-        return found
+        return session.until(lambda: (lambda now: now if now["heads"] == heads
+                                      and (now["project"], now["hidden"]) == (project, hidden) else None)(shown()),
+                             what, 20, shown)
 
     def unchanged(what):
         session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), what)
 
-    initial = (["3 visible · 1 hidden", "3 slides", "2 slides"], "3 presentations · 9 slides",
+    initial = (["3 visible · 1 hidden · 1 quiz", "3 slides", "2 slides"], "3 presentations · 9 slides",
                "8 visible · 1 hidden")
     found = counted(*initial, "first counts")
     assert found["kept"] == ["CM1", "CM2", "CM3"], found["kept"]
-    assert found["bars"] == {"CM/CM1/index.qmd": 100, "CM/CM2/index.qmd": 100, "CM/CM3/index.qmd": 67}, found["bars"]
-    first, second, _ = found["columns"]
-    assert first["rows"] == [["Cover", "1"], ["Intro", "1 · 1 hidden"]] and first["summary"] == "", first
-    assert second["rows"] == [["Part", "3"]] and second["summary"] == "", second
+    assert found["blocks"] == [["Intro", "1 · 1 hidden"]], found
 
     # A structural edit, undone and done again.
     session.call("pressRow", "CM1", "Intro", "false")
     session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro -->"), "block")
     session.call("operate", "hide", "{}")
-    hidden = (["2 visible · 2 hidden", "3 slides", "2 slides"], "3 presentations · 9 slides",
+    hidden = (["2 visible · 2 hidden · 1 quiz", "3 slides", "2 slides"], "3 presentations · 9 slides",
               "7 visible · 2 hidden")
-    assert counted(*hidden, "block hidden")["columns"][0]["rows"][1] == ["Intro", "0 · 2 hidden"]
+    assert counted(*hidden, "block hidden")["blocks"] == [["Intro", "0 · 2 hidden"]]
     session.call("undo", "false")
     counted(*initial, "undone")
     session.call("undo", "true")
@@ -4534,32 +4631,29 @@ def indicators_scenario(session):
 
     # A change made outside.
     session.second.write_text(original[session.second] + "\n## Three\n")
-    found = counted(["3 visible · 1 hidden", "4 slides", "2 slides"], "3 presentations · 10 slides",
-                    "9 visible · 1 hidden", "slide added outside")
-    assert found["bars"]["CM/CM1/index.qmd"] == 75 and found["columns"][1]["rows"] == [["Part", "4"]], found
+    counted(["3 visible · 1 hidden · 1 quiz", "4 slides", "2 slides"], "3 presentations · 10 slides",
+            "9 visible · 1 hidden", "slide added outside")
     session.second.write_text(original[session.second])
     counted(*initial, "outside change reverted")
 
     # A transfer between presentations counts in both, and back.
-    session.call("pointerDrag", "CM1", "Intro", "CM3", "Titled", "0.5")
-    moved = (["2 slides", "3 slides", "3 visible · 1 hidden"], "3 presentations · 9 slides", "8 visible · 1 hidden")
+    session.call("pointerDrag", "CM1", "Intro", "Titled", "Titled", "0.5")
+    moved = (["2 slides · 1 quiz", "3 slides", "3 visible · 1 hidden"], "3 presentations · 9 slides",
+             "8 visible · 1 hidden")
     counted(*moved, "block moved across")
     session.call("undo", "false")
     counted(*initial, "transfer undone")
     unchanged("files after the transfer")
 
     # Each mode says what suits it.
-    session.call("mode", "blocks")
-    found = counted(*initial, "blocks mode")
-    assert found["columns"][0]["rows"] == [["Cover", "1"], ["Intro", "1 · 1 hidden"]], found
-    assert found["columns"][0]["summary"] == "1 quiz", found
-    session.call("mode", "structure")
-    found = counted(*initial, "structure mode")
-    assert found["columns"][1]["rows"] == [["Part", "3"]] and found["columns"][0]["summary"] == "", found
+    session.call("mode", "sheet")
+    found = counted(["3 visible · 1 hidden", "3 slides", "2 slides"], *initial[1:], "contact sheet")
+    assert found["blocks"] == [["Intro", "1 visible · 1 hidden"]], found
 
     # A presentation gone from the project leaves its sums.
     third.unlink()
-    counted(initial[0][:2], "2 presentations · 7 slides", "6 visible · 1 hidden", "presentation removed")
+    counted(["3 visible · 1 hidden", "3 slides"], "2 presentations · 7 slides", "6 visible · 1 hidden",
+            "presentation removed")
 
 
 def zoomed_overview(session):
@@ -4602,7 +4696,7 @@ def scale_scenario(session):
     print(f"scale: Overview of 800 slides shown {(time.monotonic() - start) * 1000:.0f} ms after opening", flush=True)
     session.wait(lambda s: s["render"] == "ok", "first render", 120)
     print(f"scale: first presentation rendered after {time.monotonic() - start:.1f} s", flush=True)
-    # The Structure mode pictures the rows on screen, not the 800 slides.
+    # The Timeline pictures the slides on screen, not the 800.
     pictured(session)
     session.quiet(2)        # what must not happen: captures nothing asked for
     count, _ = cached(session)
@@ -4611,18 +4705,31 @@ def scale_scenario(session):
     session.call("watchGaps")
     measure_modes(session, "scale")
     print(f"scale: longest interface gap while switching {float(session.call('longestGap')):.0f} ms", flush=True)
-    session.call("mode", "structure")
+    session.call("mode", "timeline")
     session.settle()
+    # Along the tracks and across the scales.
+    session.call("watchGaps")
+    start = time.monotonic()
+    for step in range(1, 21):
+        session.call("scrollBoard", 0, step / 25)
+    for unit in (3, 12, 48, 160, 64):
+        session.call("set", "timelineZoom", str(unit))
+    elapsed = time.monotonic() - start
+    cells = sum(len(track["cells"]) for track in json.loads(session.call("timelineState"))["tracks"])
+    print(f"scale: timeline, 20 jumps and 5 scales in {elapsed:.1f} s, longest interface gap "
+          f"{float(session.call('longestGap')):.0f} ms, {cells} cells alive of 800", flush=True)
+    assert cells < 200, ("cells out of sight were made", cells)
+    session.call("scrollBoard", 0, 0)
     start = time.monotonic()
     session.call("set", "overview", "false")
     start = time.monotonic()
     session.call("set", "overview", "true")
-    print(f"scale: back to Overview, structure mode, {(time.monotonic() - start) * 1000:.0f} ms", flush=True)
+    print(f"scale: back to Overview, timeline, {(time.monotonic() - start) * 1000:.0f} ms", flush=True)
     session.settle()
 
     before, _ = cached(session)
     start = time.monotonic()
-    session.call("mode", "thumbnails")
+    session.call("mode", "sheet")
     session.until(lambda: json.loads(session.call("pictures"))["ready"] >= 1, "a first picture", 90)
     first = time.monotonic() - start
     shown = pictured(session)
@@ -4630,7 +4737,7 @@ def scale_scenario(session):
           flush=True)
     session.quiet(2)        # the margin kept around the screen is captured too, and no more
     count, size = cached(session)
-    print(f"scale: {count - before} captured for Thumbnails, cache {count} files {size / 1e6:.1f} MB; memory "
+    print(f"scale: {count - before} captured for the Contact Sheet, cache {count} files {size / 1e6:.1f} MB; memory "
           f"{memory(session)}", flush=True)
     assert count < 120, ("captures beyond what is in view", count)
 

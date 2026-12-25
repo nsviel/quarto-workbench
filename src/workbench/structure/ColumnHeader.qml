@@ -4,7 +4,7 @@ import QtQuick
 import "../../ui" as Shared
 import "../Logic.js" as Logic
 
-// The header of the column of a presentation in Overview. It stands for the document.
+// The header of the column of a presentation in Contact Sheet. It stands for the document.
 Rectangle {
     id: header
 
@@ -19,20 +19,9 @@ Rectangle {
     readonly property bool selected: header.pane.isSelected(header.headRow)
     readonly property bool target: header.pane.dragging && header.pane.dropIndex === header.head
         && !header.pane.dropProblem
-    // In the Structure mode, what is selected or pointed at is a rounded area of the header.
-    readonly property bool rounded: header.pane.mode === "structure"
-    readonly property color state: selected ? Shared.Config.accentSurface
+    color: selected ? Shared.Config.accentSurface
         : target ? Shared.Config.buttonHover
         : header.pane.hoverIndex === header.head ? Shared.Config.surfaceHover : Shared.Config.surfaceHeader
-    color: rounded ? Shared.Config.surfaceHeader : state
-
-    Rectangle {
-        visible: header.rounded
-        anchors.fill: parent
-        anchors.margins: 2
-        radius: Shared.Config.secondaryTabRadius
-        color: header.state
-    }
 
     readonly property bool active: !!header.headRow && header.headRow.doc === header.app.doc
 
@@ -50,8 +39,7 @@ Rectangle {
         anchors.right: total.left
         anchors.rightMargin: 8
         y: 4
-        text: (header.headRow?.local && header.headRow.expandable ? (header.headRow.open ? "▼ " : "▶ ") : "")
-            + (header.headRow?.heading ?? "")
+        text: header.headRow?.heading ?? ""
         font.bold: true
         color: header.active ? Shared.Config.accent : Shared.Config.textPrimary
     }
@@ -87,12 +75,6 @@ Rectangle {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onPressed: mouse => {
             header.keyboard.forceActiveFocus();
-            // The triangle before the title of a summary opens it, without choosing it.
-            if (mouse.button === Qt.LeftButton && header.headRow.local && header.headRow.expandable
-                    && mouse.x < 26 && mouse.y < height / 2) {
-                header.app.toggle(header.headRow);
-                return;
-            }
             if (!header.selected || mouse.button === Qt.LeftButton)
                 header.app.select(header.headRow, "single", header.pane.rows);
             if (mouse.button === Qt.RightButton)
@@ -100,10 +82,6 @@ Rectangle {
         }
         onPositionChanged: header.pane.hoverIndex = header.head
         onExited: header.pane.hoverIndex = -1
-        onDoubleClicked: mouse => {
-            if (mouse.button === Qt.LeftButton && header.headRow?.local && header.headRow.expandable && mouse.x >= 26)
-                header.app.toggle(header.headRow);
-        }
         onWheel: wheel => wheel.accepted = header.pane.scrollColumns(wheel)
 
         Shared.StatusTooltip {
