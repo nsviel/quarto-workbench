@@ -34,6 +34,8 @@ BLOCK_CLOSE = re.compile(r"^[ \t]*<!--[ \t]*/[ \t]*(?:BLOC|BLOCK)[ \t]*-->[ \t]*
 # The metadata of a block: the comments on the lines right after its opening marker, up to the first
 # other line. Further down, or after a blank line, a title comment is that of a slide.
 BLOCK_TITLE = re.compile(r"^[ \t]*<!--[ \t]*title[ \t]*:((?:(?!-->).)*)-->[ \t]*$")
+DURATION = re.compile(r"^[ \t]*<!--[ \t]*duration[ \t]*:((?:(?!-->).)*)-->[ \t]*$")
+FRONT_DURATION = re.compile(r"^duration[ \t]*:[ \t]*(.*?)(?:[ \t]+#.*)?$")
 DESCRIPTION = re.compile(r"^[ \t]*<!--[ \t]*description[ \t]*:")
 # Editorial title of a slide, shown by the structure instead of its heading. Inside a
 # commented-out slide its delimiters are escaped.
@@ -70,6 +72,8 @@ class Node:
     legacy: bool = False            # a block named in its opening marker
     head_end: int = 0               # line after the marker and metadata of a block
     fields: dict = field(default_factory=dict)   # "title", "description" -> (first line, end)
+    duration: int | None = None
+    duration_problem: str = ""
     children: list = field(default_factory=list)
 
     def walk(self):
@@ -244,14 +248,64 @@ def unescaped(text):
     return text
 
 
+def duration_seconds(value):
+    """Positive whole seconds, with a suffix or a minutes:seconds clock."""
+    found = re.fullmatch(r"([0-9]{1,9})\s*(s|sec|min|h)|([0-9]{1,11}):([0-5][0-9])", value.strip())
+    if not found:
+        return None
+    if found[3] is not None:
+        return (int(found[3]) * 60 + int(found[4])) or None
+    return (int(found[1]) * {"s": 1, "sec": 1, "min": 60, "h": 3600}[found[2]]) or None
+
+
+def read_duration(node, values):
+    if len(values) == 1:
+        node.duration = duration_seconds(values[0])
+    if len(values) > 1:
+        node.duration_problem = "Multiple duration values"
+    elif values and node.duration is None:
+        node.duration_problem = "Invalid duration: " + values[0]
+
+
+def slide_duration(lines, slide):
+    """Duration comments before implicit content or after an explicit boundary."""
+    first = slide.start if slide.marker == "implicit" else slide.line + 1
+    fields = []
+    comment = False
+    for index in range(first, slide.end):
+        line = lines[index].strip()
+        if slide.opening is not None:
+            if line == "-->":
+                break
+            line = unescaped(line)
+        if comment:
+            comment = "-->" not in line
+        elif found := DURATION.fullmatch(line):
+            fields.append((index, found[1].strip()))
+        elif line.startswith("<!--") and not BLOCK_OPEN.match(line) and not BLOCK_CLOSE.match(line):
+            comment = "-->" not in line
+        elif line:
+            break
+    if fields:
+        slide.fields["duration"] = tuple(index for index, _ in fields)
+    read_duration(slide, [value for _, value in fields])
+
+
 def block_metadata(lines, marker, named):
-    """({"title" or "description": (first line, end, text)}, line after them) of the block opened at
+    """(fields as (first line, end, text), line after them) of the block opened at
     `marker`. The older form, `named` in its marker, takes no title comment: it is a slide's."""
     found, index = {}, marker + 1
+    durations = 0
     while index < len(lines):
         title = not named and "title" not in found and BLOCK_TITLE.match(lines[index].rstrip("\r\n"))
         if title:
             found["title"] = (index, index + 1, unescaped(title[1].strip()))
+            index += 1
+            continue
+        duration = DURATION.fullmatch(lines[index].rstrip("\r\n"))
+        if duration:
+            durations += 1
+            found[f"duration{durations}"] = (index, index + 1, duration[1].strip())
             index += 1
             continue
         described = "description" not in found and description_of(lines, index)
@@ -456,6 +510,14 @@ def parse(text, slide_level=None, default_level=2):
     problem = f"The {unclosed[0][0]} opened at line {unclosed[0][1] + 1} is never closed: close it " \
         "before reorganising slides." if unclosed else ""
     root = Node("document", 0, len(lines))
+    target_values = []
+    for line in lines[:max(0, body - 1)]:
+        if match := FRONT_DURATION.fullmatch(line.rstrip()):
+            value = match[1].strip()
+            if len(value) >= 2 and value[0] in "\"'" and value[0] == value[-1]:
+                value = value[1:-1]
+            target_values.append(value)
+    read_duration(root, target_values)
 
     # Boundaries: (line, kind, data). Comments written right above a boundary move with it.
     boundaries = []
@@ -468,7 +530,8 @@ def parse(text, slide_level=None, default_level=2):
             slide_open = False
         elif kind == "hidden":
             start = index
-            while start > body and kinds[start - 1][0] == "comment":
+            while start > body and kinds[start - 1][0] == "comment" \
+                    and not DURATION.fullmatch(lines[start - 1].rstrip("\r\n")):
                 start -= 1
             if start > body and kinds[start - 1][0] not in ("blank", "meta", "open"):
                 start = index
@@ -483,7 +546,8 @@ def parse(text, slide_level=None, default_level=2):
             slide_open = False
         elif kind == "rule" or kind == "heading" and data[0] <= slide_level:
             start = index
-            while start > body and kinds[start - 1][0] == "comment":
+            while start > body and kinds[start - 1][0] == "comment" \
+                    and not DURATION.fullmatch(lines[start - 1].rstrip("\r\n")):
                 start -= 1
             if start > body and kinds[start - 1][0] not in ("blank", "meta", "open"):
                 start = index
@@ -513,6 +577,7 @@ def parse(text, slide_level=None, default_level=2):
                         title=data[1] if data[1] is not None else found.get("title", (0, 0, ""))[2],
                         description=found.get("description", (0, 0, ""))[2],
                         fields={name: span[:2] for name, span in found.items()})
+            read_duration(node, [span[2] for key, span in found.items() if key.startswith("duration")])
             stack[-1].children.append(node)
             stack.append(node)
         elif kind == "close":
@@ -543,6 +608,7 @@ def parse(text, slide_level=None, default_level=2):
             slide.line = line
             slide.quiz = any(QUIZ.match(lines[i]) for i in range(start, end) if i not in coded)
             slide.name_line, slide.name = title_comment(lines, slide)
+            slide_duration(lines, slide)
             slide.parts = parts_of(lines, slide, spans)
             if marker == "heading" and level < slide_level \
                     and (not opening or hidden_section(lines, kinds, boundaries, position, level)):
@@ -659,11 +725,13 @@ def restore_ending(original, result):
     return stripped + (ending or newline)
 
 
-def fingerprints(document):
+def fingerprints(document, ignore_duration=False):
     """Slide contents regardless of position, used to check that an edit lost nothing."""
     result = []
     for slide in document.slides():
-        lines = [line.strip() for line in document.lines[slide.start:slide.end]]
+        duration = slide.fields.get("duration", ()) if ignore_duration else ()
+        lines = [document.lines[index].strip() for index in range(slide.start, slide.end)
+                 if index not in duration]
         while lines and (not lines[0] or RULE.match(lines[0])):
             lines.pop(0)
         lines = [line for line in lines
@@ -691,11 +759,15 @@ def check(before, after_text, added=(), removed=()):
 def leading_comment(document):
     """True when a comment precedes the first slide: q2 then renders an extra, empty slide.
 
-    The title comment of a first slide without heading or rule belongs to that slide.
+    Editorial metadata before implicit content belongs to that first source slide.
     """
     titled = False
-    for line in document.lines[document.body:]:
-        line = line.strip()
+    first = next(iter(document.slides()), None)
+    timed = first.fields.get("duration", ()) if first and first.marker == "implicit" else ()
+    for index in range(document.body, len(document.lines)):
+        line = document.lines[index].strip()
+        if index in timed:
+            continue
         if TITLE.match(line):
             titled = True
         elif line:
@@ -994,7 +1066,8 @@ def edit_block(document, node, name, value):
     header = [marker] + [line for _, lines in parts for line in lines]
     rest = document.lines[node.head_end:]
     # A comment that follows the block's own must not become one of them.
-    if rest and (BLOCK_TITLE.match(rest[0].rstrip("\r\n")) or DESCRIPTION.match(rest[0])):
+    if rest and (BLOCK_TITLE.match(rest[0].rstrip("\r\n")) or DESCRIPTION.match(rest[0])
+                 or DURATION.fullmatch(rest[0].rstrip("\r\n"))):
         header.append(newline)
     result = "".join(document.lines[:node.start] + header + rest)
     if not rest and not document.text.endswith(("\n", "\r")):
@@ -1020,6 +1093,51 @@ def describe(document, identifier, text):
     if any(escaped in text for _, escaped in ESCAPES):
         raise EditError("Choose a description without “<!~~” or “~~>”.")
     return edit_block(document, node, "description", text)
+
+
+def set_duration(document, identifier, value):
+    """Change only the duration comments of one source slide."""
+    ensure_safe(document)
+    slide = document.nodes().get(identifier)
+    if slide is None or slide.kind != "slide":
+        raise EditError("Select a source slide.")
+    value = value.strip()
+    seconds = duration_seconds(value) if value else None
+    if value and seconds is None:
+        raise EditError("Enter a positive duration such as 90s, 2min or 1:30, or leave it empty.")
+    newline = newline_of(document.text)
+    fields = slide.fields.get("duration", ())
+    at = fields[0] if fields else slide.start if slide.marker == "implicit" else slide.line + 1
+    lines = list(document.lines)
+    for index in reversed(fields):
+        del lines[index]
+    if seconds is not None:
+        label = f"{seconds // 60}:{seconds % 60:02d}"
+        written = f"<!-- duration: {label} -->"
+        if slide.opening is not None:
+            written = written.replace("<!--", "<!~~").replace("-->", "~~>")
+        if at and not lines[at - 1].endswith(("\n", "\r")):
+            lines[at - 1] += newline
+        lines.insert(at, written + newline)
+        if slide.marker == "implicit" and any(n.kind == "block" and n.head_end == at
+                                               for n in document.root.walk()):
+            lines.insert(at, newline)
+    result = "".join(lines)
+    if not document.text.endswith(("\n", "\r")):
+        result = result.removesuffix(newline)
+    changed = parse(result, document.slide_level)
+    updated = changed.nodes().get(identifier)
+    def others(doc):
+        return [(n.id, n.kind, n.hidden, n.quiz, n.duration, n.duration_problem)
+                for n in doc.root.walk() if n.id != identifier]
+
+    if (changed.problem or not updated or updated.kind != "slide" or updated.duration != seconds
+            or updated.duration_problem or (updated.hidden, updated.quiz) != (slide.hidden, slide.quiz)
+            or others(changed) != others(document)
+            or fingerprints(document, True) != fingerprints(changed, True)
+            or section_paths(document, document.slides()) != section_paths(changed, changed.slides())):
+        raise EditError("The duration cannot be written safely; the document was left as is.")
+    return result, [identifier]
 
 
 def ungroup(document, identifier):
@@ -1064,6 +1182,8 @@ def toggle_hidden(document, ids):
                       if kinds[i][0] not in ("blank", "comment")), None)
         if first is None:
             raise EditError("This slide has nothing to hide.")
+        if slide.marker == "implicit":
+            first = min((first, *slide.fields.get("duration", ())))
         last = document.content_end(first, slide.end)
         inner = padded_line("".join(lines[first:last]), newline)
         for plain, escaped in ESCAPES:
@@ -1189,6 +1309,7 @@ def tree(document):
             "textEnd": document.content_end(node.start, node.end),
             "attributes": node.attributes, "marker": node.marker, "hidden": node.hidden, "quiz": node.quiz,
             "parts": node.parts, "description": node.description,
+            "duration": node.duration, "durationProblem": node.duration_problem,
             "commented": node.opening is not None, "name": node.name,
             "excerpt": excerpt(document, node) if node.kind == "slide" and not node.title else "",
             "children": [serial(child) for child in node.children],

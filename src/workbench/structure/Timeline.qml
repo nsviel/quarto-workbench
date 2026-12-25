@@ -29,27 +29,86 @@ Item {
     readonly property real maximumUnit: 240
     readonly property real pictureUnit: 48     // the width from which a slide shows its picture
 
-    readonly property real unit: Math.max(minimumUnit, Math.min(maximumUnit, app.timelineZoom))
-    readonly property bool pictured: unit >= pictureUnit
+    readonly property bool timed: app.timelineTime
+    readonly property real unit: Math.max(minimumUnit, Math.min(maximumUnit,
+        timed ? app.timelineTimeZoom : app.timelineZoom))
     readonly property var tracks: Logic.tracks(pane.rows)
-    readonly property int longest: tracks.reduce((most, track) => Math.max(most, track.cells.length), 0)
+    property var resizeDraft: null
+    readonly property int selectedIndex: pane.indexOfSelection()
+
+    function canResize(index) {
+        const slide = pane.rows[index]?.slide;
+        return !!slide?.id && !slide.hidden;
+    }
+
+    function planText(plan) {
+        if (!plan?.configured)
+            return "No time plan";
+        return Logic.clock(plan.total) + " planned"
+            + (plan.target == null ? "" : " / " + Logic.clock(plan.target));
+    }
+
+    function budgetText(plan) {
+        if (!plan?.configured)
+            return "";
+        const left = plan.target == null ? "" : plan.target >= plan.total
+            ? Logic.clock(plan.target - plan.total) + " left"
+            : Logic.clock(plan.total - plan.target) + " over";
+        const unresolved = plan.unresolved ? plan.unresolved + " unplanned" : "";
+        return [left, unresolved, plan.issues.length ? "⚠" : ""].filter(Boolean).join(" · ");
+    }
+
+    readonly property var plans: tracks.map(track => Logic.timePlan(pane.backend.trees[track.doc]?.tree,
+        resizeDraft?.doc === track.doc ? resizeDraft : null))
+    // Coordinates here are source places in Slides and minutes in Time. Span lookup and visible
+    // ranges share the same boundaries, including the zero-time marks for hidden or unplanned rows.
+    readonly property var axes: tracks.map((track, number) => {
+        const plan = plans[number];
+        const edges = [0];
+        const drawn = [];
+        const starts = [];
+        let seconds = 0;
+        for (let i = 0; i < track.cells.length; ++i) {
+            const row = pane.rows[track.cells[i]];
+            const duration = plan?.slides[row?.slide?.id]?.seconds ?? 0;
+            const from = timed ? seconds / 60 : i;
+            starts.push(seconds);
+            seconds += duration;
+            const to = timed ? seconds / 60 : i + 1;
+            edges.push(to);
+            const previous = drawn[drawn.length - 1];
+            if (from !== to || previous?.from !== from)
+                drawn.push({spot: i, from, to});
+        }
+        return {edges, drawn, starts};
+    })
+    readonly property real longest: axes.reduce((most, axis) => Math.max(most, axis.edges[axis.edges.length - 1]), 0)
 
     readonly property real laneWidth: Math.max(1, width - headerWidth)
-    readonly property real bodyHeight: Math.max(1, height - rulerHeight)
+    readonly property real bodyHeight: Math.max(1, height - rulerHeight - (contentWidth > laneWidth ? along.height : 0))
     // Room past the longest track, where a drop appends.
     readonly property real contentWidth: longest * unit + 48
     readonly property var layout: {
-        const result = [];
-        let y = 0;
-        for (const track of tracks) {
-            const ratio = pane.ratios[track.doc] ?? 16 / 9;
-            const bars = Math.max(1, track.levels) * barHeight;
-            const slide = pictured ? Math.round((unit - 2) / ratio) + 2 : 22;
-            const height = Math.max(52, pad + bars + 2 + slide + pad);
-            result.push({y, height, slideY: pad + bars + 2, slideHeight: slide});
-            y += height + 1;
+        const minimums = tracks.map(track => Math.max(84, pad * 2 + Math.max(1, track.levels) * barHeight + 34));
+        // Reserve minimum heights for deep block stacks, then share the rest among the tracks.
+        let available = bodyHeight - tracks.length;
+        let count = tracks.length;
+        const heights = [];
+        for (const deepest of minimums.map((_, i) => i).sort((a, b) => minimums[b] - minimums[a])) {
+            if (minimums[deepest] <= available / count)
+                break;
+            heights[deepest] = minimums[deepest];
+            available -= heights[deepest];
+            --count;
         }
-        return result;
+        let y = 0;
+        return tracks.map((track, i) => {
+            const slideY = pad + Math.max(1, track.levels) * barHeight + 2;
+            const height = heights[i] ?? Math.max(minimums[i], available / count);
+            const place = {y, height, slideY, slideHeight: height - slideY - pad};
+            y += height + 1;
+            return place;
+        });
     }
     readonly property real contentHeight: layout.length
         ? layout[layout.length - 1].y + layout[layout.length - 1].height + 1 : 0
@@ -73,6 +132,54 @@ Item {
     onScrollXChanged: app.prioritize()
     onScrollYChanged: app.prioritize()
     onUnitChanged: app.prioritize()
+    onTimedChanged: {
+        resizeDraft = null;
+        scrollX = 0;
+        Qt.callLater(() => {
+            show(pane.indexOfSelection());
+            app.prioritize();
+        });
+    }
+
+    function edge(number, spot) {
+        return axes[number]?.edges[spot] ?? 0;
+    }
+
+    // First visible candidate. A predecessor may cross the left edge.
+    function lowerBound(items, position) {
+        let low = 0;
+        let high = items.length;
+        while (low < high) {
+            const mid = Math.floor((low + high) / 2);
+            if (items[mid].from < position)
+                low = mid + 1;
+            else
+                high = mid;
+        }
+        return low;
+    }
+
+    function windowOf(number) {
+        const items = axes[number]?.drawn ?? [];
+        const first = Math.max(0, lowerBound(items, scrollX / unit) - 2);
+        const end = Math.min(items.length, lowerBound(items, (scrollX + laneWidth) / unit) + 2);
+        return {first, count: end - first};
+    }
+
+    function slideInfo(index) {
+        const row = pane.rows[index];
+        if (!row?.slide)
+            return null;
+        const number = trackOf(index);
+        const timing = plans[number]?.slides[row?.slide?.id];
+        return timing ? Object.assign({start: axes[number].starts[row.number - 1]}, timing) : null;
+    }
+
+    function timeText(info) {
+        return Logic.clock(info.start) + " · " + (info.status === "hidden" ? "hidden"
+            : info.status === "unresolved" ? "unplanned"
+            : (info.status === "estimated" ? "≈" : "") + Logic.clock(info.seconds));
+    }
 
     // --- Where the rows are ---------------------------------------------------------------------
 
@@ -91,18 +198,21 @@ Item {
     // The places [from, to) a row takes on its track, null for the header of a track.
     function placeOf(index) {
         const row = pane.rows[index];
-        const track = tracks[trackOf(index)];
+        const number = trackOf(index);
+        const track = tracks[number];
         if (!row || !track || row.column)
             return null;
         if (row.group) {
             const block = track.blocks.find(item => item.index === index);
-            return block ? {from: block.from, to: Math.max(block.to, block.from + 1)} : null;
+            return block ? {from: edge(number, block.from),
+                to: timed ? edge(number, block.to) : Math.max(block.to, block.from + 1)} : null;
         }
-        return {from: row.number - 1, to: row.number};
+        return {from: edge(number, row.number - 1), to: edge(number, row.number)};
     }
 
-    function segmentWidth(block) {
-        return Math.max(6, (block.to - block.from) * unit - 1);
+    function segmentWidth(number, block) {
+        const width = (edge(number, block.to) - edge(number, block.from)) * unit;
+        return timed ? (width || 3) : Math.max(6, width - 1);
     }
 
     function show(index) {
@@ -135,7 +245,7 @@ Item {
 
     // The row under a point, -1 between or after the slides.
     function indexAt(x, y) {
-        if (x < 0 || x >= width || y < rulerHeight || y >= height)
+        if (x < 0 || x >= width || y < rulerHeight || y >= rulerHeight + bodyHeight)
             return -1;
         const at = y - rulerHeight + scrollY;
         const number = layout.findIndex(place => at >= place.y && at < place.y + place.height);
@@ -148,12 +258,29 @@ Item {
         const inside = at - layout[number].y;
         const level = Math.floor((inside - pad) / barHeight);
         if (inside < layout[number].slideY - 2) {
-            const block = track.blocks.find(item => item.level === level && along >= item.from * unit
-                && along < item.from * unit + segmentWidth(item));
+            const block = track.blocks.find(item => item.level === level && along >= edge(number, item.from) * unit
+                && along < edge(number, item.from) * unit + segmentWidth(number, item));
             if (block)
                 return block.index;
         }
-        return track.cells[Math.floor(along / unit)] ?? -1;
+        if (!timed)
+            return track.cells[Math.floor(along / unit)] ?? -1;
+        const items = axes[number].drawn;
+        const first = lowerBound(items, along / unit);
+        let positive = -1;
+        for (let i = Math.max(0, first - 2); i < Math.min(items.length, first + 1); ++i) {
+            const span = items[i];
+            const length = (span.to - span.from) * unit;
+            if (along < span.from * unit || along >= span.from * unit + (length || 3))
+                continue;
+            if (length)
+                positive = track.cells[span.spot] ?? -1;
+            else if (inside >= layout[number].height - pad - 10)
+                return track.cells[span.spot] ?? -1;
+        }
+        if (positive >= 0)
+            return positive;
+        return -1;
     }
 
     // What a drop at this point aims at: a row and how far across it, or null. The header of a track
@@ -169,7 +296,7 @@ Item {
         if (index < 0 || index === tracks[number].head)
             return {index: tracks[number].head, ratio: 0.5};
         const span = placeOf(index);
-        return {index, ratio: (x - headerWidth + scrollX - span.from * unit) / ((span.to - span.from) * unit)};
+        return {index, ratio: (x - headerWidth + scrollX - span.from * unit) / ((span.to - span.from) * unit || 3)};
     }
 
     function itemAt(index) {
@@ -184,25 +311,31 @@ Item {
 
     // The slides whose pictures are on screen or about to be; none below the scale that shows them.
     function visibleRows() {
-        if (!pictured)
-            return [];
         const result = [];
-        const from = Math.max(0, Math.floor(scrollX / unit) - 1);
-        const to = Math.ceil((scrollX + laneWidth) / unit) + 1;
         tracks.forEach((track, number) => {
-            if (inView(number))
-                result.push(...track.cells.slice(from, to).filter(index => index !== undefined));
+            if (!inView(number))
+                return;
+            const range = windowOf(number);
+            for (const span of axes[number].drawn.slice(range.first, range.first + range.count))
+                if ((span.to - span.from) * unit >= pictureUnit)
+                    result.push(track.cells[span.spot]);
         });
         return result;
     }
 
     // The slide at the same place on the track above or under, else its last one.
     function neighbour(index, direction) {
-        const number = trackOf(index);
-        const other = tracks[number + direction];
-        if (!other || !other.cells.length)
+        const number = trackOf(index) + direction;
+        const other = tracks[number];
+        if (!other?.cells.length)
             return -1;
-        return other.cells[Math.min(placeOf(index)?.from ?? 0, other.cells.length - 1)] ?? -1;
+        const from = placeOf(index)?.from ?? 0;
+        if (!timed)
+            return other.cells[Math.min(from, other.cells.length - 1)] ?? -1;
+        const items = axes[number].drawn;
+        const at = lowerBound(items, from);
+        const span = items[at]?.from === from ? items[at] : items[Math.max(0, at - 1)];
+        return other.cells[span.spot] ?? -1;
     }
 
     // --- Scroll and scale -----------------------------------------------------------------------
@@ -231,17 +364,20 @@ Item {
     function zoomTo(value, x) {
         const next = Math.max(minimumUnit, Math.min(maximumUnit, value));
         const span = placeOf(pane.indexOfSelection());
-        const selected = span ? headerWidth + (span.from + 0.5) * unit - scrollX : -1;
+        const selected = span ? headerWidth + ((span.from + span.to) / 2) * unit - scrollX : -1;
         const anchor = selected >= headerWidth && selected <= width ? selected
             : x !== undefined && x >= headerWidth ? x : headerWidth + laneWidth / 2;
         const place = (anchor - headerWidth + scrollX) / unit;
-        app.timelineZoom = next;
+        if (timed)
+            app.timelineTimeZoom = next;
+        else
+            app.timelineZoom = next;
         scrollX = clampX(place * next - (anchor - headerWidth));
     }
 
     // The longest presentation as a whole.
     function fit() {
-        app.timelineZoom = Math.max(minimumUnit, Math.min(maximumUnit, (laneWidth - 48) / Math.max(1, longest)));
+        zoomTo((laneWidth - 48) / Math.max(1, longest));
         scrollX = 0;
     }
 
@@ -271,7 +407,15 @@ Item {
     Item {
         id: keys
         anchors.fill: parent
-        Keys.onPressed: event => root.pane.handleKey(event)
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Escape && durationHandle.heldIndex >= 0) {
+                durationHandle.heldIndex = -1;
+                root.resizeDraft = null;
+                event.accepted = true;
+            } else {
+                root.pane.handleKey(event);
+            }
+        }
         Keys.onReleased: event => {
             if (event.key === Qt.Key_Control && root.pane.dragging)
                 root.pane.setCopy(false);
@@ -291,19 +435,20 @@ Item {
         width: root.laneWidth
         height: root.rulerHeight
         clip: true
-        readonly property int step: Logic.rulerStep(root.unit, 36)
-        readonly property int from: Math.floor(root.scrollX / root.unit / step)
+        readonly property int step: root.timed ? Logic.timeRulerStep(root.unit) : Logic.rulerStep(root.unit, 36)
+        readonly property real pixelsPerStep: step * root.unit / (root.timed ? 60 : 1)
+        readonly property int from: Math.floor(root.scrollX / pixelsPerStep)
 
         Repeater {
-            model: Math.ceil(ruler.width / (ruler.step * root.unit)) + 2
+            model: Math.ceil(ruler.width / ruler.pixelsPerStep) + 2
             delegate: Item {
                 id: mark
                 required property int index
                 // Marks at 1, then at the multiples of the step: with a step of one, 1 is one of them.
-                readonly property int rank: ruler.from + index
-                readonly property int number: Math.max(1, rank * ruler.step)
-                visible: number <= root.longest && (rank > 0 || ruler.step > 1)
-                x: (number - 1) * root.unit - root.scrollX
+                readonly property real rank: ruler.from + index
+                readonly property real number: root.timed ? rank * ruler.step : Math.max(1, rank * ruler.step)
+                visible: root.timed ? number / 60 <= root.longest : number <= root.longest && (rank > 0 || ruler.step > 1)
+                x: (root.timed ? number / 60 : number - 1) * root.unit - root.scrollX
                 height: ruler.height
                 Rectangle {
                     width: 1
@@ -315,7 +460,7 @@ Item {
                     objectName: "rulerLabel"
                     x: 3
                     anchors.verticalCenter: parent.verticalCenter
-                    text: mark.number
+                    text: root.timed ? Logic.clock(mark.number) : mark.number
                     color: Shared.Config.textMuted
                     font.pixelSize: Shared.Config.popupFontMicro
                 }
@@ -350,9 +495,9 @@ Item {
                 height: place.height
 
                 // The slides that exist: those in sight, each keeping its cell while it stays there.
-                readonly property int firstPlace: Math.max(0, Math.floor(root.scrollX / root.unit) - 1)
-                readonly property int cellCount: near
-                    ? Math.min(entry.cells.length, Math.ceil(root.laneWidth / root.unit) + 3) : 0
+                readonly property var range: near ? root.windowOf(index) : ({first: 0, count: 0})
+                readonly property var plan: root.plans[index]
+                readonly property var axis: root.axes[index]
 
                 function itemOf(index) {
                     for (const items of [blocks, cells]) {
@@ -381,9 +526,9 @@ Item {
                                 required property int index
                                 readonly property var run: track.entry.loose[index] ?? ({from: 0, to: 0})
                                 objectName: "looseSegment"
-                                x: run.from * root.unit
+                                x: root.edge(track.index, run.from) * root.unit
                                 y: root.pad
-                                width: Math.max(1, (run.to - run.from) * root.unit - 1)
+                                width: root.segmentWidth(track.index, run)
                                 height: root.barHeight - 2
                                 color: Shared.Config.surfaceControl
                                 opacity: 0.6
@@ -405,9 +550,9 @@ Item {
                                 readonly property alias title: segmentTitle.text
                                 readonly property bool target: root.pane.dragging && root.pane.dropIndex === at
                                     && !root.pane.dropProblem
-                                x: block.from * root.unit
+                                x: root.edge(track.index, block.from) * root.unit
                                 y: root.pad + block.level * root.barHeight
-                                width: root.segmentWidth(block)
+                                width: root.segmentWidth(track.index, block)
                                 height: root.barHeight - 2
 
                                 // Down to the slides it holds, under them.
@@ -493,28 +638,31 @@ Item {
 
                         Repeater {
                             id: cells
-                            model: track.cellCount
+                            model: track.range.count
                             delegate: SlideCell {
                                 id: cell
                                 required property int index
                                 // The slot shows the place in sight that is `index` modulo the count.
-                                readonly property int spot: track.firstPlace
-                                    + ((index - track.firstPlace) % track.cellCount + track.cellCount)
-                                        % track.cellCount
+                                readonly property int slot: track.range.first
+                                    + ((index - track.range.first) % track.range.count + track.range.count)
+                                        % track.range.count
+                                readonly property var span: track.axis?.drawn[slot]
+                                readonly property real length: ((span?.to ?? 0) - (span?.from ?? 0)) * root.unit
                                 objectName: "timelineCell"
                                 pane: root.pane
-                                at: track.entry.cells[spot] ?? -1
+                                at: track.entry.cells[span?.spot ?? -1] ?? -1
                                 visible: !!row
-                                pictured: root.pictured
+                                pictured: length >= root.pictureUnit
                                 onScreen: track.near
                                 ground: pictured ? Shared.Config.surfaceRaised
                                     : row?.within !== "" ? Qt.alpha(root.tint(row), 0.4)
                                     : Shared.Config.surfaceControl
-                                x: spot * root.unit
-                                y: track.place.slideY
-                                width: Math.max(1, root.unit - (root.unit >= 8 ? 2 : 1))
-                                height: track.place.slideHeight
-                                border.width: selected || covered ? 2 : root.unit >= 8 ? 1 : 0
+                                x: (span?.from ?? 0) * root.unit
+                                y: track.place.slideY + (root.timed && !length ? track.place.slideHeight - height : 0)
+                                z: root.timed && !length ? 1 : 0
+                                width: root.timed ? (length || 3) : Math.max(1, length - (length >= 8 ? 2 : 1))
+                                height: root.timed && !length ? 10 : track.place.slideHeight
+                                border.width: length < 8 ? 0 : selected || covered ? 2 : 1
 
                                 // The title slide of a section.
                                 Rectangle {
@@ -526,12 +674,12 @@ Item {
                                 }
                                 // Its place in the source, where there is room to read it.
                                 Rectangle {
-                                    visible: root.unit >= 22 && !!cell.row
+                                    visible: cell.length >= 22 && !!cell.row
                                     x: 2
                                     y: parent.height - height - 2
                                     width: placeLabel.implicitWidth + 6
                                     height: placeLabel.implicitHeight
-                                    color: root.pictured ? Qt.alpha(Shared.Config.surface, 0.85) : "transparent"
+                                    color: cell.pictured ? Qt.alpha(Shared.Config.surface, 0.85) : "transparent"
                                     Shared.Caption {
                                         id: placeLabel
                                         objectName: "slidePlace"
@@ -598,6 +746,36 @@ Item {
                         color: Shared.Config.textMuted
                         font.pixelSize: Shared.Config.popupFontMini
                     }
+                    Shared.Caption {
+                        objectName: "trackPlan"
+                        x: 10
+                        y: 40
+                        width: parent.width - x - 8
+                        visible: root.timed || !!track.plan?.configured
+                        text: root.planText(track.plan)
+                        color: Shared.Config.textMuted
+                        font.pixelSize: Shared.Config.popupFontMini
+                    }
+                    Shared.Caption {
+                        objectName: "trackBudget"
+                        x: 10
+                        y: 54
+                        width: parent.width - x - 8
+                        text: root.budgetText(track.plan)
+                        color: track.plan?.issues.length ? Shared.Config.accent : Shared.Config.textMuted
+                        font.pixelSize: Shared.Config.popupFontMini
+                    }
+                    Shared.Caption {
+                        objectName: "selectedSlideTime"
+                        x: 10
+                        y: 68
+                        width: parent.width - x - 8
+                        readonly property var info: root.trackOf(root.selectedIndex) === track.index
+                            ? root.slideInfo(root.selectedIndex) : null
+                        text: info && (root.timed || track.plan?.configured) ? root.timeText(info) : ""
+                        color: Shared.Config.textPrimary
+                        font.pixelSize: Shared.Config.popupFontMini
+                    }
                 }
                 Rectangle {
                     x: root.headerWidth - 1
@@ -643,6 +821,85 @@ Item {
         onWheel: wheel => root.wheel(wheel)
     }
 
+    MouseArea {
+        id: durationHandle
+        objectName: "durationHandle"
+        z: 2
+        property int heldIndex: -1
+        property real originX
+        property real initialSeconds
+        property real pixelsPerMinute
+        property string revision
+        property string path
+        property string slideId
+        readonly property int candidate: root.canResize(root.pane.hoverIndex)
+            ? root.pane.hoverIndex : root.selectedIndex
+        readonly property int at: pressed && heldIndex >= 0 ? heldIndex : candidate
+        readonly property var span: root.timed && root.canResize(at) ? root.placeOf(at) : null
+        readonly property var place: span ? root.layout[root.trackOf(at)] : null
+        readonly property bool marker: !!span && span.to === span.from
+        readonly property real cellY: place ? root.rulerHeight + place.y - root.scrollY
+            + (marker ? place.height - root.pad - 10 : place.slideY) : 0
+        readonly property real edgeX: span ? root.headerWidth + span.from * root.unit - root.scrollX
+            + ((span.to - span.from) * root.unit || 3) : 0
+        x: edgeX - width
+        y: Math.max(root.rulerHeight, cellY)
+        width: span ? Math.min(9, (span.to - span.from) * root.unit * 0.4 || 3) : 0
+        height: place ? Math.max(0, Math.min(root.rulerHeight + root.bodyHeight, cellY + (marker ? 10 : place.slideHeight)) - y) : 0
+        visible: root.timed && (pressed || (!!span && x >= root.headerWidth && edgeX <= root.width
+            && height > 0 && !root.pane.dragging))
+        cursorShape: Qt.SizeHorCursor
+        preventStealing: true
+
+        Rectangle {
+            anchors.right: parent.right
+            width: Math.min(3, parent.width)
+            height: parent.height
+            color: Shared.Config.accent
+        }
+        Shared.StatusTooltip {
+            visible: durationHandle.pressed && !!root.resizeDraft
+            text: root.resizeDraft ? Logic.clock(root.resizeDraft.seconds) : ""
+        }
+
+        onPressed: mouse => {
+            const row = root.pane.rows[candidate];
+            if (!row || !root.canResize(candidate)) {
+                mouse.accepted = false;
+                return;
+            }
+            keys.forceActiveFocus();
+            heldIndex = candidate;
+            originX = mapToItem(root, mouse.x, mouse.y).x;
+            initialSeconds = root.slideInfo(heldIndex)?.seconds ?? 0;
+            pixelsPerMinute = root.unit;
+            path = row.doc;
+            slideId = row.slide.id;
+            revision = root.pane.backend.trees[path]?.rev ?? "";
+        }
+        onPositionChanged: mouse => {
+            if (!pressed || heldIndex < 0)
+                return;
+            const delta = mapToItem(root, mouse.x, mouse.y).x - originX;
+            if (!root.resizeDraft && Math.abs(delta) < 3)
+                return;
+            const seconds = Math.max(1, Math.round(initialSeconds + delta * 60 / pixelsPerMinute));
+            root.resizeDraft = {doc: path, id: slideId, seconds};
+        }
+        onReleased: {
+            const draft = root.resizeDraft;
+            root.resizeDraft = null;
+            heldIndex = -1;
+            if (draft && draft.seconds !== initialSeconds)
+                root.app.operate("duration", {doc: path, ids: [slideId], target: slideId,
+                    value: Logic.clock(draft.seconds), rev: revision});
+        }
+        onCanceled: {
+            root.resizeDraft = null;
+            heldIndex = -1;
+        }
+    }
+
     // What the pointer is on, told in full.
     Item {
         id: hotspot
@@ -657,12 +914,17 @@ Item {
                 const row = hotspot.row;
                 if (!row)
                     return "";
-                if (row.column)
-                    return root.app.documentPath(row.doc);
+                if (row.column) {
+                    const plan = root.plans[root.trackOf(root.pane.hoverIndex)];
+                    return [root.app.documentPath(row.doc), root.planText(plan), root.budgetText(plan),
+                        ...(plan?.issues ?? [])].filter(Boolean).join("\n");
+                }
                 if (row.group)
                     return [row.title + " · " + Logic.slidesText(row.count, row.hidden), row.node.description]
                         .filter(line => line).join("\n");
-                return row.number + " · " + row.title + (row.node?.hidden ? " (hidden)" : "");
+                const info = root.slideInfo(root.pane.hoverIndex);
+                return row.number + " · " + row.title + (row.slide?.hidden ? " (hidden)" : "")
+                    + (root.timed && info ? "\n" + root.timeText(info) : "");
             }
         }
     }

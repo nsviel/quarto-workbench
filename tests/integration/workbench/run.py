@@ -4677,7 +4677,7 @@ def zoomed_overview(session):
 def large_project(folder):
     """800 slides: sections and blocks, either alone, neither, and one long presentation."""
     def deck(name, count, sections, blocks):
-        lines = ["---", "format: revealjs", "---", ""]
+        lines = ["---", "format: revealjs", f"duration: {count}min", "---", ""]
         for index in range(count):
             if sections and index % 25 == 0:
                 lines += [f"# Section {index // 25 + 1}", ""]
@@ -4695,6 +4695,113 @@ def large_project(folder):
                                           ("CM5", 100, True, True)):
         (folder / name).mkdir(parents=True)
         (folder / name / "index.qmd").write_text(deck(name, count, sections, blocks))
+
+
+def time_scenario(session):
+    """Adaptive lanes, the shared time scale, live resizing and transactional duration entry."""
+    first = (DECK.replace("format: revealjs", "format: revealjs\nduration: 6min")
+             .replace("<!-- BLOC: Intro -->", "<!-- BLOC: Intro -->\n<!-- duration: 3min -->")
+             .replace("## Alpha\n", "## Alpha\n<!-- duration: 1min -->\n"))
+    session.first.write_text(first)
+    session.second.write_text("---\nformat: revealjs\nduration: 30s\n---\n\n"
+                              "## Delta\n<!-- duration: 45s -->\n\nd\n")
+    for name in ("CM3", "CM4"):
+        path = session.course / "CM" / name
+        path.mkdir()
+        (path / "index.qmd").write_text(
+            '---\nformat: revealjs\nduration: 3min\n---\n\n## Start\n\n'
+            '## Hidden {visibility="hidden"}\n<!-- duration: 99min -->\n\n'
+            '## Check\n<!-- duration: 1min -->\n\n'
+            '::: {.quiz}\n\n- [a]{.correct}\n\n::: {.answer}\n\nBecause.\n\n:::\n\n:::\n')
+    session.wait(lambda s: True, "window")
+    session.call("set", "toolsOpen", "false")
+    session.call("set", "overview", "true")
+    session.call("openFolder", session.course)
+
+    def layout():
+        return json.loads(session.call("timelineState"))
+
+    def wait(predicate, label):
+        return session.until(lambda: (lambda line: line if line and predicate(line) else None)(layout()),
+                             label, 30, layout)
+
+    def fills(line, count):
+        return len(line["tracks"]) == count and abs(line["bodyHeight"] - line["contentHeight"]) < 1 \
+            and all(abs(track["height"] - (line["bodyHeight"] / count - 1)) < 1 for track in line["tracks"])
+
+    session.call("resizeHeight", 1100)
+    four = wait(lambda line: fills(line, 4), "four tracks fill the body")
+    assert not four["timed"], four
+    session.call("resizeHeight", 650)
+    compact = wait(lambda line: line["contentHeight"] > line["bodyHeight"] + 1, "tracks overflow at their minimum")
+    assert all(track["height"] >= 84 for track in compact["tracks"]), compact
+    session.call("timelineWheel", 400, -360, 0)
+    wait(lambda line: line["scrollY"] > 0, "vertical scrolling when tracks overflow")
+    session.call("resizeHeight", 1100)
+    wait(lambda line: fills(line, 4) and line["scrollY"] == 0, "tracks fill again without scrolling")
+    session.call("toggleDisplayed", "CM3")
+    session.call("toggleDisplayed", "CM4")
+    two = wait(lambda line: fills(line, 2), "two tracks fill the body")
+    assert two["tracks"][0]["height"] > four["tracks"][0]["height"] * 1.9
+    session.call("dragSplitter", "workSplitter", 0, -80)
+    taller = wait(lambda line: fills(line, 2) and line["bodyHeight"] > two["bodyHeight"] + 70,
+                  "tracks adapt to the preview splitter")
+    session.call("resizeHeight", 1230)
+    wait(lambda line: fills(line, 2) and line["bodyHeight"] > taller["bodyHeight"], "tracks adapt to the window")
+
+    def cell(line, track, title):
+        return next((item for item in line["tracks"][track]["cells"] if item["title"] == title), {})
+
+    def check_ratio(line):
+        for item in (item for item in line["tracks"][0]["cells"] if item["ready"] and item["pictured"]):
+            width, height, native_width, native_height = item["image"]
+            assert min(width, height) > 0 and abs(width / height - native_width / native_height) < 0.02, item
+
+    session.call("pressRow", "CM/CM1/index.qmd", "Alpha", "false")
+    slide_axis = wait(lambda line: cell(line, 0, "Alpha").get("ready"), "a real thumbnail")
+    check_ratio(slide_axis)
+    assert session.call("click", "Switch to planned time").strip() == "true"
+    timed = wait(lambda line: line["timed"] and cell(line, 0, "Beta").get("ready"), "time axis")
+    one, two = timed["tracks"]
+    assert cell(timed, 0, "Alpha")["width"] == timed["unit"]
+    assert cell(timed, 0, "Beta")["width"] == timed["unit"] * 2
+    assert cell(timed, 1, "Delta")["width"] == timed["unit"] * 0.75
+    assert abs(one["blocks"][0]["width"] - timed["unit"] * 3) < 0.01
+    assert one["selectedTime"] == "1:00 · 1:00" and one["total"] == one["target"] == 360
+    assert two["summary"].startswith("0:15 over") and two["issues"] == ["Presentation · over by 0:15"]
+    assert cell(timed, 0, "Beta")["time"] == {"start": 120, "seconds": 120, "status": "estimated"}
+    assert "0:00" in [mark[0] for mark in timed["marks"]]
+    check_ratio(timed)
+
+    session.call("resizeSlideHold", timed["unit"])
+    draft = wait(lambda line: line["draft"] == 120, "live duration from the handle")
+    assert not draft["dragging"] and session.first.read_text() == first
+    assert cell(draft, 0, "Beta")["time"] == {"start": 180, "seconds": 60, "status": "estimated"}
+    session.call("release", 0)
+    resized = first.replace("<!-- duration: 1min -->", "<!-- duration: 2:00 -->")
+    session.wait(lambda s: session.first.read_text() == resized, "resize committed")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == first, "resize undone")
+    session.call("undo", "true")
+    session.wait(lambda s: session.first.read_text() == resized, "resize redone")
+
+    session.call("pressRow", "CM/CM1/index.qmd", "Alpha", "true")
+    assert session.call("pick", "Edit planned duration…").strip() == "true"
+    assert session.call("accept_field", "7:05").strip() == "true"
+    session.wait(lambda s: session.first.read_text() == resized.replace(
+        "<!-- duration: 2:00 -->", "<!-- duration: 7:05 -->"), "precise duration committed")
+    over = wait(lambda line: line["tracks"][0]["total"] == 425, "over-budget allocation")
+    assert over["tracks"][0]["unresolved"] == 4 and len(over["tracks"][0]["issues"]) == 3, over["tracks"][0]
+    assert over["tracks"][0]["summary"].startswith("1:05 over")
+
+    session.call("toggleDisplayed", "CM3")
+    quiz = wait(lambda line: len(line["tracks"]) == 3 and cell(line, 2, "Quiz · Check"), "quiz planned once")
+    assert quiz["tracks"][2]["total"] == 180
+    assert cell(quiz, 2, "Hidden")["time"] == {"start": 120, "seconds": 0, "status": "hidden"}
+    assert cell(quiz, 2, "Quiz · Check")["time"] == {"start": 120, "seconds": 60, "status": "explicit"}
+    assert session.call("click", "Switch to slide positions").strip() == "true"
+    back = wait(lambda line: not line["timed"] and cell(line, 2, "Hidden"), "back to source slides")
+    assert cell(back, 2, "Hidden")["width"] == cell(back, 2, "Quiz · Check")["width"]
 
 
 def scale_scenario(session):
@@ -4733,6 +4840,12 @@ def scale_scenario(session):
     print(f"scale: timeline, 20 jumps and 5 scales in {elapsed:.1f} s, longest interface gap "
           f"{float(session.call('longestGap')):.0f} ms, {cells} cells alive of 800", flush=True)
     assert cells < 200, ("cells out of sight were made", cells)
+    session.call("set", "timelineTime", "true")
+    session.call("scrollBoard", 0, 0.6)
+    timed = json.loads(session.call("timelineState"))
+    assert timed["timed"] and timed["scrollX"] > 0 and timed["tracks"][0]["total"] == 24000, timed
+    assert sum(len(track["cells"]) for track in timed["tracks"]) < 200
+    session.call("set", "timelineTime", "false")
     session.call("scrollBoard", 0, 0)
     start = time.monotonic()
     session.call("set", "overview", "false")
@@ -4806,7 +4919,7 @@ SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function 
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, sheet_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
     interrupted_presentations_scenario, execution_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
-    structure_scenario, modes_scenario, indicators_scenario, scale_scenario)}
+    structure_scenario, modes_scenario, indicators_scenario, time_scenario, scale_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding", "signin")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.
 PROFILES = {"smoke": ["smoke"], "full": [name for name in SCENARIOS if name != "smoke"]}

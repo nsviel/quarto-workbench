@@ -183,22 +183,27 @@ editor on it.
 
 | Mode | Shows |
 |---|---|
-| **Timeline** (default) | one horizontal track per presentation, every slide at its place in the source |
+| **Timeline** (default) | one horizontal track per presentation on a shared slide or time axis |
 | **Contact Sheet** | one column per presentation: every slide, block by block |
 
 #### Timeline
 
-- All tracks start together on one scale and scroll together. The ruler counts
-  source slides, the title slide and hidden ones included; it says nothing of
-  teaching time.
+- All tracks start together on one scale and scroll together. **Slides** counts
+  source slides, including the title slide and hidden slides. Switch to **Time**
+  for elapsed planned minutes and seconds.
+- The displayed tracks share the space below the ruler. More tracks or deeper
+  block stacks can require vertical scrolling at their minimum height. Pictures
+  fit the available width and height in their native proportions.
 - The header of a track stays in place: it gives the presentation, its slides,
   hidden slides and quizzes, marks the active one with an accented bar, and stands
   for the document (select it, its menu, drop on it to append).
-- Each block is a segment of its colour over its slides, as wide as these are
-  many, with its title, slide count and, where there is room, its description.
+- Each block is a segment of its colour over its slides. Its width represents
+  the source slide count or the allocated duration on the selected axis. It
+  shows the title, slide count and, where there is room, its description.
   Slides in no block are under a neutral band. A block without slides keeps a thin
   mark.
-- The scale goes from 3 to 240 pixels a slide: by `Ctrl`+wheel, the slider of the
+- The scale goes from 3 to 240 pixels per slide in Slides or per minute in Time.
+  Zoom with `Ctrl`+wheel, the slider of the
   header, or the button beside it, which shows the longest presentation whole. It
   is kept around the selected slide when that one is in sight. Under 48 pixels a
   slide is a plain cell; from there it shows its picture.
@@ -209,6 +214,66 @@ editor on it.
   place on the neighbouring track, `F2` asks for the name.
 - A click on the button at the end of a segment, or a double click on the segment,
   edits its [description](#block-titles-and-descriptions).
+
+#### Planned duration
+
+Set a presentation target with the top-level `duration` key in the QMD front
+matter, for example `duration: 50min`. Set a block budget in the consecutive
+metadata comments immediately after its opening marker, beside its title and
+description. Put a slide duration after its heading or horizontal rule, among
+blank lines and comments before its first content. For a slide without a
+heading or rule, put it before the first content, separated by a blank line
+from any preceding block metadata.
+
+```markdown
+<!-- BLOC -->
+<!-- title: Application pratique -->
+<!-- description: Mobiliser les notions en autonomie. -->
+<!-- duration: 20min -->
+
+## Travail en groupe
+
+<!-- duration: 15min -->
+
+## Correction collective
+
+<!-- /BLOC -->
+```
+
+Durations accept positive whole seconds (`90s` or `90sec`), minutes (`20min`),
+hours (`1h`), or a minutes and seconds clock (`1:30`). Each scope takes one
+duration. Invalid or repeated values are flagged in the track header tooltip.
+The example allocates 15 minutes explicitly and estimates 5 minutes for the
+correction.
+
+1. Reserve the duration of every visible source slide with an explicit value.
+   A quiz is one source slide even when it renders a question and several
+   answers. Hidden slides contribute zero and retain their metadata when
+   hidden or shown. The generated Quarto title page contributes zero.
+2. Resolve block budgets from the innermost block out. Subtract the time
+   already assigned inside each block and divide any positive remainder
+   equally among its eligible unassigned slides. An inner block with its own
+   budget handles its own unassigned slides. For a block without a budget, its
+   unassigned slides are eligible in the enclosing scope.
+3. At presentation level, subtract all allocated time from the target and
+   divide any positive remainder equally among the remaining eligible slides.
+   Start times accumulate in source order. The geometry uses the full
+   allocation and displayed clock values round to the nearest second.
+
+Explicit durations retain their full value even when a budget is exceeded.
+Track headers report planned and target time, remaining time or overrun, and
+any unplanned slides. Hover over the header for block budget warnings. Hidden
+and unplanned slides take no time. A thin mark represents zero-time slides
+at a shared position, and Slides mode gives each source slide its own cell.
+
+In Time mode, drag the accented right edge of a visible source slide to
+change its duration in whole seconds. The selected slide's header shows its
+planned start and duration, with `≈` for an estimated allocation.
+**Edit planned duration…** on the slide's context menu accepts precise input.
+Clear it to return the slide to budget allocation. Duration edits use the
+same undo and redo history as structural edits. The QMD stores the duration
+and its block and presentation budgets. Moving or copying a slide or block
+carries its authored metadata.
 
 #### Contact Sheet
 
@@ -1184,15 +1249,17 @@ covers the changes made under an open window, and the way from Overview to a
 slide and back. `execution` records what `q2` is asked: code cells run for
 Render with execution alone. `modes` covers the Timeline and the Contact Sheet:
 alignment and scale, the shared selection and preview, block descriptions,
-operations across tracks, the presentations shown, the splitter; `sheet` the
+operations across tracks, the presentations shown, the splitter. `time` covers
+adaptive track heights, native thumbnail proportions, both axes, budget
+allocation and live duration editing with undo and redo. `sheet` covers the
 blocks of the Contact Sheet and the numbers of the source in the tree;
 `indicators` covers the counts, after edits, undo, outside changes and
 transfers. With `--project`, Overview is also qualified on the copy: tracks
 aligned on one scale, counts checked against the files, sections restructured and
 restored, a block transferred with its resources, undone and redone, a
 presentation added and removed, a slide opened in the editor. `scale` generates
-800 slides and prints startup, mode switching, memory, capture, scrolling and
-zooming figures.
+800 slides, checks virtualization on both axes and prints startup, mode switching,
+memory, capture, scrolling and zooming figures.
 
 Profiles and selections add up: `--profile full --project <folder>`, and the
 project then counts as one more scenario in the total. The folder given is only

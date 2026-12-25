@@ -252,16 +252,21 @@ ShellRoot {
             const tracks = [], marks = [];
             const visit = item => {
                 if (item.objectName === "rulerLabel" && item.parent.visible)
-                    marks.push([Number(item.text), x(item.parent)]);
+                    marks.push([line.timed ? item.text : Number(item.text), x(item.parent)]);
                 if (item.objectName === "track") {
                     const cells = [], blocks = [];
                     const inside = child => {
-                        if (child.objectName === "timelineCell" && child.row)
+                        if (child.objectName === "timelineCell" && child.row) {
+                            const image = named(child, "thumbnail");
                             cells.push({title: child.row.title, number: child.row.number, x: x(child),
                                 width: child.width, selected: child.selected, hidden: !!child.row.node?.hidden,
                                 quiz: !!child.row.node?.quiz,
                                 pictured: named(child, "thumbnail").visible,
-                                ready: named(child, "thumbnail").status === Image.Ready});
+                                ready: image.status === Image.Ready,
+                                image: [image.paintedWidth, image.paintedHeight,
+                                    image.implicitWidth, image.implicitHeight],
+                                time: line.slideInfo(child.at)});
+                        }
                         if (child.objectName === "timelineBlock" && child.row)
                             blocks.push({title: child.title, x: x(child), width: child.width,
                                 selected: child.selected});
@@ -270,6 +275,9 @@ ShellRoot {
                     inside(item);
                     tracks.push({title: item.header.title, count: item.header.count, active: item.active,
                         header: x(item.header), y: Math.round(item.y), height: item.height,
+                        total: item.plan.total, target: item.plan.target, unresolved: item.plan.unresolved,
+                        issues: item.plan.issues, summary: named(item, "trackBudget").text,
+                        selectedTime: named(item, "selectedSlideTime").text,
                         cells: cells.sort((a, b) => a.x - b.x), blocks: blocks.sort((a, b) => a.x - b.x)});
                 }
                 item.children.forEach(visit);
@@ -277,8 +285,18 @@ ShellRoot {
             visit(line);
             return JSON.stringify({unit: line.unit, scrollX: line.scrollX, scrollY: line.scrollY,
                 headerWidth: line.headerWidth, width: line.width, content: line.contentWidth,
-                tracks: tracks.sort((a, b) => a.y - b.y), marks: marks.sort((a, b) => a[0] - b[0])});
+                bodyHeight: line.bodyHeight, contentHeight: line.contentHeight, timed: line.timed,
+                draft: line.resizeDraft?.seconds ?? null, dragging: board.dragging,
+                tracks: tracks.sort((a, b) => a.y - b.y), marks: marks.sort((a, b) => a[1] - b[1])});
         }
+        function resizeSlideHold(dx: real): void {
+            const handle = named(window.contentItem, "durationHandle");
+            const at = handle.mapToItem(window.contentItem, handle.width / 2, handle.height / 2);
+            mouse.mousePress(window.contentItem, at.x, at.y);
+            shell.held = Qt.point(at.x + dx, at.y);
+            mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
+        }
+
         // A wheel notch over the lane of the timeline.
         function timelineWheel(x: int, delta: int, modifiers: int): void {
             const line = named(named(window.contentItem, "overview"), "timeline");

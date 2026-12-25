@@ -10,9 +10,11 @@ Rectangle {
     color: "#a0000000"
     property var done: null
     property bool long: false
+    property bool allowEmpty: false
 
-    function ask(title, value, callback) {
+    function ask(title, value, callback, empty = false) {
         long = false;
+        allowEmpty = empty;
         heading.text = title;
         field.text = value;
         done = callback;
@@ -40,7 +42,7 @@ Rectangle {
             return;
         if (long)
             callback(area.text.replace(/^\n+|\s+$/g, ""));
-        else if (field.text.trim())
+        else if (allowEmpty || field.text.trim())
             callback(field.text.trim());
     }
 

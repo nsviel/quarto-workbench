@@ -803,6 +803,8 @@ class Workbench:
             text, selection = qmd.ungroup(document, target)
         elif op == "rename":
             text, selection = qmd.rename(document, target, value)
+        elif op == "duration":
+            text, selection = qmd.set_duration(document, target, value)
         elif op == "describe":
             text, selection = qmd.describe(document, target, value)
         else:

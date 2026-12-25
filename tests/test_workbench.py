@@ -945,6 +945,98 @@ class Blocks(unittest.TestCase):
             self.assertEqual(project.course_title(Path(folder), []), "")
 
 
+class Durations(unittest.TestCase):
+    def test_scopes_and_invalid_values(self):
+        text = """---
+format: revealjs
+duration: "1:30" # target
+format-options:
+  duration: 7min
+---
+
+## Loose
+
+<!-- BLOC -->
+<!-- title: Exercise -->
+<!-- duration: 1min -->
+<!-- description: Discuss the findings. -->
+
+## First
+
+<!-- duration: 15s -->
+
+Text
+
+## Second
+
+<!-- duration: soon -->
+
+## Third
+
+<!-- duration: 7s -->
+<!-- duration: 8s -->
+
+<!-- /BLOC -->
+"""
+        doc = qmd.parse(text)
+        tree = qmd.tree(doc)
+        block = tree["children"][1]
+        self.assertEqual((tree["duration"], block["duration"], block["description"]),
+                         (90, 60, "Discuss the findings."))
+        self.assertEqual([slide.duration for slide in doc.slides()], [None, 15, None, None])
+        self.assertIn("Invalid duration", doc.slides()[2].duration_problem)
+        self.assertIn("Multiple duration", doc.slides()[3].duration_problem)
+        fixed, _ = qmd.set_duration(doc, "s4", "0:12")
+        self.assertEqual(qmd.parse(fixed).slides()[-1].duration, 12)
+        removed, _ = qmd.set_duration(qmd.parse(fixed), "s4", "")
+        self.assertNotIn("duration: 0:12", removed)
+        self.assertIn("duration: soon", removed)
+        with self.assertRaisesRegex(qmd.EditError, "positive duration"):
+            qmd.set_duration(doc, "s2", "-1min")
+
+    def test_serialization_preserves_content_and_line_endings(self):
+        text = "## First\r\n\r\nOne\r\n\r\n## Last"
+        written, _ = qmd.set_duration(qmd.parse(text), "s2", "2min")
+        self.assertEqual(written, text + "\r\n<!-- duration: 2:00 -->")
+        self.assertEqual(qmd.set_duration(qmd.parse(written), "s2", "")[0], text)
+        implicit = qmd.parse("Opening paragraph\n\n## Next\n")
+        timed, _ = qmd.set_duration(implicit, "s1", "10s")
+        parsed = qmd.parse(timed)
+        self.assertFalse(qmd.leading_comment(parsed))
+        self.assertEqual([slide.duration for slide in parsed.slides()], [10, None])
+
+    def test_hidden_and_quiz_metadata_survive_source_edits(self):
+        text = ("## Visible\n\nOpening\n\n## Hidden\n<!-- duration: 20s -->\n\nContent\n\n"
+                "## Question\n<!-- duration: 1min -->\n\n::: {.quiz}\n\n- Yes\n\n"
+                "::: {.answer}\n\nAnswer\n\n:::\n\n:::\n")
+        doc = qmd.parse(text)
+        hidden, _ = qmd.toggle_hidden(doc, ["s2"])
+        parsed = qmd.parse(hidden)
+        self.assertTrue(parsed.slides()[1].hidden)
+        self.assertEqual(parsed.slides()[1].duration, 20)
+        edited, _ = qmd.set_duration(parsed, "s2", "25s")
+        self.assertIn("<!~~ duration: 0:25 ~~>", edited)
+        shown, _ = qmd.toggle_hidden(qmd.parse(edited), ["s2"])
+        self.assertEqual(qmd.parse(shown).slides()[1].duration, 25)
+        self.assertTrue(doc.slides()[2].quiz)
+        self.assertEqual(doc.slides()[2].duration, 60)
+        self.assertEqual(len(doc.slides()[2].parts), 2)
+
+    def test_moving_and_copying_duration_metadata(self):
+        source = qmd.parse("## Start\n\n<!-- BLOC: Lab -->\n<!-- duration: 4min -->\n\n"
+                           "## Exercise\n\n<!-- duration: 90s -->\n\nWork\n\n<!-- /BLOC -->\n")
+        dest = qmd.parse("## Destination\n\nIntro\n")
+        for keep in (False, True):
+            for identifier in ("s2", "b1"):
+                with self.subTest(keep=keep, identifier=identifier):
+                    before, after, _ = qmd.transfer(source, [identifier], dest, "doc", "after", keep=keep)
+                    tree = qmd.tree(qmd.parse(after))
+                    self.assertEqual(qmd.parse(after).slides()[-1].duration, 90)
+                    self.assertEqual(tree["children"][-1]["duration"], 240 if identifier == "b1" else 90)
+                    self.assertEqual("duration: 90s" in before, keep)
+                    self.assertEqual("duration: 4min" in before, keep or identifier == "s2")
+
+
 class Thumbnails(unittest.TestCase):
     def test_cache_is_bounded_by_count_and_size(self):
         with tempfile.TemporaryDirectory() as directory:

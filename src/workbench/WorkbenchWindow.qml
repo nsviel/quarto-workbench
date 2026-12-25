@@ -47,6 +47,8 @@ FloatingWindow {
     property var modes: ({})
     readonly property string overviewMode: ["sheet", "thumbnails"].includes(modes[backend.course?.path])
         ? "sheet" : "timeline"
+    property bool timelineTime: false
+    property real timelineTimeZoom: 64
     property real timelineZoom: 64          // pixels a slide takes along a track
     // Project -> the presentations left out of its Overview: a new one is shown.
     property var leftOut: ({})
@@ -693,6 +695,20 @@ FloatingWindow {
         });
     }
 
+    function editSlideDuration(path, id) {
+        const data = backend.trees[path];
+        const node = data && Logic.find(data.tree, id);
+        if (node?.kind !== "slide")
+            return;
+        prompt.ask("Planned duration · " + Logic.label(node) + " (e.g. 1:30, or empty)",
+            node.duration == null ? "" : Logic.clock(node.duration), value => {
+                if (backend.trees[path]?.rev !== data.rev)
+                    notify("The document changed meanwhile: select again.", true);
+                else if (node.durationProblem || value !== (node.duration == null ? "" : Logic.clock(node.duration)))
+                    operate("duration", {doc: path, ids: [id], target: id, value, rev: data.rev});
+            }, true);
+    }
+
     // What the keyboard and the thumbnails follow: the tree, or the Overview when it is shown.
     readonly property var structure: overview ? board : tree
 
@@ -914,7 +930,7 @@ FloatingWindow {
             if (!data || (!ids.length && !["new", "ungroup", "rename", "paste", "describe"].includes(op)))
                 return;
             // Saving may have renumbered the nodes: what was asked would then reach others.
-            if (Logic.shape(data.tree) !== named) {
+            if (Logic.shape(data.tree) !== named || (op === "duration" && args.rev !== data.rev)) {
                 notify("The document changed meanwhile: select again.", true);
                 return;
             }

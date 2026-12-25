@@ -443,6 +443,9 @@ Item {
             ] : [], many ? [
                 {text: "Group into a block", glyph: "󰉗", shortcut: "Ctrl+G", run: () => app.group()},
                 renamable(one) && {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.editName()},
+                root.timelined && ["slide", "section"].includes(one?.kind)
+                    && {text: "Edit planned duration…", glyph: "󰔛",
+                        run: () => app.editSlideDuration(app.doc, one.kind === "section" ? one.children[0].id : one.id)},
                 one?.kind === "block"
                     && {text: "Edit description…", glyph: "󰦨", run: () => app.describeBlock(app.doc, one.id)},
                 one?.kind === "block"
@@ -702,6 +705,15 @@ Item {
             title: root.overview ? "Overview" : "Structure"
             glyph: ""
             actions: [
+                Shared.PopupActionButton {
+                    objectName: "timelineAxis"
+                    visible: root.timelined
+                    compact: true
+                    quiet: true
+                    text: root.app.timelineTime ? "Time" : "Slides"
+                    tooltip: root.app.timelineTime ? "Switch to slide positions" : "Switch to planned time"
+                    onClicked: root.app.timelineTime = !root.app.timelineTime
+                },
                 // The scale of the timeline, also with Ctrl and the wheel.
                 Shared.ThinSlider {
                     objectName: "timelineZoom"
@@ -713,7 +725,7 @@ Item {
                     from: Math.log(3)
                     to: Math.log(240)
                     stepSize: 0
-                    value: Math.log(root.app.timelineZoom)
+                    value: Math.log(root.app.timelineTime ? root.app.timelineTimeZoom : root.app.timelineZoom)
                     Accessible.name: "Zoom"
                     onMoved: timeline.item?.zoomTo(Math.exp(value))
                 },

@@ -422,6 +422,77 @@ function rulerStep(unit, room) {
     return [1, 2, 5, 10, 20, 50, 100, 200, 500].find(step => step * unit >= room) ?? 1000;
 }
 
+// Resolve budgets from the innermost block out. Each scope passes its unassigned slides up
+// unless it has its own budget. Hidden slides and rendered quiz parts never enter the pool.
+function timePlan(tree, draft) {
+    const slides = {};
+    const issues = [];
+    let configured = !!draft;
+    function allocate(node) {
+        configured = configured || node.duration != null || !!node.durationProblem;
+        const label = node.kind === "document" ? "Presentation" : durationLabel(node);
+        if (node.durationProblem)
+            issues.push(label + " · " + node.durationProblem);
+        if (node.kind === "slide") {
+            const explicit = draft?.id === node.id ? draft.seconds : node.duration;
+            const entry = {seconds: node.hidden ? 0 : explicit ?? 0,
+                status: node.hidden ? "hidden" : explicit != null ? "explicit" : "unresolved"};
+            slides[node.id] = entry;
+            return {total: entry.seconds, pending: entry.status === "unresolved" ? [entry] : []};
+        }
+
+        let total = 0;
+        let pending = [];
+        for (const child of node.children) {
+            const part = allocate(child);
+            total += part.total;
+            for (const slide of part.pending)
+                pending.push(slide);
+        }
+        if (node.duration != null) {
+            const remaining = node.duration - total;
+            if (remaining < 0)
+                issues.push(label + " · over by " + clock(-remaining));
+            if (pending.length && remaining > 0) {
+                const share = remaining / pending.length;
+                for (const slide of pending) {
+                    slide.seconds = share;
+                    slide.status = "estimated";
+                }
+                total = node.duration;
+                pending = [];
+            } else if (node.kind === "block") {
+                if (pending.length)
+                    issues.push(label + " · " + pending.length + " slides without a duration");
+                else if (remaining > 0)
+                    issues.push(label + " · " + clock(remaining) + " unallocated");
+                // An ancestor cannot assign time inside a block with its own exhausted budget.
+                pending = [];
+            }
+        }
+        return {total, pending};
+    }
+    function durationLabel(node) {
+        return node.title || (node.kind === "slide" ? "Slide " : "Block ") + node.id.slice(1);
+    }
+    if (!tree)
+        return {slides, total: 0, target: null, issues, configured, unresolved: 0};
+    const plan = allocate(tree);
+    const unresolved = Object.values(slides).filter(slide => slide.status === "unresolved").length;
+    return {slides, total: plan.total, target: tree.duration, issues, configured, unresolved};
+}
+
+function clock(seconds) {
+    const rounded = Math.round(Math.abs(seconds));
+    return Math.floor(rounded / 60) + ":" + String(rounded % 60).padStart(2, "0");
+}
+
+function timeRulerStep(unit) {
+    const seconds = 55 / unit * 60;
+    const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+    return steps.find(step => step >= seconds) ?? Math.ceil(seconds / 3600) * 3600;
+}
+
 // --- Structural editing ---------------------------------------------------------------------------
 
 // What tells a node from the others whatever its id becomes: ids are positions.
