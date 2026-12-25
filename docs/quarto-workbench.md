@@ -113,8 +113,8 @@ Three columns, which first take 20, 52 and 28 % of the window:
 
 | Column | Content |
 |---|---|
-| left, navigation | **Structure**; in Overview, **Project** |
-| centre, work | **Slide**, and under it the editor; or **Overview** in their place |
+| left, navigation | **Structure**, in Editor only |
+| centre, work | **Slide**, and under it the editor or **Overview** |
 | right, tools | **Resources**, under it the dock (assistant, terminal), and at the very bottom the diagnostics |
 
 The two side columns are resized by their splitter and each folds with its
@@ -144,13 +144,14 @@ whatever the width of the two sides, the switch between the two modes, the activ
 one on a coloured background:
 
 - **Editor** shows the editor and the slide.
-- **Overview** (`Ctrl+Shift+O`) lays the project out in their place: see
-  [below](#overview).
+- **Overview** (`Ctrl+Shift+O`) keeps the slide and lays the project out under
+  it: see [below](#overview).
 
 Both keep the same selection. In a narrow window, the names are shortened. On the
 right, the icons with tooltips:
 
-- **Structure** and **Tools** show or hide the left column and the right one.
+- **Structure** (in Editor) and **Tools** show or hide the left column and the
+  right one.
 
 Then, after a separator:
 
@@ -164,57 +165,77 @@ afterwards the chosen shares are kept.
 
 ### Overview
 
-Three modes, chosen with the switch at the left of its header and remembered for each
-project. They are views of one structural model: selection, menu, keys, drag and
-drop, undo and transfers between presentations are the same in all.
+Two areas, one over the other, without a left column:
+
+- **Slide**, the same pane as in Editor, shows the selected slide in its native
+  format, with the presentation and the number of the slide in its source in the
+  header, the previous and next slide, the fragments and **live**. It folds by its
+  header and takes the whole column with its maximise button.
+- **Overview**, under it, in one of two modes. The splitter between them is
+  remembered, apart from that of Editor, as are the folding and maximising of
+  Slide here.
+
+The switch at the left of its header chooses the mode, remembered for each
+project. Both are views of one structural model: selection, menu, keys, drag and
+drop, undo and transfers between presentations are the same in both and in
+Editor. A click on a slide shows it above; a double click, or `Enter`, opens the
+editor on it.
 
 | Mode | Shows |
 |---|---|
-| **Structure** (default) | one column per presentation: cover, sections, blocks and slides in their hierarchy, each slide beside its thumbnail |
-| **Blocks** | one column per presentation: a coloured area per block, with its title, slide count and description |
-| **Thumbnails** | one column per presentation: a contact sheet of every slide, block by block |
+| **Timeline** (default) | one horizontal track per presentation, every slide at its place in the source |
+| **Contact Sheet** | one column per presentation: every slide, block by block |
 
-- In **Structure**, the headers of sections and blocks stay compact, without a
-  thumbnail.
-- There and in the tree of Editor, only titles written in the source show, as a
-  heading or a `title:` comment; a slide without one can still be named (`F2`).
-  Each slide is numbered by its place in the source, under its title, or in its
-  place: the title slide and the slide of a section count, as do hidden ones, and
-  a quiz counts once. The number follows edits without a render; the one under
-  the preview is that of the deck, and may differ.
-  An open block is recessed, darker than the panel, with what it shows.
-- In **Blocks**, `▶` (or a double click, or `←` `→`) opens a block, a section or
-  the cover on its content; loose slides in a row are gathered as `N slides`,
-  which selects, moves and copies them all. A selection inside a closed row marks
-  it; the first press of a key that acts on it, or its menu, opens down to it, so
-  nothing is changed unseen. The colours only tell neighbouring blocks apart.
-- A double click on the [description](#block-descriptions) of a block, or **Edit
-  description…** in its menu, edits it (`Ctrl+Enter` saves, `Esc` cancels).
-- A column of **Thumbnails** holds as many slides abreast as its width allows, in
-  their shape, without titles. A slide opening a
-  section stands for that section: it selects and moves it whole. `←` `→` go
-  from one slide to the next, `↑` `↓` a line at a time, `F2` asks for the name.
-  Only the thumbnails on screen are captured.
-- There, each [block](#blocks) starts its own grid, under a header with its title
-  and slide count, marked by its colour; the slides after it that are in no block
-  start another. The header selects, renames and moves the block, and takes a
-  drop before, inside or after it. `▶` (a double click, or `←` `→`) closes and
-  opens it, for as long as the window. As in **Blocks**, nothing acts on a
-  selection that a closed block hides before showing it, and a range that only
-  passes into an open block does not take the whole of it.
-- Columns scroll on their own; when they do not all
-  fit (at least 280 px each), the horizontal bar, the horizontal wheel or
-  `Shift`+wheel move across them.
-- The header of a presentation stands for the document: select it, its menu, drop
-  on it to append at the end. Its tooltip gives the path.
-- A double click on a slide, or `Enter`, opens the editor on it.
+#### Timeline
 
-On the left, **Project** lists every presentation. Choosing one makes it active,
-marked by an accented bar, and brings it into view. The eye before each says
-whether Overview shows it, **All** and **None** set them together, and the line
-above counts those shown and their slides. This is apart from the active one,
-which may be left out (no key then acts on it), is remembered for each project,
-and writes nothing in any file. A new presentation is shown.
+- All tracks start together on one scale and scroll together. The ruler counts
+  source slides, the title slide and hidden ones included; it says nothing of
+  teaching time.
+- The header of a track stays in place: it gives the presentation, its slides,
+  hidden slides and quizzes, marks the active one with an accented bar, and stands
+  for the document (select it, its menu, drop on it to append).
+- Each block is a segment of its colour over its slides, as wide as these are
+  many, with its title, slide count and, where there is room, its description.
+  Slides in no block are under a neutral band. A block without slides keeps a thin
+  mark.
+- The scale goes from 3 to 240 pixels a slide: by `Ctrl`+wheel, the slider of the
+  header, or the button beside it, which shows the longest presentation whole. It
+  is kept around the selected slide when that one is in sight. Under 48 pixels a
+  slide is a plain cell; from there it shows its picture.
+- A section is told by its title slide, marked at its left, which selects and
+  moves the whole of it.
+- The wheel scrolls the tracks; with `Shift`, or when they all fit, it goes along
+  them. `←` `→` go from one slide to the next, `↑` `↓` to the slide at the same
+  place on the neighbouring track, `F2` asks for the name.
+- A click on the button at the end of a segment, or a double click on the segment,
+  edits its [description](#block-titles-and-descriptions).
+
+#### Contact Sheet
+
+- A column holds as many slides abreast as its width allows, in their shape,
+  without titles. A slide opening a section stands for that section.
+- Each [block](#blocks) starts its own grid, under a header with its title, slide
+  count and description on one line, marked by its colour; the slides after it
+  that are in no block start another. The header selects, renames and moves the
+  block, and takes a drop before, inside or after it.
+- `▶` (a double click, or `←` `→`) closes and opens a block, the button of the
+  header all of them, for as long as the window. Nothing acts on a selection that
+  a closed block hides before showing it, and a range that only passes into an
+  open block does not take the whole of it.
+- The button at the right of a block header, or a double click on its
+  description, edits it.
+- `←` `→` go from one slide to the next, `↑` `↓` a line at a time.
+- Columns scroll on their own; when they do not all fit (at least 280 px each),
+  the horizontal bar, the horizontal wheel or `Shift`+wheel move across them.
+
+#### Presentations shown
+
+**Presentations**, at the right of the header, lists every presentation with a
+switch saying whether Overview shows it, **All** and **None**, and the slides of
+the project and of those shown. A click on a name makes it active. This is apart
+from the active one, which may be left out (no key then acts on it), is
+remembered for each project, and writes nothing in any file. A new presentation
+is shown.
 
 #### Block titles and descriptions
 
@@ -233,35 +254,34 @@ shown; where some are hidden, they are named.
 
 | Where | Indicator |
 |---|---|
-| Top of **Project** | presentations and all their slides; `N visible · M hidden` if any is hidden; those shown and their slides |
-| Entry of **Project** | slides shown, and a bar: its volume beside the largest presentation |
-| Header of a presentation | `N slides`, or `N visible · M hidden` |
-| Under it, in **Blocks** | quizzes shown |
-| Cover, section and block rows | slides shown, then `· M hidden`; a section counts its title slide |
-| Row `N slides` | `M hidden` |
+| Top of **Presentations** | presentations and all their slides; `N visible · M hidden` if any is hidden; those shown and their slides |
+| Entry of **Presentations** | slides shown |
+| Header of a track | slides, hidden ones, and quizzes shown |
+| Header of a column | slides and hidden ones; under it, quizzes shown |
+| Block | its slides |
 
-The structure of Editor mode has none. They are read from the same trees as the
-rows, so they follow edits, undo, transfers and changes made outside; only the
-presentation that changed is counted again. A presentation that cannot be read
-is counted among the presentations, without slides. There is no estimate of
-duration and no score.
+They are read from the same trees as the rows, so they follow edits, undo,
+transfers and changes made outside; only the presentation that changed is counted
+again. A presentation that cannot be read is counted among the presentations,
+without slides. There is no estimate of duration and no score.
 
 #### Workflow
 
 1. Open the folder: its presentations are found and listed, and the list follows
    files created, renamed and removed.
-2. `Ctrl+Shift+O`, choose in **Project** what to compare, then read the plan in
-   **Blocks**, the titles in **Structure**, the look in **Thumbnails**.
-3. Select and reorganise in any mode, within a presentation or across; a transfer
-   takes its resources. `Ctrl+Z` undoes it as one step.
+2. `Ctrl+Shift+O`, choose under **Presentations** what to compare, read the plan
+   on the **Timeline** zoomed out, the slides zoomed in or in the **Contact
+   Sheet**.
+3. Select and reorganise in either mode, within a presentation or across; a
+   transfer takes its resources. `Ctrl+Z` undoes it as one step.
 4. Double click a slide, or `Enter`, to write it; `Ctrl+Shift+O` comes back to
    Overview as it was left.
 
 What Overview does not do is listed under [Limits](#limits).
 
-Selection, folds and scroll positions are kept when switching between modes, so
-Overview is found again as it was left. When columns appear or go, each keeps its
-scroll and the one at the left edge stays there.
+Selection is kept when switching between modes, which render nothing again; each
+opens at the selection. When columns appear or go, each keeps its scroll and the
+one at the left edge stays there.
 
 ### Surfaces
 
@@ -293,7 +313,7 @@ There is no global status bar. Passing information (reload, import,
 presentation) replaces the document name in the window header for a few seconds;
 failures go to the **Errors** tab of the [diagnostics](#diagnostics), and nowhere
 else. **Saved** stays in the editor header, the state of sessions in their tabs.
-With Slide folded (or in Overview mode), the render state is no longer visible;
+With Slide folded, the render state is no longer visible;
 the diagnostic counters are, as long as the right column is shown.
 
 ### Resources
@@ -365,8 +385,9 @@ successful save.
 
 In `$XDG_STATE_HOME/quarto-workbench/quickshell/workbench/`: working folder,
 document and selection, for each presentation the slide left, open branches, Editor or Overview, widths and folding of the side
-columns, shares, folding and maximising of the panes, mode of Overview and
-presentations left out of it for each project, share of the resource tree,
+columns, shares, folding and maximising of the panes in each mode, scale of the
+Timeline, mode of Overview and presentations left out of it for each project,
+share of the resource tree,
 type of the active tab, tab and height of the diagnostics.
 
 Conversations and processes do not survive the closing of the window. On
@@ -548,7 +569,7 @@ of several follows its slides when the file changes outside the application.
 | Operation | Keys | Where it lands |
 |---|---|---|
 | Cut, copy | `Ctrl+X`, `Ctrl+C` | the QMD also goes to the system clipboard |
-| Paste | `Ctrl+V` | after the selection, in this presentation or another; at the end when the column header is selected |
+| Paste | `Ctrl+V` | after the selection, in this presentation or another; at the end when a presentation header is selected |
 | Paste inside | menu | at the end of the selected block or section |
 | Duplicate | `Ctrl+D` | after the selection |
 | Move | drag, `Alt+↑` `Alt+↓` | one step: past a block as a whole, into the next section under its title |
@@ -791,12 +812,12 @@ every render. The
 render writes nothing in the course.
 
 **Thumbnails are captured on demand**, one at a time: those of the rows on screen
-(with a few around them), in the tree, in **Structure** or in **Thumbnails**, and of the slide shown
+(with a few around them), in the tree or in Overview, and of the slide shown
 and its neighbours. Each request replaces the previous one, so what has been
-scrolled past is given up. A presentation shown in **Structure** or **Thumbnails** that is not the
-active one is rendered when its slides come into view. Entering **Thumbnails**, or
-`F5`, renders the presentations in view again, which takes up a changed image,
-style or configuration.
+scrolled past is given up. A presentation shown in Overview that is not the
+active one is rendered when its slides come into view. `F5` renders the
+presentations in view again, which takes up a changed image, style or
+configuration.
 
 **Thumbnails** are captured from the last deck of a presentation, rendered
 without execution when there is none or it is out of date. The cache is keyed by
@@ -816,8 +837,8 @@ typing and runs the cells of the active presentation **once**. Nothing is
 remembered. If the file changes before the render starts, nothing is run.
 
 The computed result stays until the next render of that presentation, which shows
-the cells as code again: a save, choosing it again, an outside change, `F5`,
-entering **Thumbnails**. Until then **Present** opens it, and its thumbnails show the
+the cells as code again: a save, choosing it again, an outside change, `F5`.
+Until then **Present** opens it, and its thumbnails show the
 outputs; cached ones may still be shown at the next opening, until the first render
 replaces them. A non-executing render does not reuse computed outputs, except
 those a notebook stores.
@@ -1045,23 +1066,27 @@ and a copy of the four Big Data lectures (293 slides):
 
 | Measure | 800 slides | Big Data |
 |---|---|---|
-| Columns shown after opening the folder | 220 ms | |
-| Change of mode, rows rebuilt | 28 to 35 ms | 17 to 26 ms |
-| Change of mode, laid out | 51 to 67 ms | 28 to 55 ms |
-| First thumbnail | 44 ms | 29 ms |
-| Those on screen (25 to 27) | 2.7 s | 4.1 s |
-| Longest interface gap, scrolling / changing mode | 27 / 142 ms | 29 ms / — |
-| Window / Chromium memory (PSS) with thumbnails | 200 / 310 MB | 190 / 490 MB |
-| Thumbnail cache after the run | 73 files, 0.4 MB | 44 files, 1.1 MB |
+| Overview shown after opening the folder | 195 ms | |
+| Change of mode, rows rebuilt | 10 to 25 ms | 8 to 11 ms |
+| Change of mode, laid out | 35 to 55 ms | 20 to 25 ms |
+| Those on screen in the Contact Sheet, first time | | 4.6 s |
+| Longest interface gap, scrolling and zooming / changing mode | 62 / 51 ms | 31 ms / — |
+| Timeline cells in existence | under 100 | |
+| Window / Chromium memory (PSS) with thumbnails | 230 / 340 MB | 200 / 800 MB |
 
 Synthetic slides are a few lines of text; real ones weigh about 25 KB each.
 
 ## Limits
 
-- **Thumbnails** of a presentation other than the active one need one render and one
+- Thumbnails of a presentation other than the active one need one render and one
   page load before its first image; the one Chromium page serves them in turn.
 - Titles are cut short when several columns share a narrow window.
-- A folder with many presentations creates one column for each, on screen or not.
+- A folder with many presentations creates one track or column for each, on screen
+  or not.
+- Changing the mode of Overview renders nothing: a changed image or style shows
+  in the other presentations after `F5`.
+- Sections have no segment or count of their own in Overview, and are not folded
+  there; the hierarchy is that of **Structure** in Editor.
 - [Indicators](#indicators) count source slides, not the pages of the deck: a
   quiz counts once, and slides written in an included fragment or produced by
   code are not counted.
@@ -1155,16 +1180,17 @@ once what it changed is laid out, so the next one may click on it.
 renders and failures per presentation, transfers and restoration. `discovery`
 covers the changes made under an open window, and the way from Overview to a
 slide and back. `execution` records what `q2` is asked: code cells run for
-Render with execution alone. `modes` covers the modes of Overview, the
-switches between them, block descriptions, the displayed presentations and the
-contact sheet; `sheet` the blocks of the contact sheet and the thumbnails of
-**Structure**; `indicators`
-covers the counts in them, after edits, undo, outside
-changes and transfers. With `--project`, Overview is also qualified on the copy:
-counts checked against the files, sections restructured and restored, a block
-transferred with its resources, undone and redone, a presentation added and
-removed, a slide opened in the editor. `scale` generates 800 slides and prints startup, mode switching,
-memory, capture and scrolling figures.
+Render with execution alone. `modes` covers the Timeline and the Contact Sheet:
+alignment and scale, the shared selection and preview, block descriptions,
+operations across tracks, the presentations shown, the splitter; `sheet` the
+blocks of the Contact Sheet and the numbers of the source in the tree;
+`indicators` covers the counts, after edits, undo, outside changes and
+transfers. With `--project`, Overview is also qualified on the copy: tracks
+aligned on one scale, counts checked against the files, sections restructured and
+restored, a block transferred with its resources, undone and redone, a
+presentation added and removed, a slide opened in the editor. `scale` generates
+800 slides and prints startup, mode switching, memory, capture, scrolling and
+zooming figures.
 
 Profiles and selections add up: `--profile full --project <folder>`, and the
 project then counts as one more scenario in the total. The folder given is only
