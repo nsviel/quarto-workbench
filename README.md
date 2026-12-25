@@ -1,40 +1,96 @@
 # Quarto Workbench
 
-Édition structurelle des présentations Quarto/Reveal.js (Quickshell, Arch Linux).
+**A structural, agent-assisted IDE for Quarto presentations.**
+
+Quarto Workbench is a desktop environment for creating, organizing and maintaining Quarto/Reveal.js presentations. It combines source editing, slide previews, structural navigation, resource management, integrated terminals and AI assistance in a unified workspace.
+
+Built with Quickshell for Arch Linux.
+
+## Philosophy
+
+Quarto provides a powerful, programmable and reproducible foundation for presentations. However, working directly with large source documents can make structural editing and long-term maintenance cumbersome.
+
+Quarto Workbench aims to bridge the gap between source-based authoring and visual presentation editors, without sacrificing the flexibility of code.
+
+Its design follows five principles:
+
+- **Source first** — Quarto documents remain the source of truth.
+- **Structural editing** — navigate and manipulate presentations beyond individual lines of code.
+- **Human control** — AI assists the author rather than replacing the authoring process.
+- **Integrated workflows** — editing, rendering, resources, terminals and AI assistance coexist in the same environment.
+- **Multiple scales** — work from individual slide elements to the organization of entire courses.
+
+## Workspace
+
+Workbench provides two complementary modes.
+
+### Editor
+
+A workspace dedicated to writing and composing presentations:
+
+- Structural navigation through slides and sections.
+- QMD source editing with syntax highlighting.
+- Slide preview and rendering.
+- Resource exploration.
+- Integrated terminals.
+- Contextual AI assistance.
+- Rendering logs and application diagnostics.
+
+### Overview
+
+A workspace dedicated to higher-level presentation organization.
+
+Overview is evolving toward a multi-document environment for organizing sections, presentations and complete courses, with structural navigation and reorganization across documents.
+
+Both modes operate on the same Quarto sources.
+
+## Installation
 
 ```sh
 ./install
-quarto-workbench [dossier]
 ```
 
-Usage, installation, limites et tests : [docs/quarto-workbench.md](docs/quarto-workbench.md).
-Publication : [releases](docs/quarto-workbench.md#publier-une-version).
+Launch Workbench:
 
-## Origine
-
-Extrait des dotfiles au commit `e6c39fd4697700b12873be4e49c59e231c4d5ba8`
-(`modules/session/quickshell`, `lib/applications/ai`,
-`lib/infrastructure/dotfiles_paths.py`). L'historique antérieur reste là-bas.
-
-`src/core/{ui,files,ai,terminal,paths}`, `src/modules/files` et
-`plugins/terminal` sont des **copies** de composants des dotfiles. Il n'y a ni
-bibliothèque commune ni synchronisation : la divergence est assumée, et un
-correctif utile des deux côtés se reporte à la main.
-
-```
-install, bin/, share/    installation et lancement
-shell.qml                point d'entrée Quickshell
-src/workbench, src/core/workbench    l'application (QML, backend Python)
-src/core/*, src/modules/files        composants copiés
-plugins/                 coloration QMD (C++) et QMLTermWidget patché
-tests/
+```sh
+quarto-workbench [directory]
 ```
 
-## Licence
+See the [documentation](docs/quarto-workbench.md) for installation requirements, usage, current limitations and testing.
 
-Quarto Workbench, composants repris des dotfiles compris, est distribué sous [GPL-3.0](LICENSE).
+## Architecture
 
-`./install` télécharge les sources de [QMLTermWidget](https://github.com/Swordfish90/qmltermwidget) à une révision
-épinglée, y applique `plugins/terminal/linear-text-blending.patch` et le compile sur la machine. Ces sources ne sont pas
-dans ce dépôt ni dans son archive ; elles gardent leurs auteurs et leur licence.
+Workbench is built around a QML interface, a Python backend and native plugins.
 
+```text
+install, bin/, share/              Installation and launch
+shell.qml                          Quickshell entry point
+src/workbench/                     Workbench interface
+src/core/workbench/                Workbench backend
+src/core/                          Supporting components
+src/modules/files/                 File management
+plugins/                           Native plugins
+tests/                             Test suites
+docs/                              Documentation
+```
+
+Native plugins provide QMD syntax highlighting and an integrated terminal based on a patched version of QMLTermWidget.
+
+## Development
+
+- [Documentation and testing](docs/quarto-workbench.md)
+- [Release process](docs/quarto-workbench.md#publier-une-version)
+
+## Project history
+
+Quarto Workbench originated as part of a personal desktop environment and was extracted into an independent project at commit `e6c39fd4697700b12873be4e49c59e231c4d5ba8` of the original dotfiles repository.
+
+The supporting components in `src/core/{ui,files,ai,terminal,paths}`, `src/modules/files` and `plugins/terminal` are independent copies. They do not depend on a shared library or synchronization mechanism with the original project.
+
+## License
+
+Quarto Workbench, including components inherited from the original dotfiles, is distributed under the [GPL-3.0 license](LICENSE).
+
+The installer retrieves [QMLTermWidget](https://github.com/Swordfish90/qmltermwidget) at a pinned revision, applies `plugins/terminal/linear-text-blending.patch` and builds it locally.
+
+QMLTermWidget sources are not included in this repository or its release archive and retain their original authorship and license.
