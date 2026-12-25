@@ -29,5 +29,11 @@ plugins/                 coloration QMD (C++) et QMLTermWidget patché
 tests/
 ```
 
-Licence des composants repris : voir [LICENSE](LICENSE) (GPL-3.0).
+## Licence
+
+Quarto Workbench, composants repris des dotfiles compris, est distribué sous [GPL-3.0](LICENSE).
+
+`./install` télécharge les sources de [QMLTermWidget](https://github.com/Swordfish90/qmltermwidget) à une révision
+épinglée, y applique `plugins/terminal/linear-text-blending.patch` et le compile sur la machine. Ces sources ne sont pas
+dans ce dépôt ni dans son archive ; elles gardent leurs auteurs et leur licence.
 
