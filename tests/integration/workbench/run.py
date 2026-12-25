@@ -2289,6 +2289,14 @@ def columns_scenario(session):
     # Folded documents show their slides too.
     assert "Delta" in column(second)["rows"] and "Welcome" in column(first)["rows"], board
 
+    # The first thumbnail gives this column its native slide aspect ratio.
+    def third_pictured():
+        sources = json.loads(session.call("pictures"))["sources"]
+        return any(source.startswith("Slide 00=") for source in sources)
+
+    session.until(third_pictured, "third column has its first thumbnail", 60)
+    session.stable(columns)
+
     # Each column scrolls by itself; a sideways wheel moves the board.
     session.call("wheel", third, 0, -480)
     until(lambda s, c: column(third)["y"] > 0, "vertical wheel")
