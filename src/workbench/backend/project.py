@@ -461,8 +461,8 @@ class History:
         self.undone.clear()
 
     def step(self, redo=False, used=None):
-        """Undo or redo one step. `used(texts)` tells which files the documents would still name,
-        given the texts about to be written: those are left in place."""
+        """Undo or redo one step. `used(texts, files, configuration)` tells which of the files of
+        the step would still be named once those texts are written: they are left in place."""
         source, target = (self.undone, self.done) if redo else (self.done, self.undone)
         if not source:
             raise EditError("Nothing to redo." if redo else "Nothing to undo.")
@@ -481,7 +481,13 @@ class History:
                 else:
                     raise EditError(f"{name} was removed since: not redone.")
         elif entry["files"]:
-            named = used({path: after for path, (_, after) in changes.items()}) if used else set()
+            named = set()
+            if used:
+                declared = entry["declared"]
+                configuration = {declared["path"]: withdraw_resources(read(declared["path"]),
+                                                                      declared["entries"])} if declared else {}
+                named = used({path: after for path, (_, after) in changes.items()},
+                             [item["path"] for item in entry["files"]], configuration)
             for item in entry["files"]:
                 path = Path(item["path"])
                 if not path.is_file():

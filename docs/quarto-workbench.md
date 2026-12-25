@@ -692,8 +692,10 @@ would add an empty slide.
   overwrite an external change and does not survive the closing of the window.
 - Undoing a [transfer](#between-presentations) removes the files it created and
   its `resources:` entries, leaving the rest of the configuration as it is now. A
-  file changed since, or named by another presentation, stays; redo is refused if
-  something else has taken its name. An external change to one of the documents
+  file changed since stays, as does one that another presentation refers to, or
+  that another text of its Quarto context names (fragment, style, script,
+  configuration, data): a copy is rather kept than removed. A path built by code
+  is not recognised. Redo is refused if something else has taken its name. An external change to one of the documents
   takes the step out of the history, as for any edit.
 
 ### When a structural operation is refused

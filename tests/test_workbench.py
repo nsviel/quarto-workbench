@@ -802,7 +802,7 @@ class Files(unittest.TestCase):
             history.step(redo=True)
         copy.write_text("picture")
         history.step(redo=True)
-        self.assertEqual(history.step(used=lambda texts: {str(copy)})["kept"], [str(copy)])
+        self.assertEqual(history.step(used=lambda texts, copies, configuration: {str(copy)})["kept"], [str(copy)])
         history.step(redo=True)
         # A document changed outside: the step is refused as a whole.
         second.write_text("external\n")
@@ -1018,6 +1018,36 @@ class Clipboard(unittest.TestCase):
         self.assertEqual((other.read_text(), kept.exists(), taken.read_text()), ("## Z\n", False, "another"))
         self.workbench.command_undo(redo=True)
         self.assertEqual(kept.read_text(), "picture")
+
+    def test_undo_keeps_a_copy_that_another_file_came_to_name(self):
+        self.picture()
+        other, said = self.elsewhere()
+        copy = other.parent / "content/image/pixel.png"
+        for name, text in (("_part.qmd", "![](content/image/pixel.png)\n"),
+                           ("theme.scss", ".a { background: url(content/image/pixel.png); }\n"),
+                           ("style/theme.scss", ".a { background: url('../content/image/pixel.png'); }\n"),
+                           ("plot.js", "show('pixel.png')\n")):
+            self.workbench.command_clip(str(self.path), [self.node("Beta")])
+            self.workbench.command_op("paste", str(other), target="doc")
+            (other.parent / name).parent.mkdir(exist_ok=True)
+            (other.parent / name).write_text(text)
+            self.workbench.command_undo()
+            self.assertEqual((other.read_text(), copy.exists()), ("## Z\n", True), name)
+            (other.parent / name).unlink()
+            copy.unlink()
+
+    def test_undo_removes_a_copy_only_namesakes_are_mentioned_of(self):
+        self.picture()
+        other, said = self.elsewhere()
+        (self.path.parent / "_quarto.yml").write_text("resources:\n  - content/image/pixel.png\n")
+        (other.parent / "_metadata.yml").write_text("resources:\n  - ../content/image/pixel.png\n")
+        (other.parent / "_part.qmd").write_text("![](elsewhere/pixel.png) and not-pixel.png\n")
+        self.workbench.command_clip(str(self.path), [self.node("Beta")])
+        self.workbench.command_op("paste", str(other), target="doc")
+        copy = other.parent / "content/image/pixel.png"
+        self.assertTrue(copy.is_file())
+        self.workbench.command_undo()
+        self.assertFalse(copy.exists())
 
     def test_a_cut_pasted_elsewhere_moves_both_documents_in_one_step(self):
         picture = self.picture()

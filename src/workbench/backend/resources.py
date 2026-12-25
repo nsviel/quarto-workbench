@@ -8,7 +8,7 @@ import filecmp
 import os
 from pathlib import Path
 import re
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import project
 import qmd
@@ -103,6 +103,60 @@ def used(documents):
             if target:
                 found.add(str(target.resolve()))
     return found
+
+
+# What may name a file besides a presentation: fragments, styles, scripts, configuration and data.
+TEXTS = {".qmd", ".md", ".yml", ".yaml", ".css", ".scss", ".html", ".js", ".json", ".lua", ".py", ".r",
+         ".jl", ".tex"}
+
+
+def mentioned(roots, copies, replaced, presentations):
+    """Those of `copies` that a text of the context holding them names.
+
+    `replaced` holds texts to read in place of the files, `presentations` are read by `used`, and
+    a copy naming another goes with it.
+    """
+    skipped = presentations | set(copies)
+    found = set()
+    for root in roots:
+        wanted = [Path(copy).resolve() for copy in copies if within(Path(copy), root)]
+        if not wanted:
+            continue
+        for directory, folders, files in os.walk(root):
+            folders[:] = [name for name in folders if name not in project.RENDER_EXCLUDED]
+            for name in files:
+                path = Path(directory) / name
+                if str(path) in skipped or path.suffix.lower() not in TEXTS:
+                    continue
+                try:
+                    if str(path) not in replaced and path.stat().st_size > 1 << 20:
+                        continue
+                    text = replaced[str(path)] if str(path) in replaced else project.read(path)
+                except (OSError, UnicodeError):
+                    continue
+                found.update(str(copy) for copy in wanted if names(path, text, copy, root, presentations))
+    return found
+
+
+def names(path, text, copy, root, presentations):
+    """Whether something written in `text`, the file at `path`, leads to `copy`.
+
+    Configuration is relative to its own folder. Anything else may also be read from the context, or
+    from the presentation that includes or shows it: each of these is tried, to keep rather than lose.
+    """
+    bases = [path.parent]
+    if path.suffix.lower() not in (".yml", ".yaml"):
+        bases += [root] + [folder for folder in (Path(item).parent for item in presentations)
+                           if copy.is_relative_to(folder)]
+    for written in {copy.name, quote(copy.name)}:
+        for match in re.finditer(r"[^\s\"'()<>\[\]{}=,:|]*" + re.escape(written), text):
+            reference = unquote(match[0])
+            candidates = [root / reference.lstrip("/")] if reference.startswith("/") \
+                else [base / folder / reference for base in bases
+                      for folder in (LOOKUP if "/" not in reference else ("",))]
+            if any(os.path.normpath(candidate) == str(copy) for candidate in candidates):
+                return True
+    return False
 
 
 def within(path, folder):

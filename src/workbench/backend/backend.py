@@ -868,10 +868,14 @@ class Workbench:
         if entry["files"]:
             self.relist_resources()
 
-    def used_resources(self, texts):
-        """What the presentations would name once `texts` are written."""
+    def used_resources(self, texts, copies, configuration):
+        """Which of `copies` something would still name once `texts` are written: a presentation,
+        by a reference, else any other text of their contexts, by its name. `configuration` holds
+        the _quarto.yml of the step as it would be without its own entries."""
         documents = {path: text for path, (_, text) in self.files.items() if os.path.isfile(path)}
-        return resources.used({**documents, **texts})
+        documents.update(texts)
+        roots = {project.project_root(Path(path)) for path in texts}
+        return resources.used(documents) | resources.mentioned(roots, copies, configuration, set(documents))
 
     def command_resources(self, doc, wide=False):
         """The files beside the document, or with `wide` those of the whole opened folder."""
