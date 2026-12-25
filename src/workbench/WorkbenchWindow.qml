@@ -28,6 +28,14 @@ FloatingWindow {
     // Selection
     property string doc: ""
     property var selection: []
+    property string lead: ""              // the far end of a range extended from `primary`
+    property var clipboard: null          // what the structure has cut or copied: {doc, cut, marks}
+    // The rows waiting to be moved by a paste.
+    readonly property var cutIds: {
+        const data = clipboard?.cut ? backend.trees[clipboard.doc] : null;
+        return data ? Logic.marked(data.tree, clipboard.marks) : [];
+    }
+    property var folded: []               // marks of the folded branches, over an operation
     property string primary: ""
     property var expanded: ({})
     // Layout
@@ -322,6 +330,7 @@ FloatingWindow {
             window.doc = "";
             window.selection = [];
             window.primary = "";
+            window.clipboard = null;
             editor.clear();
             window.forget("render:");
             const visit = resume ? {doc: window.saved.doc, id: window.saved.primary, hash: window.saved.hash}
@@ -347,6 +356,7 @@ FloatingWindow {
             window.presenting = false;
         }
         onRestarted: {
+            window.clipboard = null;
             if (!course)
                 return;
             // Taken up where it was, then the text not yet written is saved.
@@ -490,6 +500,7 @@ FloatingWindow {
         doc = path;
         selection = ids;
         primary = main;
+        lead = main;
         followed = slideOf(main)?.hash ?? "";
         rebuildStructure();
         if (showSource !== false)
@@ -543,11 +554,13 @@ FloatingWindow {
             const from = rows.findIndex(item => item.doc === doc && item.id === primary);
             const to = rows.findIndex(item => item.doc === doc && item.id === row.id);
             if (from >= 0 && to >= 0) {
+                // The Cover row stands for the opening slide, shown under it or not.
                 const ids = rows.slice(Math.min(from, to), Math.max(from, to) + 1)
-                    .filter(item => item.doc === doc && !["document", "cover", "part"].includes(item.kind))
-                    .map(item => item.id);
+                    .filter(item => item.doc === doc && !["document", "part"].includes(item.kind))
+                    .map(item => item.kind === "cover" ? item.target : item.id);
                 part = -1;
-                selection = ids;
+                selection = ids.filter((id, at) => ids.indexOf(id) === at);
+                lead = row.id;
                 showSelection();
             }
         } else {
@@ -585,7 +598,22 @@ FloatingWindow {
         prioritize();
     }
 
+    // A selection of several is followed by what its nodes are, their ids being positions. Typing
+    // here that adds or removes nothing keeps the ids, whose content has changed.
+    function followSelection(path) {
+        const before = backend.before[path];
+        const data = backend.trees[path];
+        if (path !== doc || selection.length < 2 || !before
+                || editor.inFlight && Logic.shape(before) === Logic.shape(data.tree))
+            return;
+        const ids = Logic.remap(before, data.tree, selection);
+        selection = ids.length ? ids : ["doc"];
+        primary = Logic.remap(before, data.tree, [primary])[0] ?? selection[0];
+        lead = primary;
+    }
+
     function treeChanged(path) {
+        followSelection(path);
         rebuildStructure();
         const data = backend.trees[path];
         if (pendingSelect && pendingSelect.doc === path) {
@@ -611,6 +639,28 @@ FloatingWindow {
                 rebuildStructure();
             }
         }
+    }
+
+    // After an operation: branches that were folded stay so under their new keys, and what is now
+    // selected is brought out of the folded ones.
+    function unfoldFor(path, ids) {
+        const data = backend.trees[path];
+        if (!data)
+            return;
+        const keys = Logic.foldKeys(backend.course, path, backend.trees);
+        const changed = Object.assign({}, expanded);
+        for (const id in keys) {
+            if (folded.includes(Logic.mark(Logic.find(data.tree, id))))
+                changed[keys[id]] = false;
+        }
+        for (const selected of ids) {
+            for (const id of Logic.ancestors(data.tree, selected)) {
+                if (keys[id])
+                    changed[keys[id]] = true;
+            }
+        }
+        folded = [];
+        expanded = changed;
     }
 
     function focusEditor() {
@@ -686,15 +736,75 @@ FloatingWindow {
         // Fixed now: the selection may move on before the file is written.
         const source = args.doc || doc;
         const ids = (args.ids || selection).filter(id => id !== "doc" && id !== "title");
+        const named = backend.trees[source] ? Logic.shape(backend.trees[source].tree) : "";
         // Unsaved typing goes first: structural edits work on the file.
         editor.whenSaved(() => {
             const data = backend.trees[source];
-            if (!data || (!ids.length && !["new", "ungroup", "rename"].includes(op)))
+            if (!data || (!ids.length && !["new", "ungroup", "rename", "paste"].includes(op)))
                 return;
+            // Saving may have renumbered the nodes: what was asked would then reach others.
+            if (Logic.shape(data.tree) !== named) {
+                notify("The document changed meanwhile: select again.", true);
+                return;
+            }
+            const keys = Logic.foldKeys(backend.course, source, backend.trees);
+            folded = Object.keys(keys).filter(id => expanded[keys[id]] === false)
+                .map(id => Logic.mark(Logic.find(data.tree, id)));
             const other = args.dstDoc ? backend.trees[args.dstDoc] : null;
             backend.send("op", Object.assign({op, doc: source, ids, rev: data.rev,
                 dstRev: other ? other.rev : ""}, args, {ids}));
         });
+    }
+
+    // --- Clipboard of the structure -------------------------------------------------------------
+
+    function copy(cut) {
+        const ids = selection.filter(id => id !== "doc" && id !== "title");
+        if (!ids.length)
+            return;
+        const source = doc;
+        const named = Logic.shape(backend.trees[source].tree);
+        editor.whenSaved(() => {
+            const data = backend.trees[source];
+            if (!data || Logic.shape(data.tree) !== named)
+                notify("The document changed meanwhile: select again.", true);
+            else
+                backend.send("clip", {doc: source, ids, cut: !!cut, rev: data.rev});
+        });
+    }
+
+    // Inside the selected block or section, else after the last selected node; on the document, at
+    // its end.
+    function paste(inside) {
+        const data = backend.trees[doc];
+        if (!data || !clipboard)
+            return;
+        const nodes = Logic.outermost(data.tree, selection);
+        let target = "doc", where = "after";
+        if (primary === "title" && data.tree.children.length) {
+            target = data.tree.children[0].id;
+            where = "before";
+        } else if (nodes.length) {
+            const last = nodes[nodes.length - 1];
+            target = last.id;
+            where = inside && ["block", "section"].includes(last.kind) ? "inside" : "after";
+        }
+        operate("paste", {ids: [], target, where});
+    }
+
+    function selectAll() {
+        const data = backend.trees[doc];
+        const ids = data ? data.tree.children.map(node => node.id) : [];
+        if (ids.length)
+            setSelection(doc, ids, ids[0]);
+    }
+
+    // Esc: give up a pending cut, then the multiple selection.
+    function dismiss() {
+        if (clipboard?.cut)
+            backend.send("unclip");
+        else if (selection.length > 1)
+            setSelection(doc, [primary], primary);
     }
 
     // Move the selection before the previous neighbour or after the next one.
@@ -712,7 +822,17 @@ FloatingWindow {
             const neighbour = parent.children[direction < 0 ? at - 1 : last + 1];
             found = {neighbour, parent};
         });
-        if (found?.neighbour)
+        // A slide leaving its section downwards goes under the title of the next one: after that
+        // section, or after its own, is where it would join it at the end or not move at all.
+        let next = found?.neighbour;
+        if (found && direction > 0 && !next && found.parent.kind === "section") {
+            const around = Logic.find(data.tree, Logic.ancestors(data.tree, found.parent.id).pop());
+            next = around.children[around.children.findIndex(node => node.id === found.parent.id) + 1];
+        }
+        const slides = Logic.outermost(data.tree, selection).every(node => node.kind === "slide");
+        if (next?.kind === "section" && direction > 0 && slides)
+            operate("move", {target: next.children[0].id, where: "after"});
+        else if (found?.neighbour)
             operate("move", {target: found.neighbour.id, where: direction < 0 ? "before" : "after"});
         else if (found && found.parent.kind !== "document")
             operate("move", {target: found.parent.id, where: direction < 0 ? "before" : "after"});
@@ -918,7 +1038,19 @@ FloatingWindow {
             // Renaming may end by selecting something else: only the lines shown are read again.
             if (event.doc === doc)
                 setSelection(doc, selection, primary);
+        } else if (event.type === "clipboard") {
+            const data = backend.trees[event.doc];
+            clipboard = data ? {doc: event.doc, cut: event.cut,
+                marks: event.ids.map(id => Logic.mark(Logic.find(data.tree, id)))} : null;
+            if (data) {
+                systemClipboard.text = event.text;
+                systemClipboard.selectAll();
+                systemClipboard.copy();
+                const count = event.ids.length;
+                notify((event.cut ? "Cut: " : "Copied: ") + count + (count === 1 ? " item." : " items."));
+            }
         } else if (event.type === "selected") {
+            unfoldFor(event.doc, event.ids);
             if (event.doc !== doc) {
                 expanded = Object.assign({}, expanded, {[event.doc]: true});
             }
@@ -981,6 +1113,11 @@ FloatingWindow {
     }
 
     AIService { id: assistantService }
+
+    TextEdit {
+        id: systemClipboard
+        visible: false
+    }
 
     Shortcut {
         sequences: ["Ctrl+`", "Ctrl+J"]

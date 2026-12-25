@@ -169,8 +169,8 @@ thumbnails: they stay in **Structure**.
   the horizontal bar, the horizontal wheel or `Shift`+wheel move across the whole.
 - Columns are always unfolded there, without touching the folds of Edit mode;
   covers, sections and blocks fold in both modes together.
-- Selection, menu, renaming, keyboard and drag and drop are those of the tree,
-  moves and copies between presentations included; a drag near an edge scrolls.
+- [Structural editing](#structural-editing) is that of the tree, moves and copies
+  between presentations included; a drag near an edge scrolls.
 - A double click on a slide, on its title or its thumbnail, or `Enter`, opens the
   editor on that slide, with the keyboard. A single click on the title of the
   selected slide renames it, once no second click has followed.
@@ -302,8 +302,10 @@ tab opens on an empty conversation.
 | Structure | `Enter` | Go to the editor |
 | Structure | `Alt+↑` `Alt+↓` | Move the selection |
 | Structure | `Ctrl+N`, `Ctrl+D`, `Delete` | New slide, duplicate, delete |
+| Structure | `Ctrl+X`, `Ctrl+C`, `Ctrl+V` | [Cut, copy, paste](#structural-editing) |
+| Structure | `Ctrl+A`, `Esc` | Select all, keep one (or give up a cut or a drag) |
 | Structure | `Ctrl+G`, `F2` | Group into a block, rename (block or [slide title](#slide-titles)) |
-| Structure | drag (`Ctrl`: copy) | Reorder, including into another lecture |
+| Structure | drag (`Ctrl`: copy) | Reorder, including into another presentation |
 | Editor | `Ctrl+F` | Find and replace |
 | Editor | `Ctrl+Space` | Completion |
 | Editor | `Alt+Shift+→`, `Alt+Shift+←` | Expand, shrink the selection |
@@ -452,6 +454,45 @@ the machine. Workbench therefore combines, without a new parser:
 Limits: in a code cell, no expression level beyond the tokens and pairs; an
 emphasis that Q2 does not report (`***like this***`) goes from the word to the
 paragraph; a link is only taken whole in the `[text](target){attributes}` form.
+
+## Structural editing
+
+The tree of Edit mode and the columns of Overview select and edit alike.
+
+**Selection.** A click selects one row; `Ctrl`+click adds or removes one;
+`Shift`+click or `Shift`+`↑` `↓` extends from the first one chosen; `Ctrl+A` takes
+the whole presentation and `Esc` comes back to one row. A selected section or
+block carries everything in it, folded or not: those rows are tinted. A selection
+of several follows its slides when the file changes outside the application.
+
+| Operation | Keys | Where it lands |
+|---|---|---|
+| Cut, copy | `Ctrl+X`, `Ctrl+C` | the QMD also goes to the system clipboard |
+| Paste | `Ctrl+V` | after the selection; at the end when the column header is selected |
+| Paste inside | menu | at the end of the selected block or section |
+| Duplicate | `Ctrl+D` | after the selection |
+| Move | drag, `Alt+↑` `Alt+↓` | |
+| Delete | `Delete` | |
+| Rename | `F2` | one slide, section or block |
+
+- A cut writes nothing: its rows are dimmed until they are pasted, or `Esc` is
+  pressed. The paste is then a move, in one undo step. It is refused if what was
+  cut has changed meanwhile.
+- A copy keeps the source as it was, even if the original is edited or deleted
+  afterwards. A copied identifier (`{#id}`) already in use gets a `-2` suffix.
+- Paste works within one presentation. Between presentations, drag.
+- The menu only offers what fits the selection.
+
+**Drag and drop.** A line shows where the rows will go, at the depth they will
+have; over the middle of a block or section they go inside it. `Ctrl`, held once
+the drag has started or at the drop, copies instead of moving, and the label says
+which. `Esc` gives the drag up, as does a change of the file. A column scrolls
+when the pointer nears its edge, and the room under its last row is its end.
+
+Some places are refused, with the reason on the label and no line: inside what is
+being moved, and wherever a section (a level-1 heading) or a block would take
+slides out of their section, or bring others in. Put a section before another
+section or a block, or at the end.
 
 ## Blocks
 

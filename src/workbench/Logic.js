@@ -212,3 +212,137 @@ function diff(before, after) {
     }
     return result;
 }
+
+// --- Structural editing ---------------------------------------------------------------------------
+
+// What tells a node from the others whatever its id becomes: ids are positions.
+function mark(node) {
+    return node.kind === "slide" ? "slide:" + node.hash
+        : node.kind + ":" + node.title + "[" + node.children.map(mark).join(",") + "]";
+}
+
+// The ids and kinds in order: unchanged, every id still names the node it named.
+function shape(tree) {
+    const parts = [];
+    walk(tree, node => parts.push(node.id + node.kind));
+    return parts.join(" ");
+}
+
+// The ids, in `tree`, of the nodes marked so; a mark given twice takes two nodes.
+function marked(tree, marks) {
+    const wanted = marks.slice();
+    const result = [];
+    walk(tree, node => {
+        const at = node.kind === "document" ? -1 : wanted.indexOf(mark(node));
+        if (at >= 0) {
+            wanted.splice(at, 1);
+            result.push(node.id);
+        }
+    });
+    return result;
+}
+
+// The ids of `before`, as they are in `after`. The document and the title slide keep theirs.
+function remap(before, after, ids) {
+    const nodes = ids.map(id => find(before, id)).filter(node => node && node.kind !== "document");
+    return ids.filter(id => id === "doc" || id === "title").concat(marked(after, nodes.map(mark)));
+}
+
+// The selected nodes that no other selected node contains, in source order.
+function outermost(tree, ids) {
+    const chosen = new Set(ids);
+    const result = [];
+    const visit = node => {
+        if (node.kind !== "document" && chosen.has(node.id))
+            result.push(node);
+        else
+            node.children.forEach(visit);
+    };
+    visit(tree);
+    return result;
+}
+
+// What a selected section or block carries along: id -> true.
+function covered(tree, ids) {
+    const result = {};
+    if (tree) {
+        for (const node of outermost(tree, ids))
+            walk(node, item => {
+                if (item !== node)
+                    result[item.id] = true;
+            });
+    }
+    return result;
+}
+
+// The line a drop inserts before, as `target_line` of qmd.py.
+function insertLine(tree, node, where) {
+    if (!node || node.kind === "document")
+        return tree.end;
+    if (where === "before")
+        return node.start;
+    return where === "inside" && node.kind === "block" ? node.close ?? node.end : node.end;
+}
+
+// Why `dragged` cannot go before line `position` of `tree`: "" when it can, null when dropping there
+// would change nothing. The backend checks again: this is what the pointer is told meanwhile.
+function dropProblem(tree, dragged, same, position, copy) {
+    if (same) {
+        if (dragged.some(node => node.start < position && position < node.end))
+            return "A branch cannot go into itself";
+        if (!copy && dragged.length === 1 && (position === dragged[0].start || position === dragged[0].end))
+            return null;
+    }
+    // A section takes the slides that follow it; a block ends the section around it.
+    const last = dragged[dragged.length - 1];
+    const block = dragged.some(node => node.kind === "block");
+    if (last.kind !== "section" && !block)
+        return "";
+    const moved = new Set();
+    if (same && !copy)
+        dragged.forEach(node => walk(node, item => moved.add(item.id)));
+    let next = null;
+    let parent = null;
+    const closes = [];
+    const visit = (node, around) => {
+        if (node.kind === "block" && node.close !== null)
+            closes.push(node.close);
+        if (!next && node.kind !== "document" && node.start >= position && !moved.has(node.id)) {
+            next = node;
+            parent = around;
+        }
+        node.children.forEach(child => visit(child, node));
+    };
+    visit(tree, null);
+    // Only a loose slide with no block closing before it would be taken along.
+    if (!next || next.kind !== "slide" || closes.some(line => line >= position && line < next.start))
+        return "";
+    if (last.kind === "section" || parent?.kind === "section")
+        return "The slides that follow would change section";
+    return "";
+}
+
+// id -> fold key, as the rows of the tree name them, whatever is folded now.
+function foldKeys(course, path, trees) {
+    const result = {};
+    for (const row of flatten(course, [{path, label: ""}], trees, {[path]: true})) {
+        if (row.expandable && ["section", "block"].includes(row.kind))
+            result[row.id] = row.key;
+    }
+    return result;
+}
+
+// The ids around `id`, outermost first.
+function ancestors(tree, id) {
+    const visit = (node, path) => {
+        if (node.id === id)
+            return path;
+        for (const child of node.children) {
+            const found = visit(child, path.concat([node.id]));
+            if (found)
+                return found;
+        }
+        return null;
+    };
+    return visit(tree, []) ?? [];
+}

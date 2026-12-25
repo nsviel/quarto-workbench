@@ -25,6 +25,14 @@ Item {
     property string dropWhere: ""
     property point pointer: Qt.point(0, 0)      // in the pane
     readonly property bool dragging: dragIds.length > 0
+    property bool dragCopy: false
+    property var dropProblem: null              // "" when the drop may happen, else why not
+    property int lineIndex: -1                  // the row the insertion line is drawn on
+    property int lineDepth: 0
+    property bool lineBelow: false
+    signal dragCancelled()
+    // What the selected sections and blocks carry along, and the rows a paste would move.
+    readonly property var covered: Logic.covered(backend.trees[app.doc]?.tree, app.selection)
 
     property bool columnar: false
     // In Overview, where each presentation starts among the rows and how many follow its header.
@@ -65,6 +73,8 @@ Item {
     }
 
     function editName() {
+        if (app.selection.length > 1)
+            return;
         const index = rows.findIndex(row => row.doc === app.doc && row.id === app.primary && row.kind !== "part");
         const row = rows[index];
         if (!renamable(row))
@@ -179,9 +189,13 @@ Item {
 
     // The row the cursor is on: the shown part when its slide is unfolded, else the node itself.
     function indexOfSelection() {
-        const whole = rows.findIndex(row => row.doc === app.doc && row.id === app.primary);
+        const cursor = app.selection.includes(app.lead) ? app.lead : app.primary;
+        let whole = rows.findIndex(row => row.doc === app.doc && row.id === cursor);
+        // The opening slide under a folded Cover is that row.
+        if (whole < 0)
+            whole = rows.findIndex(row => row.doc === app.doc && row.kind === "cover" && row.target === cursor);
         const shown = whole < 0 || app.currentPart < 0 ? -1
-            : rows.findIndex((row, at) => at > whole && row.doc === app.doc && row.id === app.primary
+            : rows.findIndex((row, at) => at > whole && row.doc === app.doc && row.id === cursor
                 && row.part === app.currentPart);
         return shown < 0 ? whole : shown;
     }
@@ -224,7 +238,9 @@ Item {
 
     function moveCursor(step, extend) {
         let index = indexOfSelection() + step;
-        while (index >= 0 && index < rows.length && ["course", "cover"].includes(rows[index].kind))
+        // A range stays among the slides, sections and blocks.
+        const skipped = extend ? ["course", "cover", "document"] : ["course", "cover"];
+        while (index >= 0 && index < rows.length && skipped.includes(rows[index].kind))
             index += step;
         if (index < 0 || index >= rows.length)
             return;
@@ -238,7 +254,22 @@ Item {
         const shift = event.modifiers & Qt.ShiftModifier;
         const row = root.rows[root.indexOfSelection()];
         event.accepted = true;
-        if (alt && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
+        if (dragging) {
+            if (event.key === Qt.Key_Escape)
+                root.cancelDrag();
+            else if (event.key === Qt.Key_Control)
+                root.setCopy(true);
+        } else if (event.key === Qt.Key_Escape)
+            root.app.dismiss();
+        else if (control && event.key === Qt.Key_C)
+            root.app.copy(false);
+        else if (control && event.key === Qt.Key_X)
+            root.app.copy(true);
+        else if (control && event.key === Qt.Key_V)
+            root.app.paste(false);
+        else if (control && event.key === Qt.Key_A)
+            root.app.selectAll();
+        else if (alt && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
             root.app.shift(event.key === Qt.Key_Up ? -1 : 1);
         else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
             root.moveCursor(event.key === Qt.Key_Up ? -1 : 1, shift);
@@ -264,7 +295,49 @@ Item {
             event.accepted = false;
     }
 
+    // The entries that make sense for what is selected.
+    function menuEntries() {
+        const data = backend.trees[app.doc];
+        const nodes = data ? Logic.outermost(data.tree, app.selection) : [];
+        const one = app.selection.length === 1 && nodes.length === 1 ? nodes[0] : null;
+        const many = nodes.length > 0;
+        const held = app.clipboard && app.clipboard.doc === app.doc;
+        const groups = [
+            [
+                {text: "New slide here", glyph: "󰐕", shortcut: "Ctrl+N", run: () => app.newSlide()}
+            ], [
+                many && {text: "Cut", glyph: "󰆐", shortcut: "Ctrl+X", run: () => app.copy(true)},
+                many && {text: "Copy", glyph: "󰆏", shortcut: "Ctrl+C", run: () => app.copy(false)},
+                held && {text: many ? "Paste" : "Paste at the end", glyph: "󰆒", shortcut: "Ctrl+V",
+                    run: () => app.paste(false)},
+                held && ["block", "section"].includes(one?.kind)
+                    && {text: "Paste inside", glyph: "󰆒", run: () => app.paste(true)},
+                many && {text: "Duplicate", glyph: "󰆑", shortcut: "Ctrl+D", run: () => app.operate("duplicate", {})}
+            ], many ? [
+                {text: "Move up", glyph: "󰁝", shortcut: "Alt+↑", run: () => app.shift(-1)},
+                {text: "Move down", glyph: "󰁅", shortcut: "Alt+↓", run: () => app.shift(1)}
+            ] : [], many ? [
+                {text: "Group into a block", glyph: "󰉗", shortcut: "Ctrl+G", run: () => app.group()},
+                renamable(one) && {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.editName()},
+                one?.kind === "block"
+                    && {text: "Remove block markers", glyph: "󰉖", run: () => app.ungroup()},
+                {text: app.selectionCommented ? "Show slide" : "Hide slide",
+                    glyph: app.selectionCommented ? "󰈈" : "󰈉", run: () => app.toggleHidden()}
+            ] : [], many ? [
+                {text: "Delete", glyph: "󰩹", shortcut: "Del", danger: true, run: () => app.operate("delete", {})}
+            ] : []
+        ];
+        const entries = [];
+        for (const group of groups) {
+            const shown = group.filter(entry => entry);
+            if (shown.length)
+                entries.push(...(entries.length ? [{separator: true}] : []), ...shown);
+        }
+        return entries;
+    }
+
     function openMenu(anchor, x, y) {
+        menu.entries = menuEntries();
         menu.openAt(anchor, x, y);
     }
 
@@ -275,14 +348,25 @@ Item {
         dragIds = app.selection.filter(id => id !== "doc" && id !== "title");
     }
 
-    function dragTo(point) {
+    function dragTo(point, copy) {
         pointer = point;
+        dragCopy = copy;
+        updateDrop();
+    }
+
+    function setCopy(copy) {
+        if (copy === dragCopy)
+            return;
+        dragCopy = copy;
         updateDrop();
     }
 
     function cancelDrag() {
         dragIds = [];
         dropIndex = -1;
+        lineIndex = -1;
+        dropProblem = null;
+        dragCancelled();
     }
 
     // The view under the pointer. The single tree takes it wherever it is sideways.
@@ -293,49 +377,121 @@ Item {
         }) ?? null;
     }
 
+    // The last row under this one: what follows deeper than it, in its presentation.
+    function lastUnder(index) {
+        const row = rows[index];
+        while (rows[index + 1] && rows[index + 1].doc === row.doc && rows[index + 1].depth > row.depth)
+            index++;
+        return index;
+    }
+
+    // Where the drop would go: the row aimed at, how, whether it may, and where the line is drawn.
     function updateDrop() {
         dropIndex = -1;
+        lineIndex = -1;
+        dropProblem = null;
         const view = viewUnderPointer();
         if (!view)
             return;
         const y = root.mapToItem(view, pointer.x, pointer.y).y;
-        const index = view.indexAt(y);
-        let row = rows[index];
-        const item = view.itemAt(index);
-        if (!row || !item || ["course", "cover", "title"].includes(row.kind))
-            return;
-        if (row.doc === dragDoc && dragIds.includes(row.id))
-            return;
-        const ratio = view.mapToItem(item, 0, y).y / item.height;
-        // Under an unfolded slide or on one of its parts, the drop is after the whole of it.
-        if (row.kind === "part" || row.kind === "slide" && row.expandable && row.open && ratio >= 0.5) {
-            let last = index;
-            while (rows[last + 1]?.kind === "part" && rows[last + 1].doc === row.doc
-                    && rows[last + 1].id === row.id)
-                last++;
-            dropIndex = last;
-            dropWhere = "after";
-            return;
+        let index = view.indexAt(y);
+        let ratio = 0.5;
+        let below = false;
+        if (index < 0) {
+            // The room under the last row is the end of the presentation.
+            if (y < view.headerHeight || y > view.height)
+                return;
+            index = view.headRow ? view.head
+                : rows.findIndex(row => row.kind === "document" && row.doc === dragDoc);
+            below = true;
+        } else {
+            const item = view.itemAt(index);
+            if (!item)
+                return;
+            ratio = view.mapToItem(item, 0, y).y / item.height;
         }
+        // A part is its slide, and a drop on it goes after the whole.
+        const part = rows[index]?.kind === "part";
+        while (rows[index]?.kind === "part")
+            index--;
+        const row = rows[index];
+        if (!row || ["course", "cover", "title"].includes(row.kind))
+            return;
+        const data = backend.trees[row.doc];
+        const source = backend.trees[dragDoc];
+        if (!data || !source)
+            return;
+        const same = row.doc === dragDoc;
+        const dragged = Logic.outermost(source.tree, dragIds);
+        if (!dragged.length)
+            return;
+        const node = row.kind === "document" ? data.tree : row.node;
+        let where;
+        if (row.kind === "document")
+            where = "inside";
+        else if (row.kind === "slide")
+            where = !part && ratio < 0.5 ? "before" : "after";
+        else if (row.kind === "block")
+            where = ratio < 0.3 ? "before" : ratio > 0.75 ? "after" : "inside";
+        else {
+            // A section inside one of its level or deeper would only follow it; a block never is in one.
+            const nests = dragged.every(item => item.kind === "slide"
+                || item.kind === "section" && item.level > node.level);
+            where = ratio < 0.35 ? "before" : nests ? "inside" : "after";
+        }
+        const position = Logic.insertLine(data.tree, node, where);
+        let problem = Logic.dropProblem(data.tree, dragged, same, position, dragCopy);
+        // Onto what is being moved: a single branch stays where it is, anything else would go into itself.
+        if (same && !dragCopy && row.kind !== "document" && dragged.some(item => Logic.find(item, row.id)))
+            problem = dragged.length === 1 && dragged[0].id === row.id && where !== "inside" ? null
+                : "A branch cannot go into itself";
+        if (problem === null)
+            return;
         dropIndex = index;
-        dropWhere = row.kind === "document" ? "inside"
-            : row.kind === "slide" ? (ratio < 0.5 ? "before" : "after")
-            : ratio < 0.3 ? "before" : ratio > 0.75 ? "after" : "inside";
+        dropWhere = where;
+        dropProblem = problem;
+        if (row.kind === "document") {
+            // The line is under the last row of the presentation.
+            let last = index;
+            while (rows[last + 1]?.doc === row.doc)
+                last++;
+            lineIndex = last;
+            lineDepth = row.depth + 1;
+            lineBelow = true;
+        } else {
+            lineIndex = where === "before" ? index : lastUnder(index);
+            lineDepth = where === "inside" ? row.depth + 1 : row.depth;
+            lineBelow = where !== "before";
+        }
     }
 
     function drop(copy) {
+        setCopy(copy);
         const row = dropIndex >= 0 ? rows[dropIndex] : null;
         const ids = dragIds;
         const source = dragDoc;
         const where = dropWhere;
-        dragIds = [];
-        dropIndex = -1;
+        const problem = dropProblem;
+        cancelDrag();
         if (!row)
             return;
+        if (problem) {
+            app.notify(problem + ".", true);
+            return;
+        }
         app.operate(copy ? "copy" : "move", {doc: source, ids,
             dstDoc: row.doc === source ? "" : row.doc,
             target: row.kind === "document" ? "doc" : row.id,
             where: row.kind === "document" ? "after" : where});
+    }
+
+    // Ids are positions: a presentation read again during a drag may have renumbered what is held.
+    Connections {
+        target: root.backend
+        function onTreeUpdated(path) {
+            if (root.dragging && (path === root.dragDoc || path === root.rows[root.dropIndex]?.doc))
+                root.cancelDrag();
+        }
     }
 
     // The Overview is only kept up to date while it is shown.
@@ -385,7 +541,7 @@ Item {
         running: root.dragging && root.dropIndex >= 0
         onTriggered: {
             const row = root.rows[root.dropIndex];
-            if (row && row.expandable && !row.open)
+            if (row && row.kind !== "slide" && row.expandable && !row.open && !root.dropProblem)
                 root.app.toggle(row);
         }
     }
@@ -496,8 +652,11 @@ Item {
         border.color: Shared.Config.accent
         Shared.Caption {
             id: ghost
+            objectName: "dragLabel"
             anchors.centerIn: parent
-            text: root.dragIds.length + " item(s) · Ctrl to copy"
+            text: root.dropProblem || (root.dragCopy ? "Copy " : "Move ") + root.dragIds.length
+                + (root.dragIds.length === 1 ? " item" : " items") + (root.dragCopy ? "" : " · Ctrl to copy")
+            color: root.dropProblem ? Shared.Config.danger : Shared.Config.textPrimary
         }
     }
 
@@ -505,19 +664,5 @@ Item {
         id: menu
         parent: root
         implicitWidth: 240
-        entries: [
-            {text: "New slide here", glyph: "󰐕", shortcut: "Ctrl+N", run: () => root.app.newSlide()},
-            {text: "Duplicate", glyph: "󰆑", shortcut: "Ctrl+D", run: () => root.app.operate("duplicate", {})},
-            {text: "Move up", glyph: "󰁝", shortcut: "Alt+↑", run: () => root.app.shift(-1)},
-            {text: "Move down", glyph: "󰁅", shortcut: "Alt+↓", run: () => root.app.shift(1)},
-            {separator: true},
-            {text: "Group into a block", glyph: "󰉗", shortcut: "Ctrl+G", run: () => root.app.group()},
-            {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.editName()},
-            {text: "Remove block markers", glyph: "󰉖", run: () => root.app.ungroup()},
-            {text: root.app.selectionCommented ? "Show slide" : "Hide slide",
-                glyph: root.app.selectionCommented ? "󰈈" : "󰈉", run: () => root.app.toggleHidden()},
-            {separator: true},
-            {text: "Delete", glyph: "󰩹", shortcut: "Del", danger: true, run: () => root.app.operate("delete", {})}
-        ]
     }
 }

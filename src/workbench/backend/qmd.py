@@ -481,13 +481,15 @@ def parse(text, slide_level=None, default_level=2):
     while len(stack) > 1:
         stack.pop().end = len(lines)
 
+    # Sections and slides share an initial: their ids must not.
+    prefixes = {"block": "b", "section": "h", "slide": "s"}
     counter = Counter()
     for node in root.walk():
         if node.kind == "document":
             node.id = "doc"
             continue
         counter[node.kind] += 1
-        node.id = f"{node.kind[0]}{counter[node.kind]}"
+        node.id = f"{prefixes[node.kind]}{counter[node.kind]}"
     return Document(text, lines, body, root, slide_level, problem)
 
 
@@ -532,21 +534,37 @@ def padded(chunk, newline):
     return chunk
 
 
-def chunk_of(document, node, position):
-    """Source of a node, ready to be pasted at the given line."""
-    chunk = document.source(node.start, node.end)
+@dataclass
+class Item:
+    """A node taken out of a document: its source, and where a rule must open it if need be."""
+    kind: str
+    source: str
+    rule_at: int | None             # line of the chunk before which a slide without heading starts
+    node: str                       # its id when it was taken
+
+
+def item_of(document, node):
     first = next((item for item in node.walk() if item.kind == "slide"), None)
     # A slide without heading or rule would merge into the slide above it.
-    if node.kind == "slide" and node.marker == "implicit" and position > document.body:
-        newline = newline_of(document.text)
-        chunk = "---" + newline + newline + chunk
-    elif node.kind == "block" and first is not None and first.marker == "implicit" \
-            and position > document.body:
-        newline = newline_of(document.text)
-        lines = chunk.splitlines(keepends=True)
-        lines.insert(first.start - node.start, "---" + newline + newline)
-        chunk = "".join(lines)
-    return chunk
+    rule_at = None
+    if node.kind != "section" and first is not None and first.marker == "implicit":
+        rule_at = first.start - node.start
+    return Item(node.kind, document.source(node.start, node.end), rule_at, node.id)
+
+
+def ready(document, item, position):
+    """Source of an item, ready to be pasted at the given line."""
+    if item.rule_at is None or position <= document.body:
+        return item.source
+    newline = newline_of(document.text)
+    lines = split_lines(item.source)
+    lines.insert(item.rule_at, "---" + newline + newline)
+    return "".join(lines)
+
+
+def chunk_of(document, node, position):
+    """Source of a node, ready to be pasted at the given line."""
+    return ready(document, item_of(document, node), position)
 
 
 def splice(lines, position, chunks, newline):
@@ -647,19 +665,69 @@ def cut(document, nodes, position=0):
     return lines, position
 
 
-def starts_of(document, nodes):
-    """Ids, in the new document, of the nodes whose source starts with the given chunks."""
-    by_source = {}
-    for node in document.root.walk():
-        if node.kind != "document":
-            by_source.setdefault((node.kind, document.source(node.start, node.end).strip()), []) \
-                .append(node.id)
-    result = []
-    for kind, source in nodes:
-        matches = by_source.get((kind, source.strip()))
+def inserted(text, level, chunks):
+    """Ids of the nodes now made of the inserted chunks: (kind, source, line), the nearest first."""
+    result = parse(text, level)
+    nodes = [node for node in result.root.walk() if node.kind != "document"]
+    found = []
+    for kind, chunk, line in chunks:
+        source = chunk.strip()
+        matches = [node for node in nodes
+                   if node.kind == kind and result.source(node.start, node.end).strip() == source]
         if matches:
-            result.append(matches[-1])
-    return result
+            found.append(min(matches, key=lambda node: abs(node.start - line)).id)
+    return found
+
+
+def insert(before, lines, position, kinds, chunks):
+    """`chunks` spliced into `lines` of `before`: (text, ids of what was inserted).
+
+    Refused when the slides already there would pass to another section, or leave theirs.
+    """
+    newline = newline_of(before.text)
+    rest = parse("".join(lines), before.slide_level)
+    text = restore_ending(before.text, splice(lines, position, chunks, newline))
+    head = "".join(lines[:position])
+    line = len(split_lines(padded(head, newline) if head else ""))
+    placed = []
+    for kind, chunk in zip(kinds, chunks):
+        placed.append((kind, chunk, line))
+        line += len(split_lines(padded(chunk, newline)))
+    first = placed[0][2] if placed else position
+    result = parse(text, before.slide_level)
+    if result.problem and not rest.problem:
+        raise EditError(result.problem)
+    kept = [slide for slide in result.slides() if not first <= slide.start < line]
+    old = rest.slides()
+    if len(kept) != len(old) or section_paths(rest, old) != section_paths(result, kept):
+        raise EditError("Dropped there, the slides that follow would change section. Choose a place "
+                        "before a section or a block, or at the end of one.")
+    refuse_leading_comment(before, text)
+    return text, inserted(text, before.slide_level, placed)
+
+
+def section_paths(document, slides):
+    """For each slide of `slides`, the sections around it, told by the rank of their title slide."""
+    rank = {slide.id: number for number, slide in enumerate(slides)}
+    paths = {}
+
+    def visit(node, path):
+        if node.kind == "section":
+            path = path + (rank.get(node.children[0].id),)
+        if node.kind == "slide":
+            paths[node.id] = path
+        for child in node.children:
+            visit(child, path)
+
+    visit(document.root, ())
+    return [paths[slide.id] for slide in slides]
+
+
+def refuse_inside_itself(nodes, position, target=None):
+    for node in nodes:
+        if node.start < position < node.end or target is not None and target.id != "doc" \
+                and node.start <= target.start and target.end <= node.end:
+            raise EditError("A branch cannot be moved into itself.")
 
 
 def move(document, ids, target_id, where):
@@ -668,18 +736,49 @@ def move(document, ids, target_id, where):
     if target is None:
         raise EditError("The destination no longer exists.")
     position = target_line(document, target, where)
-    for node in nodes:
-        if node.start < position < node.end or target.id != "doc" and \
-                node.start <= target.start and target.end <= node.end:
-            raise EditError("A branch cannot be moved into itself.")
-    newline = newline_of(document.text)
+    refuse_inside_itself(nodes, position, target)
     chunks = [chunk_of(document, node, position) for node in nodes]
     lines, position = cut(document, nodes, position)
-    text = restore_ending(document.text, splice(lines, position, chunks, newline))
+    text, selection = insert(document, lines, position, [node.kind for node in nodes], chunks)
     check(document, text)
-    refuse_leading_comment(document, text)
-    result = parse(text, document.slide_level)
-    return text, starts_of(result, [(node.kind, chunk) for node, chunk in zip(nodes, chunks)])
+    return text, selection
+
+
+def clip(document, ids):
+    """What a cut or a copy keeps of the selection."""
+    return [item_of(document, node) for node in selected_nodes(document, ids)]
+
+
+def locate(document, items):
+    """Ids, now, of the nodes a cut took note of: found by their source, which must not have changed."""
+    nodes = [node for node in document.root.walk() if node.kind != "document"]
+    found = []
+    for item in items:
+        same = [node for node in nodes if node.kind == item.kind
+                and document.source(node.start, node.end).strip() == item.source.strip()]
+        exact = next((node for node in same if node.id == item.node), None)
+        if exact is None and len(same) != 1:
+            raise EditError("What was cut has changed since; cut it again.")
+        found.append((exact or same[0]).id)
+    return found
+
+
+def paste(document, items, target_id, where):
+    """Insert copies of `items`, with identifiers of their own where the document has theirs."""
+    ensure_safe(document)
+    target = document.nodes().get(target_id)
+    if target is None:
+        raise EditError("The destination no longer exists.")
+    position = target_line(document, target, where)
+    chunks, used = [], document.text
+    for item in items:
+        chunks.append(unique_identifiers_if_clash(ready(document, item, position), used))
+        used += chunks[-1]
+    text, selection = insert(document, document.lines, position, [item.kind for item in items], chunks)
+    added = sum(len(parse(item.source, document.slide_level).slides()) for item in items)
+    if len(parse(text, document.slide_level).slides()) != len(document.slides()) + added:
+        raise EditError("The copy could not be inserted safely.")
+    return text, selection
 
 
 ATTRIBUTES = re.compile(r"(?<=[\]\) \t])\{[^{}<\n]*#[^{}\n]*\}|^:{3,}\s*\{[^{}\n]*#[^{}\n]*\}", re.M)
@@ -721,12 +820,12 @@ def duplicate(document, ids):
     position = nodes[-1].end
     newline = newline_of(document.text)
     chunks = [unique_identifiers(chunk_of(document, node, position), document.text) for node in nodes]
-    text = restore_ending(document.text, splice(document.lines, position, chunks, newline))
+    text, selection = insert(document, document.lines, position, [node.kind for node in nodes], chunks)
     result = parse(text, document.slide_level)
     if sum(fingerprints(result).values()) != sum(fingerprints(document).values()) + \
             sum(1 for node in nodes for item in node.walk() if item.kind == "slide"):
         raise EditError("The copy could not be inserted safely.")
-    return text, starts_of(result, [(node.kind, chunk) for node, chunk in zip(nodes, chunks)])
+    return text, selection
 
 
 def delete(document, ids):
@@ -748,7 +847,7 @@ def new_slide(document, target_id, title="Nouvelle slide"):
     result = parse(text, document.slide_level)
     if len(result.slides()) != len(document.slides()) + 1:
         raise EditError("A slide written here would stay inside what is above it: close that div first.")
-    return text, starts_of(result, [("slide", chunk)])
+    return text, inserted(text, document.slide_level, [("slide", chunk, position)])
 
 
 def valid_name(name):
@@ -779,8 +878,7 @@ def group(document, ids, name):
     text = restore_ending(document.text, splice(lines, start, [block], newline))
     check(document, text)
     refuse_leading_comment(document, text)
-    result = parse(text, document.slide_level)
-    return text, starts_of(result, [("block", block)])
+    return text, inserted(text, document.slide_level, [("block", block, start)])
 
 
 def block_node(document, identifier):
@@ -906,20 +1004,20 @@ def transfer(source, ids, destination, target_id, where, rewrite=lambda chunk: c
     ensure_safe(destination)
     target = destination.nodes().get(target_id) or destination.root
     position = target_line(destination, target, where)
-    newline = newline_of(destination.text)
-    chunks = [unique_identifiers_if_clash(rewrite(chunk_of(source, node, position)), destination.text)
-              for node in nodes]
-    result_text = restore_ending(destination.text,
-                                 splice(destination.lines, position, chunks, newline))
-    result = parse(result_text, destination.slide_level)
+    if destination is source:
+        refuse_inside_itself(nodes, position)
+    chunks, used = [], destination.text
+    for node in nodes:
+        chunks.append(unique_identifiers_if_clash(rewrite(chunk_of(source, node, position)), used))
+        used += chunks[-1]
+    result_text, selection = insert(destination, destination.lines, position,
+                                    [node.kind for node in nodes], chunks)
     expected = sum(fingerprints(destination).values()) + \
         sum(1 for node in nodes for item in node.walk() if item.kind == "slide")
-    if sum(fingerprints(result).values()) != expected:
+    if sum(fingerprints(parse(result_text, destination.slide_level)).values()) != expected:
         raise EditError("The destination cannot receive this content safely.")
-    refuse_leading_comment(destination, result_text)
     source_text = source.text if keep else delete(source, ids)[0]
-    return source_text, result_text, starts_of(result, [(node.kind, chunk)
-                                                       for node, chunk in zip(nodes, chunks)])
+    return source_text, result_text, selection
 
 
 def unique_identifiers_if_clash(chunk, text):
@@ -939,7 +1037,7 @@ def tree(document):
     def serial(node):
         return {
             "id": node.id, "kind": node.kind, "title": node.title, "level": node.level,
-            "start": node.start, "end": node.end,
+            "start": node.start, "end": node.end, "close": node.close,
             "textEnd": document.content_end(node.start, node.end),
             "attributes": node.attributes, "marker": node.marker, "hidden": node.hidden, "quiz": node.quiz,
             "parts": node.parts,

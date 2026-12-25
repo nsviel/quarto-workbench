@@ -70,6 +70,7 @@ Item {
         height: root.headerHeight
         readonly property bool selected: root.pane.isSelected(root.headRow)
         readonly property bool target: root.pane.dragging && root.pane.dropIndex === root.head
+            && !root.pane.dropProblem
         color: selected ? Shared.Config.accentSurface
             : target ? Shared.Config.buttonHover
             : root.pane.hoverIndex === root.head ? Shared.Config.surfaceHover : Shared.Config.surfaceHeader
@@ -148,6 +149,10 @@ Item {
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         onMovementEnded: root.app.prioritize()
         Keys.onPressed: event => root.pane.handleKey(event)
+        Keys.onReleased: event => {
+            if (event.key === Qt.Key_Control && root.pane.dragging)
+                root.pane.setCopy(false);
+        }
 
         delegate: Item {
             id: line
@@ -162,7 +167,15 @@ Item {
             readonly property var images: row?.kind === "part" ? allImages.slice(row.part, row.part + 1)
                 : allImages
             readonly property bool selected: root.pane.isSelected(row)
+            // Carried along by a selected section or block.
+            readonly property bool covered: !selected && !!row && row.doc === root.app.doc
+                && root.pane.covered[row.id] === true
+            readonly property bool cut: !!row && row.doc === root.app.clipboard?.doc
+                && root.app.cutIds.includes(row.id)
             readonly property bool target: root.pane.dragging && root.pane.dropIndex === at
+                && !root.pane.dropProblem
+            readonly property bool insertion: root.pane.dragging && root.pane.lineIndex === at
+                && !root.pane.dropProblem
             width: list.width
             height: illustrated ? Math.round(root.thumbWidth * 9 / 16) + 6 : 26
 
@@ -170,6 +183,7 @@ Item {
                 anchors.fill: parent
                 color: line.selected ? Shared.Config.accentSurface
                     : line.target && root.pane.dropWhere === "inside" ? Shared.Config.buttonHover
+                    : line.covered ? Shared.Config.surfaceHover
                     : root.pane.hoverIndex === line.at ? Shared.Config.surfaceHover : "transparent"
             }
 
@@ -226,6 +240,7 @@ Item {
                 font.bold: ["course", "document", "block", "cover", "section"].includes(line.row?.kind)
                 font.italic: line.row?.untitled === true || line.row?.kind === "title"
                     || line.row?.node?.hidden === true
+                opacity: line.cut ? 0.45 : 1
             }
 
             // The line joining a title to its thumbnail.
@@ -284,10 +299,11 @@ Item {
             }
 
             Rectangle {
-                visible: line.target && root.pane.dropWhere !== "inside"
-                x: 4 + line.depth * root.pane.indent
+                objectName: "insertionLine"
+                visible: line.insertion
+                x: 4 + Math.max(0, root.pane.lineDepth - root.lifted) * root.pane.indent
                 width: parent.width - x - 8
-                y: root.pane.dropWhere === "before" ? 0 : parent.height - height
+                y: root.pane.lineBelow ? parent.height - height : 0
                 height: 2
                 color: Shared.Config.accent
             }
@@ -305,6 +321,7 @@ Item {
         property point origin: Qt.point(0, 0)
         property var pressedRow: null
         property bool deferred: false
+        property bool toggling: false       // Ctrl on a selected row: taken out on release, not dragged
         property bool onName: false
 
         function indexAt(y) {
@@ -338,10 +355,23 @@ Item {
             font.pixelSize: Shared.Config.popupFontSecondary
         }
 
+        cursorShape: !root.pane.dragging ? Qt.ArrowCursor : root.pane.dropProblem ? Qt.ForbiddenCursor
+            : root.pane.dragCopy ? Qt.DragCopyCursor : Qt.ClosedHandCursor
+
+        // Given up, from the keyboard or because the text changed: the button still held does nothing.
+        Connections {
+            target: root.pane
+            function onDragCancelled() {
+                mouseArea.pressedRow = null;
+                mouseArea.deferred = false;
+            }
+        }
+
         onPressed: mouse => {
             list.forceActiveFocus();
             origin = Qt.point(mouse.x, mouse.y);
             deferred = false;
+            toggling = false;
             onName = false;
             const row = rowAt(mouse.y);
             pressedRow = row;
@@ -356,7 +386,10 @@ Item {
                 root.app.toggle(row);
                 pressedRow = null;
             } else if (mouse.modifiers & Qt.ControlModifier) {
-                root.app.select(row, "toggle", root.pane.rows);
+                if (selected)
+                    deferred = toggling = true;
+                else
+                    root.app.select(row, "toggle", root.pane.rows);
             } else if (mouse.modifiers & Qt.ShiftModifier) {
                 root.app.select(row, "range", root.pane.rows);
             } else if (selected) {
@@ -379,13 +412,13 @@ Item {
                     return;
                 root.pane.startDrag(pressedRow);
             }
-            root.pane.dragTo(mapToItem(root.pane, mouse.x, mouse.y));
+            root.pane.dragTo(mapToItem(root.pane, mouse.x, mouse.y), !!(mouse.modifiers & Qt.ControlModifier));
         }
         onReleased: mouse => {
             if (root.pane.dragging)
-                root.pane.drop(mouse.modifiers & Qt.ControlModifier);
+                root.pane.drop(!!(mouse.modifiers & Qt.ControlModifier));
             else if (deferred && pressedRow) {
-                root.app.select(pressedRow, "single", root.pane.rows);
+                root.app.select(pressedRow, toggling ? "toggle" : "single", root.pane.rows);
                 if (onName && root.pane.columnar)
                     rename.restart();       // unless this click is the first of two
                 else if (onName)

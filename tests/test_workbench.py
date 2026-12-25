@@ -344,6 +344,126 @@ def events_of(events, wanted):
     return [values for kind, values in events if kind == wanted]
 
 
+STRUCTURED = """---
+title: Deck
+format: revealjs
+---
+
+## intro {#intro}
+
+<!-- kept with Part one -->
+# Part one
+
+## Alpha
+
+{{< meta title >}} and [a link](#intro)
+
+## Beta {#beta}
+
+![](content/image/pixel.png)
+
+::: {.columns}
+::: {.column}
+nested
+:::
+:::
+
+<!-- BLOC: Wrap -->
+
+# Part two
+
+## Question
+
+::: {.quiz}
+choices
+
+::: {.answer}
+yes
+:::
+:::
+
+## Delta
+
+<!-- /BLOC -->
+
+# Part three
+
+## Epsilon
+"""
+
+
+class Structural(unittest.TestCase):
+    """Sections, pastes and multiple selections: nothing lost, nothing else touched."""
+
+    def setUp(self):
+        self.document = qmd.parse(STRUCTURED)
+
+    def named(self, kind, title, document=None):
+        return next(node.id for node in (document or self.document).root.walk()
+                    if node.kind == kind and node.title == title)
+
+    def paragraphs(self, text):
+        return sorted(line for line in text.splitlines() if line.strip())
+
+    def test_every_node_has_an_id_of_its_own(self):
+        identifiers = [node.id for node in self.document.root.walk()]
+        self.assertEqual(len(identifiers), len(set(identifiers)))
+        # The first slide and the first section once shared one: deleting the slide took the section.
+        text, _ = qmd.delete(self.document, [self.named("slide", "intro")])
+        self.assertEqual(text, STRUCTURED.replace("## intro {#intro}\n\n", ""))
+
+    def test_sections_move_whole_and_back_to_the_same_bytes(self):
+        one, three = self.named("section", "Part one"), self.named("section", "Part three")
+        text, (moved,) = qmd.move(self.document, [one], three, "after")
+        result = qmd.parse(text)
+        self.assertEqual(self.paragraphs(text), self.paragraphs(STRUCTURED))
+        self.assertEqual(shape(result.nodes()[moved]), shape(self.document.nodes()[one]))
+        self.assertEqual(text[:text.index("## intro")], STRUCTURED[:STRUCTURED.index("## intro")])
+        back, _ = qmd.move(result, [moved], self.named("block", "Wrap", result), "before")
+        self.assertEqual(back, STRUCTURED)
+
+    def test_a_drop_that_would_change_the_section_of_other_slides_is_refused(self):
+        three, two = self.named("section", "Part three"), self.named("section", "Part two")
+        for target, where in ((self.named("slide", "Beta"), "before"), (self.named("slide", "intro"), "before"),
+                              (self.named("slide", "Delta"), "before")):
+            with self.assertRaisesRegex(qmd.EditError, "change section"):
+                qmd.move(self.document, [three], target, where)
+        with self.assertRaisesRegex(qmd.EditError, "change section"):
+            qmd.move(self.document, [self.named("block", "Wrap")], self.named("slide", "Beta"), "before")
+        with self.assertRaisesRegex(qmd.EditError, "into itself"):
+            qmd.move(self.document, [two], self.named("slide", "Delta"), "after")
+
+    def test_paste_renames_identifiers_and_can_be_repeated(self):
+        items = qmd.clip(self.document, [self.named("section", "Part one")])
+        text, (first,) = qmd.paste(self.document, items, "doc", "after")
+        self.assertTrue(text.startswith(STRUCTURED))
+        self.assertIn("## Beta {#beta-2}", text)
+        again, _ = qmd.paste(qmd.parse(text), items, "doc", "after")
+        self.assertIn("## Beta {#beta-3}", again)
+        self.assertEqual(qmd.parse(text).nodes()[first].title, "Part one")
+        # A copy inside a block, of elements of several kinds.
+        items = qmd.clip(self.document, [self.named("slide", "intro"), self.named("block", "Wrap")])
+        text, selected = qmd.paste(self.document, items, self.named("block", "Wrap"), "after")
+        self.assertEqual([identifier[0] for identifier in selected], ["s", "b"])
+        self.assertEqual(len(qmd.parse(text).slides()), len(self.document.slides()) + 4)
+
+    def test_a_cut_is_found_again_by_its_source(self):
+        items = qmd.clip(self.document, [self.named("slide", "Epsilon")])
+        # A slide added above renumbers every node.
+        text = STRUCTURED.replace("## intro", "## new\n\n## intro")
+        moved = qmd.parse(text)
+        self.assertEqual(moved.nodes()[qmd.locate(moved, items)[0]].title, "Epsilon")
+        with self.assertRaisesRegex(qmd.EditError, "cut it again"):
+            qmd.locate(qmd.parse(text.replace("## Epsilon", "## Epsilon\n\nedited")), items)
+
+    def test_line_endings_and_a_missing_final_newline_survive_a_paste(self):
+        source = "## A\r\n\r\na\r\n\r\n## B\r\n\r\nb"
+        document = qmd.parse(source)
+        items = qmd.clip(document, [document.slides()[0].id])
+        text, _ = qmd.paste(document, items, "doc", "after")
+        self.assertEqual(text, "## A\r\n\r\na\r\n\r\n## B\r\n\r\nb\r\n\r\n## A\r\n\r\na\r\n")
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -566,6 +686,54 @@ class Saving(unittest.TestCase):
         self.assertIn("theirs", self.path.read_text())
         recovery = next(values["recovery"] for kind, values in self.events if kind == "conflict")
         self.assertEqual(Path(recovery).read_text(), "## A\n\nmine\n")
+
+
+class Clipboard(unittest.TestCase):
+    """Cut, copy and paste through the backend: one step each, nothing written before the paste."""
+
+    def setUp(self):
+        Saving.setUp(self)
+        self.path.write_text(STRUCTURED)
+        self.workbench.refresh(self.path)
+
+    def node(self, title, kind="slide"):
+        document = self.workbench.document(self.path)
+        return next(node.id for node in document.root.walk() if node.kind == kind and node.title == title)
+
+    def op(self, op, **values):
+        self.workbench.command_op(op, str(self.path), **values)
+
+    def test_a_cut_writes_nothing_and_its_paste_is_one_step(self):
+        self.workbench.command_clip(str(self.path), [self.node("Part one", "section")], cut=True)
+        self.assertEqual(self.path.read_text(), STRUCTURED)
+        self.op("paste", target="doc")
+        self.assertNotEqual(self.path.read_text(), STRUCTURED)
+        self.assertIsNone(self.workbench.clipboard)
+        with self.assertRaisesRegex(qmd.EditError, "Nothing has been cut"):
+            self.op("paste", target="doc")
+        self.workbench.command_undo()
+        self.assertEqual(self.path.read_text(), STRUCTURED)
+        self.assertFalse(self.workbench.history.done)
+
+    def test_a_copy_outlives_its_original_and_stays_in_its_presentation(self):
+        self.workbench.command_clip(str(self.path), [self.node("Epsilon")])
+        self.op("delete", ids=[self.node("Epsilon")])
+        self.op("paste", target="doc")
+        self.assertIn("## Epsilon", self.path.read_text())
+        other = self.path.with_name("other.qmd")
+        other.write_text("## Z\n")
+        self.workbench.refresh(other)
+        with self.assertRaisesRegex(qmd.EditError, "within one presentation"):
+            self.workbench.command_op("paste", str(other), target="doc")
+        self.assertEqual(other.read_text(), "## Z\n")
+
+    def test_a_cut_changed_outside_is_not_moved(self):
+        self.workbench.command_clip(str(self.path), [self.node("Epsilon")], cut=True)
+        changed = STRUCTURED.replace("## Epsilon", "## Epsilon\n\nwritten elsewhere")
+        self.path.write_text(changed)
+        with self.assertRaisesRegex(qmd.EditError, "cut it again"):
+            self.op("paste", target="doc")
+        self.assertEqual(self.path.read_text(), changed)
 
 
 class Safety(unittest.TestCase):

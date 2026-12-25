@@ -2406,6 +2406,296 @@ def columns_scenario(session):
     assert {path: path.read_bytes() for path in sources} == sources, "navigating changed a source"
 
 
+STRUCTURED = """---
+title: Deck
+format: revealjs
+---
+
+## intro {#intro}
+
+<!-- kept with Part one -->
+# Part one
+
+## Alpha
+
+{{< meta title >}} and [a link](#intro)
+
+## Beta {#beta}
+
+![](content/image/pixel.png)
+
+::: {.columns}
+::: {.column}
+nested
+:::
+:::
+
+<!-- BLOC: Wrap -->
+
+# Part two
+
+## Question
+
+::: {.quiz}
+choices
+
+::: {.answer}
+yes
+:::
+:::
+
+## Delta
+
+<!-- /BLOC -->
+
+# Part three
+
+## Epsilon
+"""
+
+CTRL, SHIFT, ALT = 0x04000000, 0x02000000, 0x08000000
+ESCAPE, DELETE, UP, DOWN, CONTROL_KEY = 0x01000000, 0x01000007, 0x01000013, 0x01000015, 0x01000021
+
+
+def structure_scenario(session):
+    """Sections, clipboard, ranges and drag and drop in Overview: exact sources, one undo step each."""
+    course = session.course
+    deck = session.first
+    deck.write_text(STRUCTURED)
+    other = session.second
+    other.write_text("---\nformat: revealjs\n---\n" + "".join(f"\n## Slide {n:02}\n\ntext\n" for n in range(60)))
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", course)
+    session.wait(lambda s: s["render"] == "ok", "course open")
+    session.call("set", "toolsOpen", "false")
+    session.call("set", "overview", "true")
+
+    def view():
+        return json.loads(session.call("structure"))
+
+    def rows(label="Deck"):
+        return next(item for item in json.loads(session.call("columns"))["views"] if item["title"] == label)["rows"]
+
+    def until(condition, what):
+        return session.wait(lambda s: condition(view()), what)
+
+    def press(title, modifiers=0, document="Deck"):
+        session.call("pressWith", document, title, modifiers)
+
+    def pick(title):
+        press(title)
+        until(lambda v: v["selected"] == [title], f"{title} selected")
+
+    def key(code, modifiers=0):
+        session.call("keyWith", code, modifiers)
+
+    def command(letter):
+        key(ord(letter), CTRL)
+
+    def written(condition, what):
+        session.wait(lambda s: condition(deck.read_text()), what)
+        return deck.read_text()
+
+    def undone(expected=STRUCTURED):
+        command("Z")
+        written(lambda text: text == expected, "one undo step restores the exact source")
+
+    def order(text):
+        return [line.lstrip("# ").split(" {")[0] for line in text.splitlines() if line.startswith("#")]
+
+    def outline(text):
+        return sorted(line for line in text.splitlines() if line.strip())
+
+    until(lambda v: rows() and "Part three" in rows(), "column")
+
+    # A folded section is copied with everything in it, comment, shortcode and nested divs included.
+    session.call("foldRow", "Deck", "Part one")
+    until(lambda v: "Alpha" not in rows(), "folded")
+    pick("Part one")
+    assert view()["covered"], "what a folded section carries is known"
+    command("C")
+    session.until(lambda: "## Beta {#beta}" in session.call("systemClipboard"), "system clipboard", 10)
+    assert deck.read_text() == STRUCTURED
+    pick("Epsilon")
+    command("V")
+    text = written(lambda text: text.count("# Part one") == 2, "pasted")
+    assert text.startswith(STRUCTURED.rstrip("\n")), "a paste at the end leaves what was there as it was"
+    assert "## Beta {#beta-2}" in text and text.count("nested") == 2 and text.count("{{< meta title >}}") == 2, text
+    undone()
+    command_redo = CTRL | SHIFT
+    key(ord("Z"), command_redo)
+    written(lambda now: now == text, "redo")
+    undone()
+
+    # A cut writes nothing and dims its rows; its paste is one step and the section stays folded.
+    until(lambda v: "Alpha" not in rows(), "still folded")
+    pick("Part one")
+    command("X")
+    until(lambda v: v["cut"] and v["cut"][0] == "Part one", "cut rows told")
+    assert deck.read_text() == STRUCTURED
+    key(ESCAPE)
+    until(lambda v: not v["cut"], "Esc gives the cut up")
+    command("X")
+    until(lambda v: v["cut"], "cut again")
+    # Onto itself: refused, nothing written.
+    command("V")
+    session.wait(lambda s: "itself" in str(s["problems"]), "refused")
+    assert deck.read_text() == STRUCTURED
+    pick("Part three")
+    command("V")
+    moved = written(lambda text: order(text).index("Part one") > order(text).index("Epsilon"), "moved")
+    assert outline(moved) == outline(STRUCTURED), "a cut and paste neither adds nor loses a line"
+    until(lambda v: "Part one" in rows() and "Alpha" not in rows() and not v["cut"], "folded where it went")
+    undone()
+    session.call("foldRow", "Deck", "Part one")
+    until(lambda v: "Alpha" in rows(), "unfolded")
+
+    # Shift extends row by row from the anchor, and back.
+    pick("Alpha")
+    for expected in (["Alpha", "Beta"], ["Alpha", "Beta", "Wrap"]):
+        key(DOWN, SHIFT)
+        until(lambda v: v["selected"] == expected, f"range {expected}")
+    assert {"Part two", "Quiz · Question", "Delta"} <= set(view()["covered"]), view()
+    key(UP, SHIFT)
+    until(lambda v: v["selected"] == ["Alpha", "Beta"], "range shrinks")
+    key(ESCAPE)
+    until(lambda v: v["selected"] == ["Alpha"], "Esc keeps one")
+
+    # Ctrl gathers elements of several kinds; deleted and restored in one step.
+    press("Wrap", CTRL)
+    press("Epsilon", CTRL)
+    until(lambda v: sorted(v["selected"]) == ["Alpha", "Epsilon", "Wrap"], "several kinds")
+    key(DELETE)
+    written(lambda text: "Alpha" not in text and "Wrap" not in text and "Epsilon" not in text
+            and "Beta" in text and "# Part three" in text, "deleted")
+    undone()
+
+    # Slides added outside the application renumber every node: the selection keeps its slides.
+    pick("Alpha")
+    press("Epsilon", CTRL)
+    until(lambda v: v["selected"] == ["Alpha", "Epsilon"], "two")
+    outside = STRUCTURED.replace("## intro", "## added\n\n## intro")
+    deck.write_text(outside)
+    until(lambda v: "added" in rows() and v["selected"] == ["Alpha", "Epsilon"], "followed, not renumbered")
+    key(DELETE)
+    written(lambda text: "added" in text and "intro" in text and "Alpha" not in text and "Epsilon" not in text,
+            "the slides chosen are deleted")
+    undone(outside)
+    deck.write_text(STRUCTURED)
+    until(lambda v: "added" not in rows(), "as before")
+
+    # Drop targets: refused ones say why and draw no line.
+    for source, target, ratio, reason in (("Part three", "Alpha", 0.2, "change section"),
+                                          ("Part one", "Beta", 0.8, "into itself")):
+        session.call("dragHold", "Deck", source, "Deck", target, ratio)
+        now = view()
+        assert now["dragging"] and reason in now["label"] and now["lines"] == 0 and now["line"] is None, now
+        session.call("release", 0)
+        until(lambda v: not v["dragging"], "released")
+        assert deck.read_text() == STRUCTURED, "an invalid drop writes nothing"
+
+    # The line is drawn under the whole of what the drop goes after, at the depth it will have.
+    session.call("dragHold", "Deck", "Epsilon", "Deck", "Part one", 0.8)
+    now = view()
+    assert now["line"] == ["Beta", True, 1] and now["lines"] == 1 and now["label"].startswith("Move 1 item"), now
+    # Ctrl tells a copy from a move while held; Esc gives the drag up.
+    session.call("keyDown", CONTROL_KEY)
+    until(lambda v: v["label"] == "Copy 1 item", "copy announced")
+    session.call("keyUp", CONTROL_KEY)
+    until(lambda v: v["label"].startswith("Move"), "move again")
+    key(ESCAPE)
+    until(lambda v: not v["dragging"], "given up")
+    session.call("release", 0)
+    session.quiet(0.5)          # nothing must be written
+    assert deck.read_text() == STRUCTURED
+
+    # An external change during a drag gives it up.
+    session.call("dragHold", "Deck", "Epsilon", "Deck", "Alpha", 0.2)
+    assert view()["dragging"]
+    deck.write_text(outside)
+    until(lambda v: not v["dragging"], "drag given up on an external change")
+    session.call("release", 0)
+    session.quiet(0.5)
+    assert deck.read_text() == outside
+    deck.write_text(STRUCTURED)
+    until(lambda v: "added" not in rows(), "as before")
+
+    # A section moves whole; a slide is copied with Ctrl, onto its own place too.
+    session.call("dragHold", "Deck", "Part three", "Deck", "Part one", 0.1)
+    assert view()["line"] == ["Part one", False, 0], view()
+    session.call("release", 0)
+    text = written(lambda text: order(text).index("Part three") < order(text).index("Part one"), "section moved")
+    assert outline(text) == outline(STRUCTURED) and order(text)[1:3] == ["Part three", "Epsilon"], text
+    undone()
+    session.call("dragHold", "Deck", "Epsilon", "Deck", "Epsilon", 0.8)
+    session.call("release", CTRL)
+    written(lambda text: text.count("## Epsilon") == 2, "copied beside itself")
+    undone()
+
+    # Alt and the arrows: a slide goes down into the next section, under its title. Refused when it
+    # would leave a comment first in the deck, which adds an empty slide.
+    pick("intro")
+    key(DOWN, ALT)
+    session.wait(lambda s: "empty slide" in str(s["problems"]), "refused")
+    assert deck.read_text() == STRUCTURED
+    bare = STRUCTURED.replace("<!-- kept with Part one -->\n", "")
+    deck.write_text(bare)
+    session.wait(lambda s: s["tree"] and s["tree"]["children"][1]["start"] == 7, "read again")
+    pick("intro")
+    key(DOWN, ALT)
+    written(lambda text: order(text)[:2] == ["Part one", "intro"], "into the section")
+    undone(bare)
+    deck.write_text(STRUCTURED)
+    session.wait(lambda s: "kept with" in deck.read_text() and s["tree"]["children"][1]["start"] == 7, "as before")
+
+    # The menu offers what fits the selection.
+    def menu():
+        return [entry for entry in json.loads(session.call("menuEntries")) if entry != "-"]
+
+    pick("Alpha")
+    command("C")
+    session.wait(lambda s: "Copied" in s["notice"], "copied")
+    assert menu() == ["New slide here", "Cut", "Copy", "Paste", "Duplicate", "Move up", "Move down",
+                      "Group into a block", "Rename", "Hide slide", "Delete"], menu()
+    pick("Wrap")
+    assert {"Paste inside", "Remove block markers"} <= set(menu()), menu()
+    press("Alpha", CTRL)
+    until(lambda v: len(v["selected"]) == 2, "two")
+    assert not {"Rename", "Paste inside", "Remove block markers"} & set(menu()), menu()
+    press("Deck")
+    session.wait(lambda s: s["selection"] == ["doc"], "header")
+    assert menu() == ["New slide here", "Paste at the end"], menu()
+    command("A")
+    until(lambda v: v["selected"] == ["intro", "Part one", "Wrap", "Part three"], "everything")
+
+    # Paste inside a block, by its menu.
+    pick("Wrap")
+    session.call("pressRow", "Deck", "Wrap", "true")
+    assert session.call("click", "Paste inside").strip() == "true", "menu entry"
+    text = written(lambda text: text.count("## Alpha") == 2, "pasted inside")
+    assert text.index("## Delta") < text.rindex("## Alpha") < text.index("<!-- /BLOC -->"), text
+    undone()
+
+    # Another presentation is left to drag and drop.
+    pick("Alpha")
+    command("C")
+    press("Slide 00", document="CM2")
+    session.wait(lambda s: s["doc"] == str(other), "other presentation")
+    before = other.read_bytes()
+    command("V")
+    session.wait(lambda s: "within one presentation" in str(s["problems"]), "refused")
+    assert other.read_bytes() == before and deck.read_text() == STRUCTURED
+
+    # A drag held at the foot of a column scrolls it.
+    session.call("dragFoot", "CM2", "Slide 00")
+    session.until(lambda: next(item for item in json.loads(session.call("columns"))["views"]
+                               if item["title"] == "CM2")["y"] > 200, "scrolled by the drag", 10)
+    key(ESCAPE)
+    session.call("release", 0)
+    until(lambda v: not v["dragging"], "over")
+    assert other.read_bytes() == before and deck.read_text() == STRUCTURED
+
+
 def diagnostics_scenario(session):
     """The diagnostics stay at the foot of the tools column and never move by themselves."""
     def diagnostics():
@@ -2917,6 +3207,66 @@ def digests(folder):
             if path.is_file() and not set(CACHES) & set(path.relative_to(folder).parts)}
 
 
+def restructure(session, path):
+    """Sections of a real presentation cut, copied, moved and deleted, each taken back by one undo."""
+    source = session.course / path
+    original = source.read_bytes()
+    lines = sorted(line for line in original.decode().splitlines() if line.strip())
+    state = session.state()
+    blocks = [node["title"] for node in state["tree"]["children"] if node["kind"] == "block"]
+    if len(blocks) < 3:
+        print(f"project: {path}: fewer than three blocks, not restructured")
+        return
+    first, second, last = blocks[0], blocks[1], blocks[-1]
+
+    def press(title, modifiers=0, count=1):
+        session.call("pressWith", path, title, modifiers)
+        session.wait(lambda s: len(s["selection"]) == count, f"{title} selected")
+
+    def done(what, check):
+        session.wait(lambda s: source.read_bytes() != original, what)
+        text = source.read_bytes().decode()
+        assert check(sorted(line for line in text.splitlines() if line.strip())), (path, what)
+        session.wait(lambda s: s["render"] == "ok" and not s["inFlight"], f"render after {what}", 180)
+        assert not session.state()["problems"], (path, what, session.state()["problems"])
+        session.call("keyWith", ord("Z"), CTRL)
+        session.wait(lambda s: source.read_bytes() == original, f"{what} undone, to the byte")
+        session.wait(lambda s: s["render"] == "ok", "render after undo", 180)
+
+    # Cut and paste a folded block to the end: the same lines, elsewhere.
+    session.call("foldRow", path, first)
+    press(first)
+    session.call("keyWith", ord("X"), CTRL)
+    session.wait(lambda s: "Cut" in s["notice"], "cut")
+    assert source.read_bytes() == original
+    press(last)
+    session.call("keyWith", ord("V"), CTRL)
+    done("cut and paste", lambda now: now == lines)
+    # Copy and paste, duplicate, delete two, drag one before another.
+    press(first)
+    session.call("keyWith", ord("C"), CTRL)
+    session.wait(lambda s: "Copied" in s["notice"], "copy")
+    press(last)
+    session.call("keyWith", ord("V"), CTRL)
+    done("copy and paste", lambda now: len(now) > len(lines))
+    session.call("foldRow", path, first)
+    press(second)
+    session.call("keyWith", ord("D"), CTRL)
+    done("duplicate", lambda now: len(now) > len(lines))
+    press(first)
+    press(last, CTRL, 2)
+    session.call("keyWith", DELETE, 0)
+    done("delete of two blocks", lambda now: len(now) < len(lines))
+    session.call("foldRow", path, first)
+    session.call("foldRow", path, second)
+    session.call("dragHold", path, second, path, first, 0.1)
+    session.call("release", 0)
+    done("drag", lambda now: now == lines)
+    session.call("foldRow", path, first)
+    session.call("foldRow", path, second)
+    print(f"project: {path}: restructured and restored ({len(blocks)} blocks)", flush=True)
+
+
 def project_scenario(session, project):
     """A copy of a real project: every presentation renders, both modes, narrow window, restart."""
     start = time.monotonic()
@@ -2955,6 +3305,14 @@ def project_scenario(session, project):
     assert all(view["slides"] and view["width"] >= 279 for view in views), views
     print("project: slides per column", [view["slides"] for view in views])
     assert session.state()["doc"] == active, "Overview keeps the document"
+    session.call("set", "toolsOpen", "false")
+    for path in paths:
+        session.call("chooseEntry", view()["all"][paths.index(path)])
+        rendered(path)
+        restructure(session, path)
+    session.call("chooseEntry", view()["all"][paths.index(Path(active).relative_to(session.course).as_posix())])
+    session.wait(lambda s: s["doc"] == active and s["render"] == "ok", "back", 180)
+    session.call("set", "toolsOpen", "true")
     assert session.call("click", "Edit").strip() == "true"
     session.settle()
     assert session.state()["doc"] == active, "Edit keeps the document"
@@ -3362,7 +3720,8 @@ SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function 
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
-    interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario)}
+    interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
+    structure_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding", "signin")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.
 PROFILES = {"smoke": ["smoke"], "full": [name for name in SCENARIOS if name != "smoke"]}

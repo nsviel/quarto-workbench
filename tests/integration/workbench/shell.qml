@@ -20,6 +20,7 @@ ShellRoot {
         when: false
     }
     property string reply: ""
+    property point held: Qt.point(0, 0)
     property int textReports: 0
     Connections {
         id: watched
@@ -537,7 +538,7 @@ ShellRoot {
             const index = tree.rows.findIndex(row => row.title === to);
             tree.showRow(index);
             const item = tree.viewOf(index).itemAt(index);
-            tree.dragTo(item.mapToItem(tree, 60, item.height * ratio));
+            tree.dragTo(item.mapToItem(tree, 60, item.height * ratio), false);
             tree.drop(false);
         }
 
@@ -597,7 +598,7 @@ ShellRoot {
             const index = tree.rows.findIndex(row => row.title === to);
             tree.showRow(index);
             const item = tree.viewOf(index).itemAt(index);
-            tree.dragTo(item.mapToItem(tree, 60, item.height * ratio));
+            tree.dragTo(item.mapToItem(tree, 60, item.height * ratio), false);
             tree.drop(copy);
         }
 
@@ -660,6 +661,65 @@ ShellRoot {
             const end = rowPoint(to, target, ratio);
             mouse.mouseMove(window.contentItem, end.x, end.y, -1, Qt.LeftButton);
             mouse.mouseRelease(window.contentItem, end.x, end.y);
+        }
+
+        // Structural editing in Overview, by real pointer and key events.
+        function pressWith(document: string, title: string, modifiers: int): void {
+            const at = rowPoint(document, title, 0.5);
+            mouse.mouseClick(window.contentItem, at.x, at.y, Qt.LeftButton, modifiers);
+        }
+        // Pressed on a row and moved over another, the button still held.
+        function dragHold(document: string, title: string, to: string, target: string, ratio: real): void {
+            const from = rowPoint(document, title, 0.5);
+            mouse.mousePress(window.contentItem, from.x, from.y);
+            mouse.mouseMove(window.contentItem, from.x + 20, from.y + 4, -1, Qt.LeftButton);
+            shell.held = rowPoint(to, target, ratio);
+            mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
+        }
+        // Held near the foot of a column, where it scrolls by itself.
+        function dragFoot(document: string, title: string): void {
+            const from = rowPoint(document, title, 0.5);
+            const tree = named(window.contentItem, "overview");
+            mouse.mousePress(window.contentItem, from.x, from.y);
+            mouse.mouseMove(window.contentItem, from.x + 20, from.y + 4, -1, Qt.LeftButton);
+            shell.held = tree.mapToItem(window.contentItem, from.x - tree.mapToItem(window.contentItem, 0, 0).x,
+                tree.height - 12);
+            mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
+        }
+        function release(modifiers: int): void {
+            mouse.mouseRelease(window.contentItem, held.x, held.y, Qt.LeftButton, modifiers);
+        }
+        function keyDown(code: int): void { mouse.keyPress(code); }
+        function keyUp(code: int): void { mouse.keyRelease(code); }
+        function foldRow(document: string, title: string): void {
+            const tree = named(window.contentItem, "overview");
+            const head = tree.rows.findIndex(row => row.column && row.title === document);
+            window.toggle(tree.rows.find((row, at) => at > head && row.title === title));
+        }
+        function structure(): string {
+            const tree = named(window.contentItem, "overview");
+            const titles = ids => ids.map(id => tree.rows.find(row => row.doc === window.doc && row.id === id)?.title ?? id);
+            const lines = [];
+            const visit = item => {
+                if (item.objectName === "insertionLine" && item.visible)
+                    lines.push(item);
+                for (const child of item.children)
+                    visit(child);
+            };
+            visit(tree);
+            return JSON.stringify({selected: titles(window.selection), covered: titles(Object.keys(tree.covered)),
+                cut: titles(window.cutIds), dragging: tree.dragging, lines: lines.length,
+                label: tree.dragging ? named(tree, "dragLabel").text : "",
+                line: tree.dragging && tree.lineIndex >= 0 && !tree.dropProblem
+                    ? [tree.rows[tree.lineIndex].title, tree.lineBelow, tree.lineDepth - 2] : null});
+        }
+        // What the context menu of the selection offers.
+        function menuEntries(): string {
+            return JSON.stringify(named(window.contentItem, "overview").menuEntries()
+                .map(entry => entry.separator ? "-" : entry.text));
+        }
+        function systemClipboard(): string {
+            return Quickshell.clipboardText;
         }
 
         // The entries of the project panel, and a click on the one named.

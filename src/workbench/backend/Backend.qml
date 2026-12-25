@@ -11,6 +11,7 @@ Item {
     property var course: null
     property var presentations: []        // {path, label, relative}
     property var trees: ({})
+    property var before: ({})             // each tree as it was before the last one
     property var thumbs: ({})
     property var positions: ({})
     property var totals: ({})
@@ -94,6 +95,7 @@ Item {
         }
         case "tree":
             keepThumbs(event.doc, event.tree);
+            patch("before", event.doc, trees[event.doc]?.tree);
             patch("trees", event.doc, {rev: event.rev, tree: event.tree, lineCount: event.lineCount,
                 hasTitle: event.hasTitle, title: event.title});
             treeUpdated(event.doc);

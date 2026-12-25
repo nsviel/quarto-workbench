@@ -310,6 +310,7 @@ class Workbench:
         self.watcher = watch.Watcher(project.EXCLUDED)
         self.listed = []            # what the window was told the presentations are
         self.detached = None        # the open document, listed though no longer a presentation
+        self.clipboard = None       # {doc, cut, items} taken from a presentation by the structure
 
     # --- Documents -------------------------------------------------------------------------------
 
@@ -415,6 +416,9 @@ class Workbench:
         self.listed = listing
         for old, new in renamed.items():
             self.history.rename(old, new)
+            if self.clipboard and self.clipboard["doc"] == old:
+                self.clipboard["doc"] = new
+                self.publish_clipboard()
             if old in self.files:
                 self.files[new] = self.files.pop(old)
         self.current = current
@@ -464,7 +468,7 @@ class Workbench:
         if len(documents) > DOCUMENT_LIMIT:
             raise qmd.EditError("Too many .qmd files in this folder. Choose a course folder.")
         self.course, self.files = directory, {}
-        self.current = self.detached = None
+        self.current = self.detached = self.clipboard = None
         self.watcher.take()
         self.observe()
         documents = project.presentations(project.documents(directory, DOCUMENT_LIMIT))
@@ -623,6 +627,39 @@ class Workbench:
             self.request_render(self.current)
         emit("history", undo=bool(self.history.done), redo=bool(self.history.undone))
 
+    # --- Clipboard of the structure ----------------------------------------------------------------
+
+    def command_clip(self, doc, ids, cut=False, rev=""):
+        """Take note of the selection. A cut changes nothing until it is pasted."""
+        self.watch()
+        document = self.document(doc)
+        if rev and rev != document.revision:
+            raise qmd.EditError("The document changed; select the slides again.")
+        self.clipboard = {"doc": doc, "cut": bool(cut), "items": qmd.clip(document, list(ids))}
+        self.publish_clipboard()
+
+    def command_unclip(self):
+        self.clipboard = None
+        self.publish_clipboard()
+
+    def publish_clipboard(self):
+        held = self.clipboard
+        if not held:
+            emit("clipboard", doc="", cut=False, ids=[], text="")
+            return
+        emit("clipboard", doc=held["doc"], cut=held["cut"], ids=[item.node for item in held["items"]],
+             text="".join(qmd.padded(item.source, "\n") for item in held["items"]))
+
+    def paste(self, doc, document, target, where):
+        held = self.clipboard
+        if not held:
+            raise qmd.EditError("Nothing has been cut or copied in the structure.")
+        if held["doc"] != doc:
+            raise qmd.EditError("Paste works within one presentation: drag to another one instead.")
+        if not held["cut"]:
+            return qmd.paste(document, held["items"], target, where)
+        return qmd.move(document, qmd.locate(document, held["items"]), target, where)
+
     def command_op(self, op, doc, ids=(), target="", where="after", value="", dstDoc="", rev="", dstRev=""):
         self.watch()
         document = self.document(doc)
@@ -639,6 +676,8 @@ class Workbench:
             return self.transfer(op, doc, document, ids, dstDoc, target, where, dstRev)
         if op == "move":
             text, selection = qmd.move(document, ids, target, where)
+        elif op == "paste":
+            text, selection = self.paste(doc, document, target, where)
         elif op == "duplicate":
             text, selection = qmd.duplicate(document, ids)
         elif op == "delete":
@@ -657,6 +696,9 @@ class Workbench:
             raise qmd.EditError("Unknown operation.")
         self.history.apply({doc: (document.text, text)}, op)
         self.refresh(doc)
+        # What was cut is where it was wanted: it is not moved a second time.
+        if op == "paste" and self.clipboard["cut"]:
+            self.command_unclip()
         emit("selected", doc=doc, ids=selection, op=op)
         self.warn_exposed(document, text)
         self.changed(doc)
