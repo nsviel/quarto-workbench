@@ -9,7 +9,7 @@ Item {
     visible: false
 
     property var course: null
-    property var documents: []
+    property var presentations: []        // {path, label, relative}
     property var trees: ({})
     property var thumbs: ({})
     property var positions: ({})
@@ -67,13 +67,13 @@ Item {
             positions = {};
             renders = {};
             resources = {root: "", items: []};
-            documents = event.documents;
+            presentations = event.documents;
             courseOpened();
             break;
         case "tree":
             keepThumbs(event.doc, event.tree);
             patch("trees", event.doc, {rev: event.rev, tree: event.tree, lineCount: event.lineCount,
-                hasTitle: event.hasTitle});
+                hasTitle: event.hasTitle, title: event.title});
             treeUpdated(event.doc);
             break;
         case "thumbs":

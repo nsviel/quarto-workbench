@@ -46,9 +46,10 @@ Overview is evolving toward a multi-document environment for organizing sections
 
 Both modes operate on the same Quarto sources.
 
-The opened folder is a project holding one or several independent Quarto
-presentations, found from their `_quarto.yml`: no manifest is added. Each keeps
-its own rendering, resources and place in the source.
+The opened folder is a project holding one or several presentations, each a
+`.qmd` rendering as Reveal.js slides: independent Quarto projects side by side,
+or many sources under one `_quarto.yml`. No manifest is added. Each presentation
+keeps its own rendering, **Code** setting and place in the source.
 
 ## Installation
 

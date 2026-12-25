@@ -286,16 +286,19 @@ ShellRoot {
         function presentations(): string {
             const backend = pane("StructurePane").backend;
             const button = named(window.contentItem, "presentationButton");
-            return JSON.stringify({shown: button.visible, name: window.presentationLabel,
-                all: window.presentations.map(item => item.label), code: window.executeCode,
+            return JSON.stringify({shown: button.visible, name: window.documentTitle(window.doc),
+                all: window.presentations.map(item => window.documentTitle(item.path)),
+                paths: window.presentations.map(item => item.relative), code: window.executeCode,
+                path: named(window.contentItem, "presentationPath").text, doc: window.doc,
                 log: backend.renderStatus.log, resources: backend.resources.root, classes: backend.completions.classes,
                 notice: named(window.contentItem, "notice").text, overview: window.overview,
                 columns: named(window.contentItem, "overview").columns.length});
         }
-        // The entry of the presentation menu, not a row of the tree bearing the same name.
+        // The entry of the presentation menu, by its title or its path: not a row of the tree
+        // bearing the same name.
         function choosePresentation(label: string): bool {
             const entry = item => {
-                if (item.visible && item.text === label && item.hasOwnProperty("shortcut"))
+                if (item.visible && item.hasOwnProperty("shortcut") && (item.text === label || item.shortcut === label))
                     return item;
                 for (const child of item.children) {
                     const found = entry(child);
@@ -604,7 +607,7 @@ ShellRoot {
             return JSON.stringify({board: tree.board.contentX, width: tree.board.width,
                 content: tree.board.contentWidth, views: tree.views().map(view => ({
                     title: tree.rows[view.head]?.title ?? "", x: view.parent.x, width: view.width,
-                    heading: tree.rows[view.head]?.heading ?? "", slides: tree.rows[view.head]?.slides ?? null,
+                    heading: tree.rows[view.head]?.heading ?? "", detail: tree.rows[view.head]?.detail ?? "", slides: tree.rows[view.head]?.slides ?? null,
                     active: named(view, "activeColumn").visible,
                     y: Math.round(view.view.contentY - view.view.originY),
                     rows: tree.rows.slice(view.first, view.first + view.count).map(row => row.title)}))});
@@ -613,7 +616,7 @@ ShellRoot {
         // Where a row is in the window, by its title and the column that holds it.
         function rowPoint(document: string, title: string, ratio: real): var {
             const tree = named(window.contentItem, "overview");
-            const head = tree.rows.findIndex(row => row.column && row.title === document);
+            const head = tree.rows.findIndex(row => row.column && (row.title === document || row.detail === document));
             const index = title === document ? head
                 : tree.rows.findIndex((row, at) => at > head && row.title === title);
             tree.showRow(index);

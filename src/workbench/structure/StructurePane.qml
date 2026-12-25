@@ -43,7 +43,7 @@ Item {
     readonly property alias board: board
 
     // What the tree showed last, and how far each presentation was scrolled in it.
-    property string shownRoot: ""
+    property string shownDoc: ""
     property var scrolls: ({})
     // The selection when the pane was last hidden: unchanged, its scroll is left as it is.
     property string seen: ""
@@ -118,8 +118,8 @@ Item {
     }
 
     // The header of the column of a presentation, scrolled into view.
-    function showColumn(root) {
-        const view = views().find(item => item.headRow?.root === root);
+    function showColumn(path) {
+        const view = views().find(item => item.headRow?.doc === path);
         if (view)
             showRow(view.head);
     }
@@ -130,23 +130,23 @@ Item {
         if (columnar) {
             const before = {};
             for (const view of views())
-                before[view.headRow?.root] = view.position();
+                before[view.headRow?.doc] = view.position();
             const contentX = board.contentX;
-            rows = Logic.overview(course, app.presentations, backend.documents, trees, app.expanded);
-            branches = Logic.branches(course, backend.documents, trees);
+            rows = Logic.overview(course, app.presentations, trees, app.expanded);
+            branches = Logic.branches(course, app.presentations, trees);
             for (const view of views())
-                view.restore(before[view.headRow?.root] ?? 0);
+                view.restore(before[view.headRow?.doc] ?? 0);
             board.contentX = Math.max(0, Math.min(contentX, board.contentWidth - board.width));
             return;
         }
-        scrolls[shownRoot] = single.position();
-        shownRoot = app.presentation;
+        scrolls[shownDoc] = single.position();
+        shownDoc = app.doc;
         // Without an active presentation, everything that could be read is offered.
-        const documents = shownRoot ? backend.documents.filter(item => item.root === shownRoot)
-            : backend.documents;
+        const documents = shownDoc ? app.presentations.filter(item => item.path === shownDoc)
+            : app.presentations;
         rows = Logic.flatten(course, documents, trees, app.expanded);
         branches = Logic.branches(course, documents, trees);
-        single.restore(scrolls[shownRoot] ?? 0);
+        single.restore(scrolls[shownDoc] ?? 0);
     }
 
     // The row the cursor is on: the shown part when its slide is unfolded, else the node itself.
@@ -196,7 +196,7 @@ Item {
 
     function moveCursor(step, extend) {
         let index = indexOfSelection() + step;
-        while (index >= 0 && index < rows.length && ["course", "presentation", "cover"].includes(rows[index].kind))
+        while (index >= 0 && index < rows.length && ["course", "cover"].includes(rows[index].kind))
             index += step;
         if (index < 0 || index >= rows.length)
             return;
@@ -274,7 +274,7 @@ Item {
         const index = view.indexAt(y);
         let row = rows[index];
         const item = view.itemAt(index);
-        if (!row || !item || ["course", "presentation", "cover", "title"].includes(row.kind))
+        if (!row || !item || ["course", "cover", "title"].includes(row.kind))
             return;
         if (row.doc === dragDoc && dragIds.includes(row.id))
             return;
@@ -429,8 +429,6 @@ Item {
                     id: column
                     required property int index
                     readonly property var span: root.columns[index] ?? ({head: -1, count: 0})
-                    // The course and the document, or the course alone under a header of its own.
-                    readonly property int lifted: root.rows[span.head]?.kind === "presentation" ? 1 : 2
                     readonly property alias tree: columnTree
                     width: root.columnWidth
                     height: parent?.height ?? 0
@@ -445,7 +443,7 @@ Item {
                         head: column.span.head
                         first: column.span.head + 1
                         count: column.span.count
-                        lifted: column.lifted
+                        lifted: 2           // the course and the document
                         thumbWidth: root.thumbWidth
                     }
                     Shared.Separator {

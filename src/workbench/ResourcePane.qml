@@ -86,9 +86,12 @@ ColumnLayout {
         }));
     }
 
+    // The whole opened folder rather than the files beside the document.
+    property bool wide: false
+
     function refresh() {
         if (app.doc)
-            backend.send("resources", {doc: app.doc});
+            backend.send("resources", {doc: app.doc, wide});
     }
 
     function choose(path, modifiers) {
@@ -259,6 +262,16 @@ ColumnLayout {
         open: root.open
         onToggled: root.toggled()
         actions: [
+            Shared.PopupActionButton {
+                compact: true
+                quiet: true
+                glyph: root.wide ? "󰈔" : "󰙅"
+                tooltip: root.wide ? "Show the files of the document" : "Show the whole project"
+                onClicked: {
+                    root.wide = !root.wide;
+                    root.refresh();
+                }
+            },
             Shared.PopupActionButton {
                 compact: true; quiet: true; glyph: "󰑐"; tooltip: "Refresh"
                 onClicked: root.refresh()

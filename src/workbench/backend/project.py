@@ -1,6 +1,7 @@
-"""Course discovery, guarded writes, edit history and resource dependencies."""
+"""Presentation discovery, Quarto contexts, guarded writes, edit history and resource dependencies."""
 
 import filecmp
+import functools
 import os
 from pathlib import Path
 import re
@@ -8,7 +9,7 @@ import shutil
 import tempfile
 import time
 
-from qmd import EditError
+from qmd import EditError, front_matter_end
 
 # Generated or private folders never listed, mirrored or searched.
 EXCLUDED = {".git", ".quarto", ".venv", "venv", "__pycache__", "node_modules", "dist", "_output",
@@ -30,7 +31,8 @@ def media_kind(path):
 def documents(course, limit=None):
     found = []
     for directory, names, files in os.walk(course):
-        names[:] = sorted(name for name in names if name not in EXCLUDED and not name.startswith("."))
+        # Quarto renders nothing under a name starting with "_" or ".".
+        names[:] = sorted(name for name in names if name not in EXCLUDED and not name.startswith((".", "_")))
         found += [Path(directory) / name for name in sorted(files)
                   if name.endswith(".qmd") and not name.startswith((".", "_"))]
         if limit and len(found) > limit:
@@ -46,7 +48,7 @@ def label(course, document):
     """CM/CM1/fr/index.qmd reads "CM1 · fr"."""
     parts = list(document.relative_to(course).parts)
     if parts[-1] == "index.qmd":
-        parts = parts[:-1] or [document.stem]
+        parts = parts[:-1] or [course.name]
     else:
         parts[-1] = document.stem
     if len(parts) > 1 and parts[0] == "CM":
@@ -54,24 +56,24 @@ def label(course, document):
     return " · ".join(parts)
 
 
-def presentation_label(course, root):
-    """How a presentation, the documents sharing a Quarto root, is named in its project."""
-    if root == course or not root.is_relative_to(course):
-        return root.name
-    parts = list(root.relative_to(course).parts)
-    if len(parts) > 1 and parts[0] == "CM":
-        parts = parts[1:]
-    return " · ".join(parts)
-
-
 def project_root(document):
-    """Folder of the nearest _quarto.yml, else the folder of the document."""
+    """The Quarto context of a document: the folder of the nearest _quarto.yml, else its own."""
     for directory in document.parents:
         if (directory / "_quarto.yml").is_file():
             return directory
         if (directory / ".git").exists() or directory == Path.home():
             break
     return document.parent
+
+
+def context_folders(document):
+    """The folders from the document up to its Quarto context, the nearest first."""
+    root, folders = project_root(document), []
+    for folder in document.parents:
+        folders.append(folder)
+        if folder == root:
+            break
+    return folders
 
 
 def slide_level(document):
@@ -82,6 +84,153 @@ def slide_level(document):
     except (OSError, UnicodeError):
         return 2
     return int(found[1]) if found else 2
+
+
+# --- Presentations -------------------------------------------------------------------------------
+# A presentation is a .qmd that q2 renders on its own as Reveal.js slides. Only the few YAML keys
+# that decide it are read, as written; no YAML library.
+
+def front_matter(text):
+    lines = text.splitlines()
+    return lines[:front_matter_end(lines)]
+
+
+def front_title(lines):
+    """The title a front matter gives: `title`, else `pagetitle`, "" without any."""
+    for key in ("title", "pagetitle"):
+        for line in lines:
+            found = re.match(rf"{key}\s*:\s*(.+?)(?:\s+#.*)?\s*$", line)
+            if found and found[1].strip("\"'"):
+                return found[1].strip("\"'")
+    return ""
+
+
+def block_of(lines, key, indented=False):
+    """(inline value, lines nested under it) of the first `key:`, or None."""
+    indent = r"\s*" if indented else ""
+    for index, line in enumerate(lines):
+        found = re.match(rf"({indent}){key}\s*:\s*(.*?)\s*$", line)
+        if not found:
+            continue
+        nested = []
+        for following in lines[index + 1:]:
+            content = following.strip()
+            if not content or content.startswith("#"):
+                continue
+            depth = len(following) - len(following.lstrip())
+            if depth < len(found[1]) or depth == len(found[1]) and not content.startswith("-"):
+                break
+            nested.append(following)
+        return re.sub(r"(^|\s+)#.*$", "", found[2]), nested
+    return None
+
+
+def yaml_list(lines, key):
+    block = block_of(lines, key, indented=True)
+    if block is None:
+        return []
+    inline, nested = block
+    items = inline.strip("[]").split(",") if inline else \
+        [line.strip()[1:] for line in nested if line.strip().startswith("-")]
+    return [item.strip().strip("\"'") for item in items if item.strip()]
+
+
+def first_format(lines, indented=False):
+    """The format q2 renders, the first declared, or None when these lines declare none."""
+    block = block_of(lines, "format", indented)
+    if block is None:
+        return None
+    inline, nested = block
+    value = inline or (nested[0].strip().removeprefix("-") if nested else "")
+    found = re.search(r"[A-Za-z][\w-]*", value)
+    return found[0] if found else None
+
+
+def is_slides(name):
+    return name == "revealjs" or name.endswith("-revealjs")
+
+
+def lines_of(path):
+    try:
+        return read(path).splitlines()
+    except (OSError, UnicodeError):
+        return []
+
+
+def context(root):
+    """What _quarto.yml says of a project: the format its documents inherit and what it renders."""
+    lines = lines_of(root / "_quarto.yml")
+    inherited = first_format(lines)
+    if inherited is None:
+        # A project type of an extension may set the format for every document.
+        project = block_of(lines, "project")
+        kind = block_of(project[1], "type", indented=True) if project else None
+        if kind:
+            for extension in sorted((root / "_extensions").rglob("_extension.yml")):
+                if extension.parent.name == kind[0].strip("\"'"):
+                    inherited = first_format(lines_of(extension), indented=True)
+                    break
+    project = block_of(lines, "project")
+    return inherited, yaml_list(project[1], "render") if project else []
+
+
+def glob_pattern(glob):
+    parts = re.split(r"(\*\*/|\*\*|\*|\?)", glob.removeprefix("./").strip("/"))
+    wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    # A folder named in the list stands for all it holds.
+    return "".join(wild.get(part, re.escape(part)) for part in parts) + "(?:/.*)?"
+
+
+def rendered_by(render, relative):
+    """Whether `project.render` lets q2 render this file: it refuses the others."""
+    matches = lambda glob: re.fullmatch(glob_pattern(glob), relative) is not None
+    wanted = [glob for glob in render if not glob.startswith("!")]
+    if any(matches(glob[1:]) for glob in render if glob.startswith("!")):
+        return False
+    return not wanted or any(matches(glob) for glob in wanted)
+
+
+INCLUDE = re.compile(r"\{\{<\s*include\s+(?:\"([^\"]+)\"|([^\s\">]+))")
+
+
+def presentations(documents):
+    """The documents that are presentations; the others are fragments or plain documents.
+
+    The format a document declares decides. Without one it takes that of its folders, then of its
+    project, unless another document includes it: it is then a fragment of that one.
+    """
+    settings = functools.cache(context)
+    texts, included = {}, set()
+    for document in documents:
+        try:
+            texts[document] = read(document)
+        except (OSError, UnicodeError):
+            continue
+        for quoted, bare in INCLUDE.findall(texts[document]):
+            name = quoted or bare
+            base = project_root(document) if name.startswith("/") else document.parent
+            included.add((base / name.lstrip("/")).resolve())
+
+    def presents(document):
+        if document not in texts:
+            return True             # listed, so that reading it reports what is wrong
+        root = project_root(document)
+        inherited, render = settings(root)
+        if not rendered_by(render, document.relative_to(root).as_posix()):
+            return False
+        name = first_format(front_matter(texts[document]))
+        if name is None:
+            if document.resolve() in included:
+                return False
+            for folder in context_folders(document):
+                name = first_format(lines_of(folder / "_metadata.yml"))
+                if name is not None:
+                    break
+            else:
+                name = inherited
+        return name is not None and is_slides(name)
+
+    return [document for document in documents if presents(document)]
 
 
 # --- Files ---------------------------------------------------------------------------------------
@@ -300,18 +449,7 @@ def references(chunk):
 def declared_resources(configuration):
     if not configuration.is_file():
         return []
-    lines = read(configuration).splitlines()
-    result, inside = [], False
-    for line in lines:
-        if re.match(r"^\s*resources\s*:", line):
-            inside = True
-        elif inside:
-            item = re.match(r"^\s*-\s*['\"]?(.+?)['\"]?\s*$", line)
-            if item:
-                result.append(item[1])
-            elif line.strip() and not line.lstrip().startswith("#"):
-                break
-    return result
+    return yaml_list(read(configuration).splitlines(), "resources")
 
 
 def declare_resources(text, entries):

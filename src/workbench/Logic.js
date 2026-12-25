@@ -53,6 +53,11 @@ function label(node) {
     return node.title || node.excerpt || "Untitled";
 }
 
+// What a presentation is called: the title it gives itself, else where it lies.
+function title(presentation, trees) {
+    return presentation ? trees[presentation.path]?.title || presentation.label : "";
+}
+
 // Rows of the tree view. A container key survives edits that renumber node ids.
 function flatten(course, documents, trees, expanded) {
     const rows = [];
@@ -65,7 +70,7 @@ function flatten(course, documents, trees, expanded) {
         const open = expanded[document.path] === true;
         const last = index === documents.length - 1;
         rows.push({key: document.path, doc: document.path, id: "doc", kind: "document",
-            title: document.label, depth: 1, guides: [], last, expandable: true, open,
+            title: title(document, trees), depth: 1, guides: [], last, expandable: true, open,
             node: data ? data.tree : null});
         if (!open || !data)
             return;
@@ -128,41 +133,24 @@ function flatten(course, documents, trees, expanded) {
     return rows;
 }
 
-// The slides of the deck a presentation renders: its title slides included, hidden ones left out.
-// null while one of its documents could not be read.
-function slideCount(documents, trees) {
-    let count = 0;
-    for (const document of documents) {
-        const data = trees[document.path];
-        if (!data)
-            return null;
-        count += slidesOf(data.tree).filter(slide => !slide.commented).length + (data.hasTitle ? 1 : 0);
-    }
-    return count;
+// The slides of the deck a presentation renders: its title slide included, hidden ones left out.
+// null while it could not be read.
+function slideCount(presentation, trees) {
+    const data = trees[presentation.path];
+    return data ? slidesOf(data.tree).filter(slide => !slide.commented).length + (data.hasTitle ? 1 : 0)
+        : null;
 }
 
 // The rows of the Overview: those of the tree, one run per presentation. Each run starts with the
-// header of its column, the document row itself when the presentation has only one.
-function overview(course, presentations, documents, trees, expanded) {
+// document row, the header of its column.
+function overview(course, presentations, trees, expanded) {
     const rows = [];
     for (const presentation of presentations) {
-        const own = documents.filter(document => document.root === presentation.root);
-        // A column always shows its documents, whatever is folded in the tree.
-        const open = Object.assign({}, expanded);
-        for (const document of own)
-            open[document.path] = true;
-        const run = flatten(course, own, trees, open).slice(1);
-        for (const row of run)
-            if (row.kind === "document")
-                row.expandable = false;
-        const head = {column: true, root: presentation.root, heading: presentation.label,
-            slides: slideCount(own, trees)};
-        if (own.length > 1)
-            rows.push(Object.assign({key: "presentation:" + presentation.root, doc: "", id: "",
-                kind: "presentation", title: presentation.label, depth: 0, guides: [], last: true,
-                expandable: false, open: true, node: null}, head));
-        else
-            Object.assign(run[0], head);
+        // A column always shows its document, whatever is folded in the tree.
+        const open = Object.assign({}, expanded, {[presentation.path]: true});
+        const run = flatten(course, [presentation], trees, open).slice(1);
+        Object.assign(run[0], {expandable: false, column: true, heading: run[0].title,
+            detail: presentation.relative, slides: slideCount(presentation, trees)});
         rows.push(...run);
     }
     return rows;

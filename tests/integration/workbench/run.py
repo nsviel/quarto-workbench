@@ -42,7 +42,6 @@ SIGNATURES = {name: [part.split(":")[1].strip() for part in parameters.split(","
 CONVERT = {"int": int, "real": float, "bool": lambda value: str(value).lower() == "true", "string": str}
 
 DECK = """---
-pagetitle: Test
 format: revealjs
 ---
 
@@ -2240,7 +2239,7 @@ def columns_scenario(session):
     for name in ("CM3", "CM4", "CM5"):
         (course / "CM" / name).mkdir()
         (course / "CM" / name / "index.qmd").write_text(long if name == "CM3" else f"---\nformat: revealjs\n---\n\n## {name} only\n")
-    # One presentation of several documents, under its own _quarto.yml.
+    # Two presentations sharing one _quarto.yml, which also gives them their format.
     several = course / "CM/CM6"
     several.mkdir()
     (several / "_quarto.yml").write_text("format: revealjs\n")
@@ -2256,7 +2255,7 @@ def columns_scenario(session):
     session.call("set", "structureOpen", "false")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
-    until(lambda s, c: len(c["views"]) == 6, "one column per presentation")
+    until(lambda s, c: len(c["views"]) == 7, "one column per presentation")
     # A long name on the left, then a narrow window: the switch keeps to the middle.
     for width in (1500, 720):
         session.call("resize", width)
@@ -2276,12 +2275,14 @@ def columns_scenario(session):
     board = session.stable(columns)
     first, second, third = (view["title"] for view in board["views"][:3])
     assert board["content"] > board["width"] and board["board"] == 0, board
-    assert [view["x"] for view in board["views"]] == [n * board["views"][1]["x"] for n in range(6)], board
+    assert [view["x"] for view in board["views"]] == [n * board["views"][1]["x"] for n in range(7)], board
     assert all(view["width"] >= 279 for view in board["views"]), board
-    assert [view["heading"] for view in board["views"]] == ["CM1", "CM2", "CM3", "CM4", "CM5", "CM6"], board
-    assert [view["slides"] for view in board["views"]][1:] == [1, 40, 1, 1, 3], board
-    assert [view["active"] for view in board["views"]] == [True] + [False] * 5, board
-    assert column("CM6")["rows"] == ["CM6 · a", "Cover", "Sigma", "CM6 · b", "Cover", "Tau", "Hidden", "Upsilon"], board
+    names = ["CM1", "CM2", "CM3", "CM4", "CM5", "CM6 · a", "CM6 · b"]
+    assert [view["heading"] for view in board["views"]] == names, board
+    assert [view["detail"] for view in board["views"]][-2:] == ["CM/CM6/a.qmd", "CM/CM6/b.qmd"], board
+    assert [view["slides"] for view in board["views"]][1:] == [1, 40, 1, 1, 1, 2], board
+    assert [view["active"] for view in board["views"]] == [True] + [False] * 6, board
+    assert column("CM6 · b")["rows"] == ["Cover", "Tau", "Hidden", "Upsilon"], board
     # Folded documents show their slides too.
     assert "Delta" in column(second)["rows"] and "Welcome" in column(first)["rows"], board
 
@@ -2328,11 +2329,11 @@ def columns_scenario(session):
     # The header button folds the branches of every document, then unfolds them.
     assert session.call("click", "Fold all").strip() == "true", "fold button"
     until(lambda s, c: "Welcome" not in column(first)["rows"], "all folded")
-    assert "Cover" in column(first)["rows"] and len(columns()["views"]) == 6, columns()
+    assert "Cover" in column(first)["rows"] and len(columns()["views"]) == 7, columns()
     assert session.call("click", "Unfold all").strip() == "true", "unfold button"
     until(lambda s, c: "Welcome" in column(first)["rows"], "all unfolded")
 
-    # The project panel on the left: every presentation, its documents when it has several.
+    # The project panel on the left: every presentation.
     assert {path: path.read_bytes() for path in sources} == sources, "the edits above are all undone"
     session.call("set", "structureOpen", "true")
     session.settle()
@@ -2341,8 +2342,8 @@ def columns_scenario(session):
     def project():
         return json.loads(session.call("project"))
 
-    assert [entry[0] for entry in project()] == ["CM1", "CM2", "CM3", "CM4", "CM5", "CM6", "CM6 · a", "CM6 · b"], project()
-    assert [entry[1] for entry in project()][1:] == [1, 40, 1, 1, 3, 1, 2], project()
+    assert [entry[0] for entry in project()] == names, project()
+    assert [entry[1] for entry in project()][1:] == [1, 40, 1, 1, 1, 2], project()
     assert session.call("chooseEntry", "CM5").strip() == "true"
     until(lambda s, c: s["editor"].startswith("## CM5 only") and c["board"] > 0, "chosen and brought into view")
     board = columns()
@@ -2355,30 +2356,30 @@ def columns_scenario(session):
     until(lambda s, c: c["board"] == 0, "scrolled away")
     assert session.call("chooseEntry", "CM5").strip() == "true"
     until(lambda s, c: c["board"] > 0, "shown again")
-    # The cursor goes from one column to the next, over the header of several documents.
+    # The cursor goes from one column to the next, through the header of the latter.
     session.call("walk", "1")
     session.wait(lambda s: s["doc"] == str(several / "a.qmd") and s["primary"] == "doc", "next column")
     session.call("walk", "-1")
     session.wait(lambda s: s["editor"].startswith("## CM5 only"), "and back")
     assert session.call("chooseEntry", "CM6 · b").strip() == "true"
-    session.wait(lambda s: s["doc"] == str(several / "b.qmd") and s["selection"] == ["doc"], "one of its documents")
-    session.call("pressRow", "CM6", "Upsilon", "false")
+    session.wait(lambda s: s["doc"] == str(several / "b.qmd"), "the other one of the context")
+    session.call("pressRow", "CM6 · b", "Upsilon", "false")
     session.wait(lambda s: s["editor"].startswith("## Upsilon"), "a slide of it")
 
-    # Edit shows the tree of the active presentation; each mode is found as it was left.
+    # Edit shows the tree of the active presentation alone; each mode is found as it was left.
     kept, selected = columns(), session.state()["selection"]
     assert session.call("click", "Edit").strip() == "true"
     state = session.wait(lambda s: s["editor"].startswith("## Upsilon"), "tree again")
-    assert [row[1] for row in state["rows"] if row[0] == "document"] == ["CM6 · a", "CM6 · b"], state["rows"]
+    assert [row[1] for row in state["rows"] if row[0] == "document"] == ["CM6 · b"], state["rows"]
     assert "Welcome" not in titles(state) and "Upsilon" in titles(state), state["rows"]
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
     session.settle()
     session.stable(columns)
     assert columns() == kept and session.state()["selection"] == selected, (kept, columns())
-    # A header over several documents stands for the presentation, left and come back to.
+    # A presentation is come back to where it was left.
     session.call("pressRow", "CM1", "Alpha", "false")
     session.wait(lambda s: s["editor"].startswith("## Alpha"), "elsewhere")
-    session.call("pressRow", "CM6", "CM6", "false")
+    assert session.call("chooseEntry", "CM6 · b").strip() == "true"
     session.wait(lambda s: s["editor"].startswith("## Upsilon"), "back where it was left")
 
     # The tree keeps its scroll, away from the selection, over a round trip through Overview.
@@ -2782,7 +2783,9 @@ def shutdown_scenario(session):
         return any(b"chromium" in Path(f"/proc/{pid}/cmdline").read_bytes() for pid in session.leftovers())
 
     # A page that never starts Reveal: Chromium is waited for, 15 s.
-    session.first.write_text("## Never\n")
+    (session.first.parent / "never.html").write_text(
+        "<script>Object.defineProperty(window, 'Reveal', {get: () => undefined, set: () => {}});</script>\n")
+    session.first.write_text("---\nformat:\n  revealjs:\n    include-in-header: never.html\n---\n\n## Never\n")
     session.wait(lambda s: True, "window")
     session.call("openFolder", session.course)
     session.until(lambda: list(cache.rglob("index.html")) and browsing(), "page being loaded", 30)
@@ -2924,28 +2927,30 @@ def project_scenario(session, project):
     def view():
         return json.loads(session.call("presentations"))
 
-    def rendered(label):
-        session.wait(lambda s: view()["name"] == label and s["render"] == "ok" and s["thumbs"] >= 1,
-                     f"render of {label}", 180)
-        assert not session.state()["problems"], (label, session.state()["problems"])
+    def rendered(path):
+        session.wait(lambda s: s["doc"] == str(session.course / path) and s["render"] == "ok"
+                     and s["thumbs"] >= 1, f"render of {path}", 180)
+        assert not session.state()["problems"], (path, session.state()["problems"])
 
     session.wait(lambda s: True, "empty window")
     start = time.monotonic()
     session.call("openFolder", session.course)
     session.wait(lambda s: s["doc"], "project open", 180)
-    labels, first = view()["all"], view()["name"]
-    for label in [first] + [name for name in labels if name != first]:
-        if label != first:
+    paths, labels = view()["paths"], view()["all"]
+    first = Path(session.state()["doc"]).relative_to(session.course).as_posix()
+    for path in [first] + [name for name in paths if name != first]:
+        if path != first:
             start = time.monotonic()
-            choose(session, label)
-        rendered(label)
-        print(f"project: {label} shown and rendered in {time.monotonic() - start:.1f}s", flush=True)
+            choose(session, path)
+        rendered(path)
+        print(f"project: {path} ({view()['name']}) shown and rendered in {time.monotonic() - start:.1f}s",
+              flush=True)
 
     active = session.state()["doc"]
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
     session.until(lambda: len(json.loads(session.call("columns"))["views"]) == len(labels), "columns", 30)
     views = session.stable(lambda: json.loads(session.call("columns")))["views"]
-    assert [view["heading"] for view in views] == labels, views
+    assert [view["heading"] for view in views] == labels and [view["detail"] for view in views] == paths, views
     assert all(view["slides"] and view["width"] >= 279 for view in views), views
     print("project: slides per column", [view["slides"] for view in views])
     assert session.state()["doc"] == active, "Overview keeps the document"
@@ -2965,10 +2970,156 @@ def project_scenario(session, project):
     assert not changed, f"navigating changed the project: {sorted(changed)[:10]}"
 
 
+# A centralized project: one Quarto context, its presentations under src/, shared resources beside.
+CENTRAL = {
+    "_quarto.yml": 'project:\n  type: default\n  output-dir: dist\n  render:\n    - "src/**/*.qmd"\n'
+                   "format:\n  revealjs:\n    width: 1200\nresources:\n  - src/CM1/content/pixel.png\n",
+    "_extensions/own/own.scss": ".shared-class { color: red; }\n",
+    "src/CM1/fr.qmd": "---\ntitle: Cours un\n---\n\n## Alpha\n\n![](content/pixel.png)\n\n"
+                      "## Beta\n\nfr\n\n{{< include content/part.qmd >}}\n",
+    "src/CM1/en.qmd": "---\ntitle: Lecture one\n---\n\n## Alpha\n\nen\n\n## Gamma\n\nen\n",
+    "src/CM1/content/part.qmd": "Included text.\n",
+    "src/CM2/fr.qmd": "---\ntitle: Cours un\n---\n\n## Delta\n\nd\n\n## Epsilon\n\ne\n",
+    "src/CM2/content/own.csv": "a\n",
+    "src/notes.qmd": "---\nformat: html\n---\n\nNot slides.\n",
+}
+
+
+def central_scenario(session):
+    """Presentations sharing one Quarto project: identity, rendering, resources and transfers."""
+    course = session.directory / "courses/Central"
+    for name, text in CENTRAL.items():
+        (course / name).parent.mkdir(parents=True, exist_ok=True)
+        (course / name).write_text(text)
+    png(course / "src/CM1/content/pixel.png")
+    (course / "src/CM3").mkdir()
+    fr, en, other = (course / "src" / name for name in ("CM1/fr.qmd", "CM1/en.qmd", "CM2/fr.qmd"))
+    sources = digests(course)
+
+    def view():
+        return json.loads(session.call("presentations"))
+
+    def until(condition, what):
+        end = time.monotonic() + 20
+        while not condition(view()):
+            assert time.monotonic() < end, (what, view())
+            time.sleep(POLL)
+        return view()
+
+    def show(path, title):
+        choose(session, path.relative_to(course).as_posix())
+        session.wait(lambda s: s["doc"] == str(path) and s["editor"].startswith("## " + title), str(path))
+
+    def rendered(path, pages):
+        session.wait(lambda s: s["doc"] == str(path) and s["render"] == "ok" and s["thumbs"] >= pages,
+                     f"render of {path}", 60)
+
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", course)
+    session.wait(lambda s: s["doc"] == str(en) and s["render"] == "ok", "first render")
+    # The fragment and the page are no presentations; alike titles and names are told apart by path.
+    state = view()
+    assert state["paths"] == ["src/CM1/en.qmd", "src/CM1/fr.qmd", "src/CM2/fr.qmd"], state
+    assert state["all"] == ["Lecture one", "Cours un", "Cours un"], state
+    assert state["name"] == "Lecture one" and state["path"] == "src/CM1/en.qmd", state
+    session.call("select", "Gamma", "single")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "a slide of the English one")
+
+    # Same folder: same resources; styles of the context; its own code setting.
+    local = str(course / "src/CM1/content")
+    until(lambda v: v["resources"] == local and "shared-class" in v["classes"], "English resources")
+    assert session.call("click", "Code: skip").strip() == "true"
+    until(lambda v: v["code"], "allowed for the English one")
+    show(fr, "Alpha")
+    rendered(fr, 3)
+    state = until(lambda v: v["resources"] == local, "shared resources")
+    assert not state["code"] and state["path"] == "src/CM1/fr.qmd", state
+    session.call("select", "Beta", "single")
+    session.wait(lambda s: s["editor"].startswith("## Beta"), "a slide of the French one")
+    show(other, "Delta")
+    rendered(other, 2)
+    until(lambda v: v["resources"] == str(course / "src/CM2/content") and not v["code"], "its own")
+    session.call("select", "Epsilon", "single")
+    session.wait(lambda s: s["editor"].startswith("## Epsilon"), "a slide of the second")
+
+    # The whole project stays at hand, and the files of the document come back.
+    assert session.call("click", "Show the whole project").strip() == "true"
+    until(lambda v: v["resources"] == str(course), "whole project")
+    assert session.call("click", "Show the files of the document").strip() == "true"
+    until(lambda v: v["resources"] == str(course / "src/CM2/content"), "local again")
+
+    # Each is left on its slide.
+    show(en, "Gamma")
+    assert view()["code"], view()
+    show(fr, "Beta")
+    show(other, "Epsilon")
+
+    # Renders of one context: each page stays, and a failure is the failing document's alone.
+    pages = sorted(path.relative_to(session.directory / "xdg/cache").as_posix()
+                   for path in (session.directory / "xdg/cache").rglob("*.html") if "_qwb" in path.parts)
+    assert [page.split("/_qwb/")[1] for page in pages] == ["src/CM1/en.html", "src/CM1/fr.html",
+                                                          "src/CM2/fr.html"], pages
+    assert len({page.split("/_qwb/")[0] for page in pages}) == 1, pages
+    assert digests(course) == sources, "navigating and rendering changed a source"
+    source = en.read_text()
+    show(en, "Gamma")
+    en.write_text(source.replace("title: Lecture one", "title: Lecture one\nformat: [revealjs"))
+    session.wait(lambda s: s["render"] == "error", "failure of the English one", 30)
+    show(fr, "Beta")
+    rendered(fr, 3)
+    state = session.state()
+    assert state["diagnostics"]["log"][0] == 0, state["diagnostics"]
+    assert [problem[1].split(":")[0] for problem in state["problems"]] == ["Render failed (src · CM1 · en)"], state
+    assert session.call("renderOf", en).strip() == "error"
+    en.write_text(source)
+    show(en, "Gamma")
+    session.wait(lambda s: s["render"] == "ok" and not s["problems"], "recovered", 30)
+
+    # What is chosen comes back after a restart, with its setting.
+    session.persisted()
+    session.restart()
+    session.wait(lambda s: s["doc"] == str(en) and s["editor"].startswith("## Gamma") and s["render"] == "ok",
+                 "restored", 60)
+    assert view()["code"], view()
+    show(fr, "Beta")
+    assert not view()["code"], view()
+
+    # A slide moves between presentations of one folder: nothing to copy.
+    original = {path: path.read_text() for path in (fr, en, other, course / "_quarto.yml")}
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "slide with a picture")
+    session.call("operate", "copy", json.dumps({"dstDoc": str(en), "target": "doc", "where": "after"}))
+    session.wait(lambda s: s["doc"] == str(en) and en.read_text().count("content/pixel.png") == 1, "copied")
+    assert fr.read_text() == original[fr] and (course / "_quarto.yml").read_text() == original[course / "_quarto.yml"]
+    session.call("undo", "false")
+    session.wait(lambda s: en.read_text() == original[en], "undone")
+
+    # To another folder of the context: the picture follows, declared in the shared _quarto.yml.
+    show(fr, "Alpha")
+    session.call("operate", "move", json.dumps({"dstDoc": str(other), "target": "doc", "where": "after"}))
+    session.wait(lambda s: s["doc"] == str(other) and "## Alpha" in other.read_text(), "moved")
+    assert (course / "src/CM2/content/pixel.png").is_file() and "## Alpha" not in fr.read_text()
+    assert "  - src/CM2/content/pixel.png\n" in (course / "_quarto.yml").read_text()
+    session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 3, "render with the picture", 60)
+    session.call("undo", "false")
+    session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), "undone")
+
+    # Overview: one column each, and a drag between two of them.
+    assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
+    session.until(lambda: len(json.loads(session.call("columns"))["views"]) == 3, "columns", 20)
+    board = json.loads(session.call("columns"))["views"]
+    assert [(item["heading"], item["detail"]) for item in board] == [
+        ("Lecture one", "src/CM1/en.qmd"), ("Cours un", "src/CM1/fr.qmd"), ("Cours un", "src/CM2/fr.qmd")], board
+    session.call("pointerDrag", "src/CM1/en.qmd", "Gamma", "src/CM2/fr.qmd", "Delta", 0.25)
+    session.wait(lambda s: "## Gamma" in other.read_text() and "## Gamma" not in en.read_text(), "dragged")
+    session.call("undo", "false")
+    session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), "undone")
+
+
 SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function in (
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
-    room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario,
+    room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario, central_scenario,
     interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding", "signin")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.

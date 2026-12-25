@@ -32,21 +32,47 @@ maximises. A single instance is open.
 
 ## Projects and presentations
 
-The opened folder is the **project**. A **presentation** is the set of documents
-that share a Quarto root: the folder of the nearest `_quarto.yml`, else that of
-the document. A project holds one or several (for instance a `CM` folder and its
-lectures), with no manifest or added file. Opening a presentation on its own
-remains possible.
+| Term | What it is | What it decides |
+|---|---|---|
+| **Project** | the opened folder | what is listed, the wider resources, the undo history |
+| **Presentation** | one `.qmd` that renders on its own as Reveal.js slides | identity, selection, render, **Code** setting |
+| **Quarto context** | the folder of the nearest `_quarto.yml`, else that of the document | what is mirrored and rendered, inherited settings, extensions, declared resources |
+| **Document folder** | where the `.qmd` lies | relative paths, `content/`, new terminals |
+| Section, slide | structure inside a presentation | |
 
-The active presentation is that of the active document, in both modes. As soon as
-there are several, a selector next to the folder names it and switches to
-another. In Edit mode, **Structure** shows the active presentation alone; in
-[Overview](#overview), the whole project is laid out, and choosing anything of
-another presentation switches to it.
+The context is compilation infrastructure, not identity: several presentations
+may share one. Both layouts work, with no manifest or imposed folder names:
+independent Quarto projects side by side, or one `_quarto.yml` above many
+sources (`src/CM1/fr.qmd`, `src/CM1/en.qmd`, `src/CM2/fr.qmd`…). Language
+variants are separate presentations; nothing groups them.
 
-| Specific to each presentation | Common to the window |
-|---|---|
-| last document and slide, **Code: skip/run** setting, resources, suggested classes and shortcodes, render and its log | undo history, assistant and terminal tabs, **Errors** tab, layout |
+**What is a presentation.** The first format declared decides, as for `q2`:
+`revealjs`, or a custom `*-revealjs`. It is read in the front matter, else in the
+`_metadata.yml` of the folders up to the context, else in `_quarto.yml`, else in
+the extension that defines the project type. Not listed:
+
+- names starting with `_` or `.`, files or folders;
+- what `project.render` leaves out (`q2` refuses to render it);
+- a document without a format of its own that another one includes
+  (`{{< include >}}`): a fragment;
+- documents of another format, or of none.
+
+The list is made when the folder is opened: open it again after adding a
+document or changing what it is.
+
+**Names.** A presentation is called by its `title`, else its `pagetitle`, and its
+path in the project is shown with it, so that `CM1/fr.qmd` and `CM2/fr.qmd` stay
+apart. Messages use a short name taken from the path (`CM1 · fr`).
+
+The active presentation is the active document, in both modes. As soon as there
+are several, a selector next to the folder names it and switches to another. In
+Edit mode, **Structure** shows it alone; in [Overview](#overview), the whole
+project is laid out, and choosing anything of another presentation switches to
+it.
+
+| Specific to each presentation | Specific to each context | Common to the window |
+|---|---|---|
+| last slide, **Code: skip/run**, render state and its log, errors of its render, scroll of its tree | extensions, inherited settings, suggested classes and shortcodes, render mirror | undo history, assistant and terminal tabs, **Errors** tab, layout |
 
 Switching presentation first saves the typing in progress; nothing changes while
 the save fails or a conflict is not settled. A terminal already open keeps its
@@ -84,9 +110,9 @@ processes and scroll positions remain.
   frame, and its bar, centred in the height of the pane.
 
 On the left of the toolbar, the button of the open folder names it by its last two
-levels (`CM1 / fr`), with its full path as a tooltip; then come the
-[presentation](#projects-and-presentations) selector, if there are several, and
-the active document, in a secondary shade (omitted when it has the same name). In
+levels (`CM1 / fr`), with its full path as a tooltip; then comes the
+[presentation](#projects-and-presentations) selector (title, and path in a wide
+window) if there are several, else the title of the only one. In
 the middle of the window, whatever the width of the two sides, the switch between
 the two modes, the active one on a coloured background:
 
@@ -115,22 +141,20 @@ The centre shows **one column per presentation**, as text: covers, sections,
 blocks and slides, a slide that renders several unfolding into them. No
 thumbnails: they stay in **Structure**.
 
-- The header of a column names the presentation and counts the slides of its deck
-  (title slides included, hidden slides excluded). The active presentation has an
-  accented name and a line over its header.
-- With a single document, the header stands for its row: select it, its menu,
-  drop on it to append at the end. With several documents, each has its row in the
-  column, and the header only switches to the presentation.
+- The header of a column gives the title and path of the presentation and counts
+  the slides of its deck (title slide included, hidden slides excluded). The
+  active one has an accented title and a line over its header. The header stands
+  for the document: select it, its menu, drop on it to append at the end.
 - Each column scrolls on its own; when they do not all fit (at least 280 px each),
   the horizontal bar, the horizontal wheel or `Shift`+wheel move across the whole.
-- Documents are always unfolded there, without touching the folds of Edit mode;
+- Columns are always unfolded there, without touching the folds of Edit mode;
   covers, sections and blocks fold in both modes together.
 - Selection, menu, renaming, keyboard and drag and drop are those of the tree,
   moves and copies between presentations included; a drag near an edge scrolls.
   Double click or `Enter` goes to the editor.
 
-On the left, **Project** lists the presentations, with their documents when they
-have several, and their slide counts. Choosing one makes it active, where it was
+On the left, **Project** lists the presentations, by title and path, with their
+slide counts. Choosing one makes it active, where it was
 left, and brings its column into view; `↑` `↓` go from one to the next.
 
 Selection, folds and scroll positions are kept when switching between modes.
@@ -170,7 +194,9 @@ the diagnostic counters are, as long as the right column is shown.
 
 ### Resources
 
-On the left, the tree of `content/` in compact rows with the icons of **Files**;
+On the left, the tree of the `content/` folder beside the document (else that of
+its context, else the document folder; a header button shows the **whole
+project** instead, and back), in compact rows with the icons of **Files**;
 on the right, the preview of the designated resource. Their splitter is
 remembered. A click designates (`Ctrl`+click for several), the arrows move and
 fold, `Enter` or a double click opens the file externally. While the mouse is
@@ -234,8 +260,8 @@ successful save.
 ### What is remembered
 
 In `$XDG_STATE_HOME/quarto-workbench/quickshell/workbench/`: working folder,
-document and selection, for each presentation the document and slide left and the
-**Code** setting, open branches, Overview mode, widths and folding of the side
+document and selection, for each presentation the slide left and the **Code**
+setting, open branches, Overview mode, widths and folding of the side
 columns, shares, folding and maximising of the panes, share of the resource tree,
 type of the active tab, tab and height of the diagnostics.
 
@@ -520,8 +546,10 @@ Typing in the editor is never refused for these reasons.
 
 ## Rendering and thumbnails
 
-The project is compiled by `q2` in a copy under
-`$XDG_CACHE_HOME/quarto-workbench/`, then captured by a headless Chromium. The
+The Quarto context is copied under `$XDG_CACHE_HOME/quarto-workbench/`, the
+presentation compiled there by `q2`, then captured by a headless Chromium.
+Presentations of one context share that copy: one render runs at a time, and
+each has its own page and `_files` folder. The
 render writes nothing in the course. The selection and the visible slides are
 captured first; after an error, the last valid thumbnails remain shown. Code cells
 are not executed by default (**Code: skip/run** toggle of the toolbar). The "live"
@@ -740,8 +768,16 @@ unfold everything 41 → 37 ms, typing 16 → 20 ms, typing in a folded file
 ## Limits
 
 - No interactive preview built into the window (Qt WebEngine unavailable).
-- References to files outside the Quarto project are not followed by the render
-  copy.
+- References to files outside the Quarto context are not followed by the render
+  copy. A centralized project is copied whole (3 GiB at most).
+- Included fragments are not listed or edited in Workbench, and are not expanded
+  in **Structure**: slide headings in a fragment show in the deck only, with the
+  "could not be matched" warning. A change to a fragment alone does not trigger a
+  render (`F5`).
+- Presentation detection reads the YAML keys as usually written, without a YAML
+  parser, and ignores Quarto profiles.
+- Suggested shortcodes are those used in the presentations of the context, not
+  read from the Lua definitions.
 - Without `qt6-imageformats`, thumbnails are in JPEG instead of WebP.
 - Folding relies on two internal methods of `TextEdit` (Qt 6.12), called by name.
   If a Qt update removes them, folding disappears without any other effect, and
@@ -794,6 +830,9 @@ once what it changed is laid out, so the next one may click on it.
 | Targeted | `--only columns,quiz` (names: `--list`) | The scenarios named; each is self-contained |
 | Full | nothing | Every scenario but `smoke`, whose assertions `main` opens with |
 | Real project | `--project <folder>` | A copy without render caches: every presentation renders, both modes, narrow window, restart, files unchanged |
+
+`central` covers a centralized project: detection, shared context, resources,
+renders and failures per presentation, transfers and restoration.
 
 Profiles and selections add up: `--profile full --project <folder>`, and the
 project then counts as one more scenario in the total. The folder given is only

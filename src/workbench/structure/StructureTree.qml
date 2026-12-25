@@ -18,7 +18,7 @@ Item {
     readonly property var app: pane.app
     readonly property var headRow: pane.rows[head] ?? null
     readonly property alias view: list
-    readonly property int headerHeight: head >= 0 ? 30 : 0
+    readonly property int headerHeight: head >= 0 ? 44 : 0
 
     function depthOf(row) {
         return Math.max(0, (row?.depth ?? 0) - lifted);
@@ -74,7 +74,7 @@ Item {
             : target ? Shared.Config.buttonHover
             : root.pane.hoverIndex === root.head ? Shared.Config.surfaceHover : Shared.Config.surfaceHeader
 
-        readonly property bool active: !!root.headRow && root.headRow.root === root.app.presentation
+        readonly property bool active: !!root.headRow && root.headRow.doc === root.app.doc
 
         // The active presentation, whatever is selected in it.
         Rectangle {
@@ -89,16 +89,29 @@ Item {
             anchors.leftMargin: 10
             anchors.right: total.left
             anchors.rightMargin: 8
-            height: parent.height
+            y: 4
             text: root.headRow?.heading ?? ""
             font.bold: true
             color: header.active ? Shared.Config.accent : Shared.Config.textPrimary
         }
         Shared.Caption {
+            anchors.left: parent.left
+            anchors.leftMargin: 10
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 4
+            text: root.headRow?.detail ?? ""
+            // The file and its folder stay readable.
+            elide: Text.ElideLeft
+            color: Shared.Config.textMuted
+            font.pixelSize: Shared.Config.popupFontMini
+        }
+        Shared.Caption {
             id: total
             anchors.right: parent.right
             anchors.rightMargin: 10
-            height: parent.height
+            y: 4
             text: root.headRow?.slides === null || root.headRow?.slides === undefined ? ""
                 : root.headRow.slides + (root.headRow.slides === 1 ? " slide" : " slides")
             color: Shared.Config.textMuted
@@ -111,12 +124,6 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onPressed: mouse => {
                 list.forceActiveFocus();
-                // Over several documents the header stands for none of them.
-                if (root.headRow.kind === "presentation") {
-                    if (mouse.button === Qt.LeftButton)
-                        root.app.switchPresentation(root.headRow.root);
-                    return;
-                }
                 if (!header.selected || mouse.button === Qt.LeftButton)
                     root.app.select(root.headRow, "single", root.pane.rows);
                 if (mouse.button === Qt.RightButton)

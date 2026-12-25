@@ -305,6 +305,7 @@ class Workbench:
         self.files = {}             # path -> [stat signature, text]
         self.execute = False
         self.current = None
+        self.wide = False          # the scope of the resources last listed
 
     # --- Documents -------------------------------------------------------------------------------
 
@@ -327,6 +328,7 @@ class Workbench:
         self.files[path] = [signature, project.read(path)]
         document = self.document(path)
         emit("tree", doc=path, rev=document.revision, tree=tree_of(document),
+             title=project.front_title(document.lines[:document.body]),
              lineCount=len(document.lines), hasTitle=bool(
                  qmd.front_matter_value(document.lines, document.body, "title")))
 
@@ -364,11 +366,14 @@ class Workbench:
         if len(documents) > DOCUMENT_LIMIT:
             raise qmd.EditError("Too many .qmd files in this folder. Choose a course folder.")
         self.course, self.files = directory, {}
-        roots = {path: project.project_root(path) for path in documents}
+        documents = project.presentations(documents)
+        labels = [project.label(directory, path) for path in documents]
+        relative = [path.relative_to(directory).as_posix() for path in documents]
         emit("course", path=str(directory), name=directory.name,
-             documents=[{"path": str(path), "label": project.label(directory, path), "root": str(roots[path]),
-                         "presentation": project.presentation_label(directory, roots[path])}
-                        for path in documents])
+             documents=[{"path": str(path), "relative": name,
+                         # Two layouts may read alike: the path then tells them apart.
+                         "label": label if labels.count(label) == 1 else name}
+                        for path, label, name in zip(documents, labels, relative)])
         for path in documents:
             try:
                 self.refresh(path)
@@ -580,12 +585,17 @@ class Workbench:
         emit("undone", docs=list(entry["changes"]), redo=redo)
         self.changed(*entry["changes"])
 
-    def command_resources(self, doc):
-        root = project.project_root(Path(doc))
+    def command_resources(self, doc, wide=False):
+        """The files beside the document, or with `wide` those of the whole opened folder."""
+        self.wide = bool(wide)
         directory = Path(doc).parent / "content"
-        if not directory.is_dir():
-            directory = root / "content" if (root / "content").is_dir() else Path(doc).parent
-        emit("resources", doc=doc, root=str(directory), items=project.resource_tree(directory))
+        if wide and self.course:
+            directory = self.course
+        elif not directory.is_dir():
+            shared = project.project_root(Path(doc)) / "content"
+            directory = shared if shared.is_dir() else Path(doc).parent
+        emit("resources", doc=doc, root=str(directory),
+             items=project.resource_tree(directory))
 
     def command_import(self, doc, files, directory="", token=0):
         base = Path(doc).parent
@@ -593,7 +603,7 @@ class Workbench:
         if not target.resolve().is_relative_to(project.project_root(Path(doc)).resolve()):
             raise qmd.EditError("Resources can only be imported inside the course project.")
         imported = project.import_files(files, target)
-        self.command_resources(doc)
+        self.command_resources(doc, self.wide)
         if token:
             emit("markup", doc=doc, token=token,
                  text="\n\n".join(project.markup(Path(doc), path) for path in imported))
@@ -607,11 +617,15 @@ class Workbench:
     def command_completions(self, doc):
         root = project.project_root(Path(doc))
         classes, shortcodes = set(), {"video", "include", "pagebreak", "meta", "var", "kbd", "lipsum"}
-        for pattern in ("*.scss", "*.css", "style/**/*.scss", "_extensions/**/*.scss", "_extensions/**/*.css"):
-            for sheet in list(root.glob(pattern))[:200]:
-                classes.update(re.findall(r"(?m)^\s*(?:\.reveal\s+)?(?:[\w.-]*\s+)?\.([A-Za-z][\w-]+)\s*(?=[,{:])",
-                                          sheet.read_text(errors="replace")))
-        # Only what this presentation uses: the others have their own extensions.
+        # The extensions and styles q2 would find: those from the document up to its context.
+        for folder in project.context_folders(Path(doc)):
+            for pattern in ("*.scss", "*.css", "style/**/*.scss", "_extensions/**/*.scss",
+                            "_extensions/**/*.css"):
+                for sheet in list(folder.glob(pattern))[:200]:
+                    classes.update(re.findall(
+                        r"(?m)^\s*(?:\.reveal\s+)?(?:[\w.-]*\s+)?\.([A-Za-z][\w-]+)\s*(?=[,{:])",
+                        sheet.read_text(errors="replace")))
+        # Only what this context uses: the others have their own extensions.
         for path, (_, text) in self.files.items():
             if project.project_root(Path(path)) != root:
                 continue

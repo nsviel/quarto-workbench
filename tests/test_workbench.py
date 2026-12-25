@@ -348,7 +348,7 @@ class Files(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def lecture(self, name, text, configuration="project:\n  type: default\n"):
+    def lecture(self, name, text, configuration="project:\n  type: default\nformat: revealjs\n"):
         directory = self.root / "CM" / name
         (directory / "content/image").mkdir(parents=True)
         (directory / "_quarto.yml").write_text(configuration)
@@ -390,26 +390,93 @@ class Files(unittest.TestCase):
         labels = [project.label(self.root, path) for path in project.documents(self.root)]
         self.assertEqual(labels, ["CM2", "CM10"])
 
-    def test_a_project_tells_its_presentations_apart(self):
-        first = self.lecture("CM1", "## a\n\n::: {.one}\nx\n:::\n")
-        second = self.lecture("CM2", "## {{< two >}}\n")
-        (first.parent / "extra.qmd").write_text("## b\n")
+    def put(self, name, text=""):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def found(self):
+        return [path.relative_to(self.root).as_posix()
+                for path in project.presentations(project.documents(self.root))]
+
+    def test_only_what_renders_as_slides_on_its_own_is_a_presentation(self):
+        self.put("_quarto.yml", "project:\n  type: default\n  render:\n    - 'src/**/*.qmd'\n"
+                                "    - \"!src/drafts/\"\nformat:\n  revealjs:\n    width: 800\n")
+        self.put("src/CM1/fr.qmd", "---\ntitle: Un\n---\n\n{{< include content/part.qmd >}}\n"
+                                   "{{< include /src/shared/root.qmd >}}\n")
+        self.put("src/CM1/content/part.qmd", "## included\n")
+        self.put("src/shared/root.qmd", "## included from the project\n")
+        self.put("src/CM1/both.qmd", "---\nformat:\n  revealjs: default\n  html: default\n---\n")
+        self.put("src/CM1/page.qmd", "---\nformat: html\n---\n")
+        self.put("src/CM1/later.qmd", "---\nformat: [html, revealjs]\n---\n")
+        self.put("src/CM1/_partial.qmd", "## a\n")
+        self.put("src/_partials/more.qmd", "## a\n")
+        self.put("src/drafts/new.qmd", "---\nformat: revealjs\n---\n")
+        self.put("notes.qmd", "---\nformat: revealjs\n---\n")
+        self.put("src/notes/_metadata.yml", "format: html\n")
+        self.put("src/notes/page.qmd", "## a\n")
+        self.put("src/notes/talk.qmd", "---\nformat: clean-revealjs\n---\n")
+        self.assertEqual(self.found(), ["src/CM1/both.qmd", "src/CM1/fr.qmd", "src/notes/talk.qmd"])
+
+    def test_the_format_may_come_from_an_extension_or_be_absent(self):
+        self.put("Course/_quarto.yml", "project:\n  type: teaching\n")
+        self.put("Course/_extensions/teaching/_extension.yml",
+                 "contributes:\n  project:\n    project:\n      type: default\n    format:\n"
+                 "      revealjs:\n        width: 1920\n")
+        self.put("Course/CM1/fr.qmd", "## a\n")
+        self.put("lone/plain.qmd", "## a\n")
+        self.put("lone/talk.qmd", "---\nformat: revealjs\n---\n")
+        self.put("lone/broken.qmd", "---\nformat: [revealjs\n---\n")
+        self.assertEqual(self.found(), ["Course/CM1/fr.qmd", "lone/broken.qmd", "lone/talk.qmd"])
+
+    def test_presentations_of_one_context_and_of_separate_ones(self):
+        self.put("_quarto.yml", "project:\n  type: default\nformat: revealjs\n")
+        self.put("_extensions/own/style.scss", ".shared { color: red; }\n")
+        first = self.put("src/CM1/fr.qmd", "---\ntitle: \"Cours un\"\n---\n\n::: {.one}\nx\n:::\n")
+        second = self.put("src/CM1/en.qmd", "---\npagetitle: Lecture one\n---\n\n## {{< two >}}\n")
+        self.put("src/CM1/content/a.csv", "a\n")
+        self.put("src/CM2/fr.qmd", "## a\n")
+        self.put("Other/_quarto.yml", "project:\n  type: default\nformat: revealjs\n")
+        other = self.put("Other/index.qmd", "## {{< three >}}\n")
         events = []
         with mock.patch.object(backend, "emit", lambda kind, **values: events.append((kind, values))), \
                 mock.patch.object(backend, "load_index", return_value={}):
             workbench = backend.Workbench()
             workbench.command_open(str(self.root))
-            opened = dict(events)["course"]["documents"]
-            self.assertEqual([(item["presentation"], Path(item["root"]).name) for item in opened],
-                             [("CM1", "CM1"), ("CM1", "CM1"), ("CM2", "CM2")])
+            opened = events_of(events, "course")[0]["documents"]
+            self.assertEqual([(item["label"], item["relative"]) for item in opened],
+                             [("Other", "Other/index.qmd"), ("src · CM1 · en", "src/CM1/en.qmd"),
+                              ("src · CM1 · fr", "src/CM1/fr.qmd"), ("src · CM2 · fr", "src/CM2/fr.qmd")])
+            titles_of = {Path(item["doc"]).relative_to(self.root).as_posix(): item["title"]
+                         for item in events_of(events, "tree")}
+            self.assertEqual(titles_of, {"Other/index.qmd": "", "src/CM1/en.qmd": "Lecture one",
+                                         "src/CM1/fr.qmd": "Cours un", "src/CM2/fr.qmd": ""})
             workbench.command_completions(str(first))
-            self.assertNotIn("two", events[-1][1]["shortcodes"])
-            workbench.command_completions(str(second))
-            self.assertIn("two", events[-1][1]["shortcodes"])
-            # One presentation opened alone keeps its own name.
-            workbench.command_open(str(second.parent))
-            self.assertEqual([item["presentation"] for item in events_of(events, "course")[-1]["documents"]],
-                             ["CM2"])
+            found = events[-1][1]
+            self.assertIn("two", found["shortcodes"])       # used in the same context
+            self.assertNotIn("three", found["shortcodes"])
+            self.assertIn("shared", found["classes"])       # the extensions of the context
+            workbench.command_completions(str(other))
+            self.assertNotIn("shared", events[-1][1]["classes"])
+            workbench.command_resources(str(second))
+            self.assertEqual(events[-1][1]["root"], str(second.parent / "content"))
+            workbench.command_resources(str(second), wide=True)
+            self.assertEqual(events[-1][1]["root"], str(self.root))
+
+    def test_dependencies_within_a_shared_context(self):
+        configuration = self.put("_quarto.yml", "resources:\n  - src/CM1/content/a.svg\n")
+        source = self.put("src/CM1/fr.qmd", "## {image=content/a.svg}\n")
+        self.put("src/CM1/content/a.svg", "<svg/>")
+        chunk = "![](content/a.svg)\n"
+        beside = project.Dependencies(source, self.put("src/CM1/en.qmd"))
+        self.assertEqual((beside.rewrite(chunk), beside.copies, beside.configuration()), (chunk, {}, None))
+        away = project.Dependencies(source, self.put("src/CM2/fr.qmd"))
+        self.assertEqual(away.rewrite(chunk), chunk)
+        self.assertEqual(list(away.copies), [self.root / "src/CM2/content/a.svg"])
+        path, _, after = away.configuration()
+        self.assertEqual(path, str(configuration))
+        self.assertIn("  - src/CM2/content/a.svg\n", after)
 
     def test_dependencies_are_copied_without_overwriting(self):
         source = self.lecture(

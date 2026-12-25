@@ -53,19 +53,14 @@ FloatingWindow {
     property real dockShare: 0
     property real resourceSplit: 0.45
     property real diagnosticsShare: 0      // of the tools column; 0: compact
-    // Presentation root -> whether rendering it executes its code.
+    // Presentation -> whether rendering it executes its code.
     property var runs: ({})
-    // Presentation root -> {doc, id, hash}: where it was left, to come back to it.
+    // Presentation -> {id, hash}: where it was left, to come back to it.
     property var visits: ({})
 
-    // The opened folder is the project. A presentation is the documents sharing a Quarto root: the
-    // active one is that of the active document, never chosen apart from it.
-    readonly property string presentation: rootOf(doc)
-    readonly property var presentations: backend.documents.filter((item, at, all) =>
-        all.findIndex(other => other.root === item.root) === at)
-        .map(item => ({root: item.root, label: item.presentation}))
-    readonly property string presentationLabel: presentations.find(item => item.root === presentation)?.label ?? ""
-    readonly property bool executeCode: runs[presentation] === true
+    // The opened folder is the project. A presentation is a document: the active one is `doc`.
+    readonly property var presentations: backend.presentations
+    readonly property bool executeCode: runs[doc] === true
 
     // Content of the selected slide, to find it again when lines move under it.
     property string followed: ""
@@ -91,8 +86,8 @@ FloatingWindow {
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
         workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
         resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, runs,
-        visits: presentation ? Object.assign({}, visits,
-            {[presentation]: {doc, id: primary, hash: slideOf(primary)?.hash ?? ""}}) : visits
+        visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: slideOf(primary)?.hash ?? ""}})
+            : visits
     })
     property bool restored: false
     onPersistedChanged: if (restored) saveState.restart()
@@ -152,49 +147,36 @@ FloatingWindow {
 
     // --- Presentations ---------------------------------------------------------------------------
 
-    function rootOf(path) {
-        return backend.documents.find(item => item.path === path)?.root ?? "";
-    }
-
     // Before leaving the active presentation or the project.
     function remember() {
         if (restored)
             visits = persisted.visits;
     }
 
-    // Where a presentation was left, else its first document.
-    function visitOf(root) {
-        const own = backend.documents.filter(item => item.root === root);
-        const visit = visits[root];
-        return own.some(item => item.path === visit?.doc) ? visit : {doc: own[0]?.path ?? "", id: "", hash: ""};
+    // Where a presentation was left.
+    function visitOf(path) {
+        return {doc: path, id: visits[path]?.id ?? "", hash: visits[path]?.hash ?? ""};
     }
 
     // Chosen in the project panel: the active one already is only brought into view.
-    function showPresentation(root) {
-        if (root === presentation)
-            board.showColumn(root);
+    function showPresentation(path) {
+        if (path === doc)
+            board.showColumn(path);
         else
-            switchPresentation(root);
+            switchPresentation(path);
     }
 
-    function showDocument(path) {
-        editor.whenSaved(() => {
-            select({kind: "document", doc: path, id: "doc"});
-            revealSelection();
-        }, "switch");
-    }
-
-    function switchPresentation(root) {
-        if (root === presentation)
+    function switchPresentation(path) {
+        if (path === doc)
             return;
         editor.whenSaved(() => {
-            const visit = visitOf(root);
-            if (!backend.trees[visit.doc]) {
+            const visit = visitOf(path);
+            if (!backend.trees[path]) {
                 report("This presentation could not be read.", "warning");
                 return;
             }
-            expanded = Object.assign({}, expanded, {[visit.doc]: true});
-            resume(visit.doc, visit.id, visit.hash);
+            expanded = Object.assign({}, expanded, {[path]: true});
+            resume(path, visit.id, visit.hash);
         }, "switch");
     }
 
@@ -247,24 +229,21 @@ FloatingWindow {
         }
         onCourseOpened: {
             const resume = window.saved.course === course.path
-                && documents.some(item => item.path === window.saved.doc);
+                && presentations.some(item => item.path === window.saved.doc);
             window.doc = "";
             window.selection = [];
             window.primary = "";
             editor.clear();
             window.forget("render:");
-            // Code once allowed for the whole window stays allowed where it was being worked on.
-            if (resume && window.saved.executeCode === true)
-                window.runs = Object.assign({}, window.runs, {[window.rootOf(window.saved.doc)]: true});
             const visit = resume ? {doc: window.saved.doc, id: window.saved.primary, hash: window.saved.hash}
-                : window.visitOf(documents[0]?.root);
+                : window.visitOf(presentations[0]?.path ?? "");
             const first = visit.doc;
             if (first) {
                 window.expanded = Object.assign({}, window.expanded, {[first]: true});
                 window.pendingSelect = visit;
             }
             if (!first)
-                window.report("No .qmd file in this folder.", "warning");
+                window.report("No Reveal.js presentation in this folder.", "warning");
             // A folder just chosen is kept at once; a resumed one after its selection is back.
             if (!resume) {
                 window.restored = true;
@@ -354,8 +333,18 @@ FloatingWindow {
         structure.moveCursor(step, extend);
     }
 
+    // The short name of a presentation, from where it lies; unique in the project.
     function documentLabel(path) {
-        return backend.documents.find(item => item.path === path)?.label ?? "";
+        return presentations.find(item => item.path === path)?.label ?? "";
+    }
+
+    function documentTitle(path) {
+        return Logic.title(presentations.find(item => item.path === path), backend.trees);
+    }
+
+    // Its path in the project, which tells apart what is named or titled alike.
+    function documentPath(path) {
+        return presentations.find(item => item.path === path)?.relative ?? "";
     }
 
     function documentFolder() {
@@ -396,7 +385,7 @@ FloatingWindow {
 
     function setSelection(path, ids, main, showSource, shownPart) {
         const changedDocument = path !== doc;
-        if (changedDocument && rootOf(path) !== presentation) {
+        if (changedDocument) {
             // Another presentation is only shown once what was typed here is in its file: should
             // that fail, the window stays with the text.
             if (editor.dirty || editor.inFlight) {
@@ -404,7 +393,7 @@ FloatingWindow {
                 return;
             }
             remember();
-            // The tree shows this presentation alone: its document comes unfolded.
+            // The tree shows this presentation alone: it comes unfolded.
             expanded = Object.assign({}, expanded, {[path]: true});
         }
         part = shownPart ?? -1;
@@ -441,7 +430,7 @@ FloatingWindow {
 
     // `rows` are those of the view the row was taken from: a range follows their order.
     function select(row, mode, rows = structure.rows) {
-        if (!row || row.kind === "course" || row.kind === "presentation")
+        if (!row || row.kind === "course")
             return;
         if (row.kind === "document" && !backend.trees[row.doc])
             return;
@@ -522,7 +511,9 @@ FloatingWindow {
                 ? Logic.slidesOf(data.tree).find(item => item.hash === followed) : null;
             const current = Logic.find(data.tree, primary);
             const moved = same && !(current && (current.hash === followed || current.kind !== "slide"));
-            const node = moved ? same : Logic.atLine(data.tree, editor.startLine);
+            // Lines added above it, in the front matter for instance, leave the slide where it is.
+            const node = moved ? same : same && current?.hash === followed ? current
+                : Logic.atLine(data.tree, editor.startLine);
             if (node && selection.length < 2) {
                 selection = [node.id];
                 primary = node.id;
@@ -595,7 +586,7 @@ FloatingWindow {
 
     function render() {
         if (doc)
-            backend.send("render", {doc, execute: runs[rootOf(doc)] === true,
+            backend.send("render", {doc, execute: executeCode,
                 priority: (slideOf(primary) ? [slideOf(primary).id] : []).concat(structure.visibleSlides())});
     }
 
@@ -640,7 +631,9 @@ FloatingWindow {
     function newSlide() {
         if (!doc)
             return;
-        operate("new", {target: primary, value: /\/en\//.test(doc) ? "New slide" : "Nouvelle slide"});
+        // en.qmd, CM1_en.qmd and en/index.qmd are written in English.
+        operate("new", {target: primary,
+            value: /[\/_-]en(\/|\.qmd$)/.test(doc) ? "New slide" : "Nouvelle slide"});
     }
 
     function group() {
@@ -707,7 +700,7 @@ FloatingWindow {
         const path = doc;
         editor.whenSaved(() => {
             presenting = true;
-            backend.send("present", {doc: path, execute: runs[rootOf(path)] === true});
+            backend.send("present", {doc: path, execute: runs[path] === true});
         }, "present");
     }
 
@@ -1005,9 +998,9 @@ FloatingWindow {
                         compact: true
                         implicitWidth: chosen.implicitWidth + 2 * Shared.Config.controlSpacing
                         Layout.fillWidth: true
-                        Layout.minimumWidth: 3 * Shared.Config.controlHeight
+                        Layout.minimumWidth: 2 * Shared.Config.controlHeight
                         Layout.maximumWidth: implicitWidth
-                        tooltip: "Active presentation\n" + window.presentation
+                        tooltip: "Active presentation\n" + window.doc
                         Accessible.name: "Presentation"
                         onClicked: presentationMenu.openAt(presentationButton, 0, presentationButton.height)
                         contentItem: RowLayout {
@@ -1017,7 +1010,17 @@ FloatingWindow {
                                 objectName: "presentationName"
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: 240
-                                text: window.presentationLabel
+                                text: window.documentTitle(window.doc)
+                            }
+                            Shared.Caption {
+                                objectName: "presentationPath"
+                                // A narrow window keeps the title; the tooltip has the path.
+                                visible: window.width >= 1100
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 200
+                                text: window.documentPath(window.doc)
+                                color: Shared.Config.textSecondary
+                                elide: Text.ElideLeft
                             }
                             Shared.Caption {
                                 text: "\ueab4"
@@ -1025,7 +1028,7 @@ FloatingWindow {
                             }
                         }
                     }
-                    // The document, or for a few seconds what the application has to say.
+                    // What the application has to say for a few seconds, else the only presentation.
                     Shared.Caption {
                         objectName: "notice"
                         Layout.fillWidth: true
@@ -1034,10 +1037,9 @@ FloatingWindow {
                         Layout.minimumWidth: window.statusNotice ? 5 * Shared.Config.controlHeight
                             : 2 * Shared.Config.controlHeight
                         Layout.leftMargin: Shared.Config.compactSpacing
-                        // A document named like its presentation is not said twice.
-                        readonly property string document: window.doc ? window.documentLabel(window.doc) : ""
-                        text: window.statusNotice || (presentationButton.visible
-                            && document === window.presentationLabel ? "" : document)
+                        // The selector, when shown, already names the presentation.
+                        text: window.statusNotice || (presentationButton.visible || !window.doc ? ""
+                            : window.documentTitle(window.doc))
                         color: Shared.Config.textSecondary
                     }
                 }
@@ -1062,7 +1064,7 @@ FloatingWindow {
                         enabled: window.doc !== ""
                         onClicked: {
                             window.runs = Object.assign({}, window.runs,
-                                {[window.presentation]: !window.executeCode});
+                                {[window.doc]: !window.executeCode});
                             window.render();
                         }
                     }
@@ -1360,11 +1362,11 @@ FloatingWindow {
 
         Shared.ActionMenu {
             id: presentationMenu
-            implicitWidth: 240
+            implicitWidth: Math.min(440, content.width)
             height: Math.min(implicitHeight, content.height)
-            entries: window.presentations.map(item => ({text: item.label,
-                glyph: item.root === window.presentation ? "\ueab2" : " ",
-                run: () => window.switchPresentation(item.root)}))
+            entries: window.presentations.map(item => ({text: window.documentTitle(item.path),
+                shortcut: item.relative, glyph: item.path === window.doc ? "\ueab2" : " ",
+                run: () => window.switchPresentation(item.path)}))
         }
 
         ColorDialog {
