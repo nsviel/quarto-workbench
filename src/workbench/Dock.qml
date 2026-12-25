@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import "../core/ui" as Shared
+import "../ui" as Shared
 
 // Assistants and terminals under Resources. Sessions are only hidden when another
 // tab is shown or the dock is folded: conversations and processes go on.
@@ -270,14 +270,14 @@ Item {
                     root.app.dockKind = "assistant";
             }
         }
-        Caption {
+        Shared.Caption {
             anchors.centerIn: parent
             visible: root.app.dockKind === "terminal" && terminalLoader.status === Loader.Error
             text: "The terminal backend is not available. Run ./install.sh to build it."
             color: Shared.Config.textSecondary
         }
 
-        Caption {
+        Shared.Caption {
             anchors.centerIn: parent
             visible: root.app.dockKind === "assistant" && !assistants.count
             text: "No session: + opens one."

@@ -1,5 +1,5 @@
 import QtQuick
-import "../core/ui" as Shared
+import "../ui" as Shared
 
 // Draggable separator between two panes. `moved` reports the pointer offset since the last event.
 Rectangle {

@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import "../core/ui" as Shared
+import "../ui" as Shared
 
 // Enlarged rendering of the current slide, with its quiz states and fragments.
 ColumnLayout {
@@ -153,7 +153,7 @@ ColumnLayout {
                     retainWhileLoading: true
                     fillMode: Image.PreserveAspectFit
                 }
-                Caption {
+                Shared.Caption {
                     anchors.centerIn: parent
                     visible: !root.image
                     text: root.slide ? "Not rendered yet" : "Select a slide"
@@ -199,7 +199,7 @@ ColumnLayout {
                     radius: 4
                     color: status.tone
                 }
-                Caption {
+                Shared.Caption {
                     visible: !controls.narrow
                     height: parent.height
                     text: root.renderState
@@ -232,7 +232,7 @@ ColumnLayout {
                     enabled: !!root.slide && (root.step > 0 || !!root.app.neighbourSlide(-1))
                     onClicked: root.go(-1)
                 }
-                Caption {
+                Shared.Caption {
                     objectName: "slideNumber"
                     height: parent.height
                     visible: !!root.slide
@@ -254,7 +254,7 @@ ColumnLayout {
                 anchors.right: parent.right
                 height: parent.height
 
-                Caption {
+                Shared.Caption {
                     visible: !controls.narrow
                     height: parent.height
                     rightPadding: Shared.Config.compactSpacing

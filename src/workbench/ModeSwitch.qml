@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import "../core/ui" as Shared
+import "../ui" as Shared
 
 // The two modes of the centre as one segmented control, the active one filled. It only shows the
 // mode it is given and asks for another: the window holds it.

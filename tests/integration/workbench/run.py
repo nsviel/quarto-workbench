@@ -262,7 +262,7 @@ class Session:
 
     def warnings(self):
         lines = (self.directory / "quickshell.log").read_text().splitlines()
-        return sorted({line for line in lines if "WARN" in line and "src/workbench" in line})
+        return sorted({line for line in lines if "WARN" in line and "src/" in line})
 
     def leftovers(self):
         found = []
@@ -1449,7 +1449,7 @@ UP, KEY_D, KEY_X, KEY_Z = 0x01000013, 0x44, 0x58, 0x5a
 
 def snippets_scenario(session):
     """Every snippet of the file, typed and expanded with real Tab keys, then its fields and undo."""
-    definitions = json.loads((CONFIG / "src/workbench/snippets.json").read_text())
+    definitions = json.loads((CONFIG / "src/workbench/editor/snippets.json").read_text())
     by_prefix = {item["prefix"]: item["body"] for item in definitions.values()}
 
     def state():

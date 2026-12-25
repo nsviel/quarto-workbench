@@ -1,5 +1,5 @@
 import QtQuick
-import "../core/terminal"
+import "../terminal"
 
 // The session terminal service with its viewport. Loaded on first use: without the built backend
 // only the terminal tabs are unavailable.
@@ -21,9 +21,9 @@ Item {
 
     function create() {
         if (terminals.sessions.length === 0)
-            terminals.open(root, viewport, "", "");
+            terminals.open(root, viewport);
         else
-            terminals.create("");
+            terminals.create();
     }
 
     TerminalService {

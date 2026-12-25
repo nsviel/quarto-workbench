@@ -36,7 +36,7 @@ plugins_identity() (
 )
 
 plugins_present() {
-    [[ -s $1/qml/Dotfiles/Workbench/qmldir && -s $1/qml/Dotfiles/Workbench/libdotfiles-workbench.so &&
+    [[ -s $1/qml/QuartoWorkbench/qmldir && -s $1/qml/QuartoWorkbench/libquarto-workbench-highlight.so &&
        -s $1/qml/QMLTermWidget/qmldir && -s $1/qml/QMLTermWidget/libqmltermwidget.so &&
        -d $1/qml/QMLTermWidget/kb-layouts ]]
 }
@@ -51,10 +51,10 @@ plugins_current() {
 # QML import path of a build. QMLTermWidget reads its layouts and colour schemes from the first
 # root that has schemes: that root is made of the build's layouts and the palette of this repository.
 plugins_import_path() {
-    local build=$1 palette=$repo/src/core/terminal/imports/QMLTermWidget/color-schemes
+    local build=$1 palette=$repo/src/terminal/imports/QMLTermWidget/color-schemes
     local links=$1/terminal-resources/QMLTermWidget
     if [[ ! -d $links/kb-layouts || $(readlink -- "$links/color-schemes" 2>/dev/null) != "$palette" ]]; then
-        source "$repo/src/core/terminal/imports.sh"
+        source "$repo/src/terminal/imports.sh"
         terminal_resource_import "$palette" "$build/qml" "$build/terminal-resources" || return 1
     fi
     printf '%s:%s\n' "$build/terminal-resources" "$build/qml"

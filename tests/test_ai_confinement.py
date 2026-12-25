@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-sys.path.insert(0, str((Path(__file__).resolve().parents[1] / "src/core/ai/assistant_request.py").resolve().parent))
+sys.path.insert(0, str((Path(__file__).resolve().parents[1] / "src/assistant/assistant_request.py").resolve().parent))
 
 from assistant_request import provider_request
 import claude_adapter

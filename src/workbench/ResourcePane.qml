@@ -3,8 +3,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "../core/files"
-import "../core/ui" as Shared
+import "../files"
+import "../ui" as Shared
 
 // content/ folder of the current document: a compact tree and a viewer of what it points at.
 // Drag a file from either onto the editor to insert it. File operations are those of Files.
@@ -335,12 +335,12 @@ ColumnLayout {
                     anchors.leftMargin: 2 + row.modelData.depth * 12
                     anchors.rightMargin: 4
                     spacing: 4
-                    Shared.FileIcon {
+                    FileIcon {
                         iconSize: 15
                         name: row.modelData.name
                         kind: row.folder ? (row.modelData.open ? "folderOpen" : "folder") : "file"
                     }
-                    Caption {
+                    Shared.Caption {
                         Layout.fillWidth: true
                         text: row.modelData.name
                         elide: Text.ElideMiddle
@@ -381,7 +381,7 @@ ColumnLayout {
                 (body.treeWidth + delta) / body.width)))
         }
 
-        Shared.FileViewer {
+        FileViewer {
             id: viewer
             objectName: "resourceViewer"
             x: divider.x + divider.width + Shared.Config.compactSpacing

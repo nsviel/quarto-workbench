@@ -1,8 +1,9 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import "../core/ui"
+import "../ui"
 import "Logic.js" as Logic
+import "../assistant"
 
 // The session assistant applied to a part of the deck. Changes are proposed, reviewed, then applied
 // through the same guarded write as typing.

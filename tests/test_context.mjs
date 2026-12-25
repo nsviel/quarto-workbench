@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const context = {};
 runInNewContext(readFileSync(new URL(
-    "../src/core/ai/AssistantContext.js", import.meta.url), "utf8"), context);
+    "../src/assistant/AssistantContext.js", import.meta.url), "utf8"), context);
 
 const file = "file:///schedule.pdf";
 const selection = { firstPage: 1, lastPage: 3 };
@@ -39,19 +39,3 @@ assert.equal(retry.request.document, selection);
 assert.equal(retry.cache, "new");
 assert.equal(submission.request.file, file);
 assert.equal(context.retrySubmission({ ...submission, checkpoint: null }).request, submission.request);
-
-assert.equal(context.knowledgeRequest("Cherche des notes : agenda", "", [], true).query, "agenda");
-const note = { id: "n1", text: "Content", title: "Test", truncated: true };
-const knowledge = context.knowledgeRequest("Edit", "", [{note}], false);
-assert.equal(knowledge.target, null);
-assert.equal(knowledge.request.context.notes[0].text, note.text);
-const answer = { answer: "Reply", searchQuery: "  timetable  ", replacement: "Replacement" };
-assert.equal(context.knowledgeResult(answer, null, true).query, "timetable");
-assert.equal(context.knowledgeResult(answer, null, false).replacement, "");
-assert.equal(context.knowledgeResult(answer, note, false).replacement, answer.replacement);
-assert.ok(context.knowledgeResult({ ...answer, searchQuery: null }, note, true).error);
-assert.ok(context.knowledgeResult({ ...answer, searchQuery: "q".repeat(161) }, null, true).error);
-assert.equal(context.markdownMatches([
-    { type: "text", mime: "text/markdown", isProtected: true },
-    ...Array.from({ length: 10 }, () => ({ type: "text", mime: "text/markdown" }))
-]).length, 8);

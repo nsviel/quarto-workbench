@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str((Path(__file__).resolve().parents[1] / "src/core/ai/assistant_request.py").resolve().parent))
+sys.path.insert(0, str((Path(__file__).resolve().parents[1] / "src/assistant/assistant_request.py").resolve().parent))
 
 import assistant_request as assistant
 from document_pdf import PdfTools, PreparedPdf, page_selection, pdf_batches, prepare_pdf, spatial_text
@@ -150,18 +150,15 @@ class AutomaticPdfTests(unittest.TestCase):
     def test_aggregation_and_midstream_failure(self):
         batches = [PreparedPdf([{"page": index, "nativeText": "Geometry"}], {}, "")
                    for index in (1, 30)]
-        event = {"operation": "create", "title": "Geometry", "start": "2027-01-11T09:00:00+01:00",
-                 "end": "2027-01-11T10:30:00+01:00", "source": "page 1"}
-        duplicate = dict(event, source="page 30", start="2027-01-11T08:00:00Z")
         request = {"file": "file:///synthetic.pdf", "instruction": "Import Geometry", "instructions": "",
-                   "context": {"calendars": ["Synthetic"]}, "schema": {}}
+                   "context": {"slides": ["Synthetic"]}, "schema": {}}
         with tempfile.TemporaryDirectory() as work, patch.object(assistant, "read_document", return_value=b"%PDF-"), \
                 patch.object(assistant, "pdf_batches", side_effect=lambda _: iter(batches)), \
                 patch.object(assistant, "emit"), patch.object(assistant, "provider_turn") as turn:
             turn.side_effect = [{"findings": ["Geometry on page 1"]}, {"findings": ["Geometry on page 30"]},
-                                {"events": [event, duplicate]}]
+                                {"answer": "Geometry"}]
             result = assistant.provider_request(assistant.codex_adapter, request, Path(work), None)
-            self.assertEqual(result["events"], [event])
+            self.assertEqual(result, {"answer": "Geometry"})
             self.assertEqual(turn.call_args_list[1].args[1]["searchMatches"], ["page 30"])
             synthesis = turn.call_args.args[1]
             self.assertEqual(synthesis["evidence"], ["Geometry on page 1", "Geometry on page 30"])
@@ -173,251 +170,6 @@ class AutomaticPdfTests(unittest.TestCase):
                 assistant.provider_request(assistant.codex_adapter, request, Path(work), None)
             self.assertEqual(turn.call_count, 2)
             self.assertEqual(list(Path(work).iterdir()), [])
-
-
-    def test_deduplication_preserves_parallel_groups(self):
-        group_one = {"operation": "create", "calendar": "C1", "title": "Algèbre (G1)",
-                     "start": "2027-01-11T09:00:00+01:00", "end": "2027-01-11T10:00:00+01:00",
-                     "source": "page 1"}
-        repeat = dict(group_one, title="Algèbre · G1", start="2027-01-11T08:00:00Z", source="page 5")
-        group_two = dict(group_one, title="Algèbre (G2)")
-        result = assistant.deduplicate_proposals({"events": [group_one, repeat, group_two]})
-        self.assertEqual(result["events"], [group_one, group_two])
-
-
-    def test_import_batches_reconcile_local_calendar_aliases(self):
-        courses = {"name": "Cours", "color": "#5da9e9"}
-        exams = {"name": "Examens", "color": "#e95d5d"}
-        base = {"answer": "", "calendarUpdates": [], "calendarDeletions": [],
-                "bulk": {"operation": ""}, "questions": []}
-
-        def batch(calendars, title, alias):
-            return dict(base, calendarCreations=calendars, events=[
-                {"operation": "create", "calendar": alias, "title": title,
-                 "start": "2031-02-03T09:00:00Z", "end": "2031-02-03T10:00:00Z"}
-            ])
-
-        result = assistant.combine_imports([
-            batch([courses, exams], "Algèbre", "N1"),
-            batch([exams, courses], "Examen", "N1"),
-            batch([], "TD", "C1"),
-        ])
-        self.assertEqual(result["calendarCreations"], [courses, exams])
-        self.assertEqual([event["calendar"] for event in result["events"]], ["N1", "N2", "C1"])
-
-    def test_mixed_document_mutations_merge_and_conflicting_targets_stop(self):
-        base = {"answer": "", "events": [], "calendarCreations": [], "calendarUpdates": [],
-                "calendarDeletions": [], "bulk": {"operation": ""}, "questions": []}
-        destination = {"name": "Examens", "color": "#5da9e9"}
-        move = {"operation": "move", "target": "E1", "calendar": "N1", "source": "page 1"}
-        first = dict(base, calendarCreations=[destination], events=[move],
-                     calendarUpdates=[{"calendar": "C1", "name": "Cours", "color": ""}])
-        second = dict(base, calendarCreations=[{"name": "Autre", "color": "#123456"}, destination],
-                      events=[dict(move, calendar="N2", source="page 2")],
-                      calendarUpdates=[{"calendar": "C1", "name": "", "color": "#123456"}])
-        result = assistant.combine_imports([first, second])
-        self.assertEqual(result["events"], [move])
-        self.assertEqual(result["calendarUpdates"], [{"calendar": "C1", "name": "Cours", "color": "#123456"}])
-        with self.assertRaisesRegex(assistant.RequestError, "incompatible changes"):
-            assistant.combine_imports([first, dict(second, events=[dict(move, operation="delete", calendar="")])])
-
-
-class TimetableTests(unittest.TestCase):
-    def test_explicit_january_intersects_structured_constraints_and_is_verified(self):
-        module = assistant.timetable_import
-        row = dict(title="Geometry (TD)", group="", location="", source="page 1", type="TD")
-
-        def occurrence(day, begin="09:00", end="10:00", **changes):
-            return dict(row, start=f"{day}T{begin}:00+01:00", end=f"{day}T{end}:00+01:00") | changes
-
-        state = {"choices": {}, "occurrences": {}}
-        module.register(state["occurrences"], {"occurrences": [
-            occurrence("2030-12-30"), occurrence("2031-01-06"), occurrence("2031-01-13"),
-            occurrence("2031-01-06", "08:00", "09:00"), occurrence("2031-01-07"),
-            occurrence("2031-01-06", title="Physics (TD)"), occurrence("2031-02-03"),
-            occurrence("2032-01-05"),
-        ]})
-        module.apply_choices(state, {"filters": {"calendar": "Cours", "subject": "Geometry",
-                                                  "weekdays": "MO", "fromTime": "09:00", "toTime": "10:00"},
-                                     "rules": [dict(group="", title="", date="2031-02-03", weekday="",
-                                                    destination="", action="include")]},
-                             "Importer uniquement ceux de janvier 2031")
-        context = {"calendars": [{"calendar": "C1", "name": "Cours"}]}
-        result = module.plan(state, context)
-        self.assertEqual([draft["start"][:10] for draft in result["events"]], ["2031-01-06", "2031-01-13"])
-        self.assertEqual(result["selectionSummary"], "2 occurrences retained, 6 excluded.")
-        module.apply_choices(state, {"filters": {"occurrence": "2031-01-13", "title": "Geometry (TD)"}})
-        result = module.plan(state, context)
-        event, = result["events"]
-        self.assertEqual(event["start"][:10], "2031-01-13")
-        cache = {"constraintProjection": {"events": [event], "calendarIds": {"C1": "cours"}, "newCalendars": []}}
-        draft = dict(event, included=True, calendarId="cours", operationId=event["occurrenceId"])
-        module.verify_review(cache, [draft])
-        for changes in ({"start": "2031-02-01T09:00:00+01:00"}, {"calendarId": "other"},
-                        {"frequency": "weekly"}, {"occurrenceId": "off-filter"}):
-            with self.subTest(changes=changes), self.assertRaises(assistant.RequestError):
-                module.verify_review(cache, [draft | changes])
-
-
-    def test_month_without_year_requires_choice_only_across_matching_years(self):
-        module = assistant.timetable_import
-        state = {"choices": {}, "occurrences": {}}
-        base = dict(title="Geometry", group="", location="", source="page 1")
-        module.register(state["occurrences"], {"occurrences": [
-            dict(base, start=f"{day}T09:00:00+01:00", end=f"{day}T10:00:00+01:00")
-            for day in ("2030-12-31", "2031-01-01", "2032-01-01", "2032-02-01")
-        ]})
-        module.apply_choices(state, {"destination": "Cours"}, "Import January only")
-        context = {"calendars": [{"calendar": "C1", "name": "Cours"}]}
-        uncertain = module.plan(state, context)
-        self.assertIn("Which year", uncertain["questions"][0])
-        self.assertFalse(uncertain["events"])
-        module.apply_choices(state, {"filters": {"startDate": "2032-01-01", "endDate": "2032-02-01"}})
-        self.assertEqual([draft["start"][:10] for draft in module.plan(state, context)["events"]], ["2032-01-01"])
-        with self.assertRaises(assistant.RequestError):
-            module.apply_choices(state, {"filters": {"endDate": "2031-01-01"}})
-
-    def test_composition_and_exceptions_are_independent_of_batch_order(self):
-        module = assistant.timetable_import
-        monday = dict(title="Geometry", start="2031-02-03T09:00:00+01:00",
-                      end="2031-02-03T10:00:00+01:00", group="G1", location="", source="page 1")
-        friday = dict(monday, start="2031-02-07T09:00:00+01:00", end="2031-02-07T10:00:00+01:00", source="page 2")
-        other = dict(friday, title="Physics", group="G2")
-        excluded = dict(friday, title="Studio")
-        empty = dict(group="", title="", date="", weekday="", destination="")
-        decisions = {"group": "*", "destination": "Cours", "rules": [
-            dict(empty, action="exclude", weekday="FR"),
-            dict(empty, action="include", date="2031-02-07", title="Physics"),
-            dict(empty, action="route", group="G2", destination="Examens"),
-        ], "calendars": [{"name": "Examens", "color": "#5da9e9"}]}
-        context = {"calendars": [{"calendar": "C1", "name": "Cours"}]}
-        projections = []
-        batches = [[monday, friday], [other, excluded, dict(monday, source="page 3")]]
-        for order in (batches, batches[::-1], [[*batches[0], *batches[1]]]):
-            state = {"choices": {}, "occurrences": {}}
-            for batch in order:
-                module.register(state["occurrences"], {"occurrences": batch})
-            module.apply_choices(state, decisions)
-            projections.append(module.plan(state, context))
-        self.assertEqual(projections, [projections[0]] * 3)
-        result = projections[0]
-        self.assertFalse(result["questions"])
-        self.assertEqual(result["calendarCreations"], decisions["calendars"])
-        self.assertEqual([(event["title"], event["calendar"]) for event in result["events"]],
-                         [("Geometry · G1", "C1"), ("Physics · G2", "N1")])
-        self.assertEqual(result["events"][0]["source"], "page 1, page 3")
-
-    def test_checkpoint_can_be_loaded_by_a_new_worker_only_for_the_same_account(self):
-        cache = {"file": "file:///synthetic.csv", "taskId": "test-task", "timetable": {"processed": 1,
-                 "choices": {"destination": "Cours"}, "occurrences": {}}}
-        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, {"XDG_STATE_HOME": work}):
-            checkpoint = assistant.agenda_task
-            checkpoint.write("account-one", cache)
-            self.assertEqual(checkpoint.checkpoint_path().stat().st_mode & 0o777, 0o600)
-            def recover(account, operation="load", **fields):
-                request = {"operation": operation, "account": account, **fields}
-                completed = subprocess.run([sys.executable, "-B", checkpoint.__file__],
-                                           input=json.dumps(request) + "\n", text=True,
-                                           capture_output=True, check=True)
-                return json.loads(completed.stdout)
-
-            review = {"id": "review-id", "turnId": "active-turn", "current": False, "operations": []}
-            saved = recover("account-one", "save", task=review)
-            restored = recover("account-one")
-            self.assertEqual(saved, {"revision": restored["revision"]})
-            self.assertIn("changed in another session", recover("account-one", "save", task=review)["error"])
-            blocked = recover("account-one", "save", task=dict(review, current=True),
-                              revision=restored["revision"], verify=True)
-            self.assertIn("superseded", blocked["error"])
-            reference = restored["document"]
-            self.assertEqual(reference, {"timetableRef": "test-task", "file": cache["file"]})
-            self.assertEqual(restored["task"], review)
-            checkpoint.write("account-one", dict(cache, extra=True), task_id="review-id", turn_id="active-turn")
-            with self.assertRaisesRegex(assistant.RequestError, "was replaced"):
-                checkpoint.write("account-one", cache, task_id="review-id", turn_id="previous-turn")
-            self.assertEqual(recover("account-one")["task"], review)
-            with self.assertRaisesRegex(assistant.RequestError, "no longer active"):
-                checkpoint.resolve("account-two", reference)
-            self.assertEqual(recover("account-two"), {"task": None, "revision": None})
-            recover("account-two", "clear")
-            self.assertEqual(checkpoint.read("account-one"), dict(cache, extra=True))
-            recover("account-one", "clear", revision=restored["revision"])
-            self.assertIsNone(checkpoint.read("account-one"))
-            with self.assertRaisesRegex(assistant.RequestError, "was replaced"):
-                checkpoint.write("account-one", cache, task_id="review-id")
-            with self.assertRaisesRegex(assistant.RequestError, "no longer active"):
-                checkpoint.resolve("account-one", reference)
-
-    def test_document_replaced_at_same_path_invalidates_the_registry(self):
-        with tempfile.TemporaryDirectory() as work:
-            path = Path(work) / "timetable.csv"
-            path.write_text("original")
-            cache = {"file": path.as_uri(), "identity": assistant.document_identity(path.as_uri())}
-            assistant.agenda_task.verify_document(cache)
-            replacement = path.with_suffix(".tmp")
-            replacement.write_text("replacement")
-            replacement.replace(path)
-            with self.assertRaisesRegex(assistant.RequestError, "has changed"):
-                assistant.agenda_task.verify_document(cache)
-
-
-    def test_grouping_respects_overlaps_exclusions_and_missing_type(self):
-        module = assistant.timetable_import
-        state = {"choices": {}, "occurrences": {}}
-        row = dict(title="TD Geometry", group="G1", location="A", source="page 1")
-        def slot(begin, end, **changes):
-            return dict(row, start=f"2031-02-03T{begin}:00+01:00", end=f"2031-02-03T{end}:00+01:00") | changes
-
-        module.register(state["occurrences"], {"occurrences": [
-            slot("08:00", "09:00"), slot("09:05", "10:00"), slot("09:05", "10:05"),
-            slot("10:10", "11:00"), slot("11:00", "11:05", title="Geometry (TD)", group=""),
-            slot("11:05", "12:00"), slot("13:00", "14:00", title="Unknown"),
-            slot("14:00", "15:00", title="Unknown"),
-        ]})
-        module.apply_choices(state, {"destination": "Cours", "group": "G1", "unlabelledGroup": "G1",
-                                     "groupingPause": 15, "rules": []})
-        context = {"calendars": [{"calendar": "C1", "name": "Cours"}]}
-        self.assertEqual([len(event["memberOccurrences"]) for event in module.plan(state, context)["events"]
-                          if "memberOccurrences" in event], [3])
-        # Even a five-minute exclusion must break the chain.
-        module.apply_choices(state, {"rules": [dict(group="", title="Geometry (TD)", date="", weekday="",
-                                                   action="exclude", destination="")]})
-        events = module.plan(state, context)["events"]
-        self.assertEqual(len(events), 7)
-        self.assertFalse(any("memberOccurrences" in event for event in events))
-
-    def test_structured_table_retains_rows_across_fragments(self):
-        module = assistant.timetable_import
-        header = [{"cell": f"{column}1", "value": name}
-                  for column, name in zip("ABCD", ("Titre", "Début", "Fin", "Groupe"))]
-        registry = {}
-        for number in range(2, 106):
-            values = ("Cours", f"2031-02-03T09:{(number - 2) % 60:02d}:00+01:00",
-                      "2031-02-03T11:00:00+01:00", str(number))
-            cells = [{"cell": f"{column}{number}", "value": value}
-                     for column, value in zip("ABCD", values)]
-            fragment = {"name": "Planning", "cells": cells, "firstRowContext": header}
-            module.register(registry, module.structured_rows({"sheets": [fragment]}))
-        self.assertEqual(len(registry), 104)
-
-    def test_registry_and_projection_across_batches(self):
-        registry = {}
-        row = dict(title="Algèbre", start="2031-02-03T09:00:00+01:00",
-                   end="2031-02-03T10:00:00+01:00", group="", location="A", source="page 1")
-        assistant.timetable_import.register(registry, {"occurrences": [row, dict(row, title="Calcul")]})
-        assistant.timetable_import.register(registry, {"occurrences": [
-            dict(row, source="page 2"), dict(row, group="G2", source="page 2")]})
-        state = {"choices": {"unlabelledGroup": "G1"}, "occurrences": registry}
-        context = {"calendars": [{"calendar": "C1", "name": "Cours"}]}
-        self.assertEqual(len(registry), 3)
-        self.assertEqual(len(assistant.timetable_import.plan(state, context)["questions"]), 2)
-        state["choices"]["destination"] = "Cours"
-        self.assertEqual(len(assistant.timetable_import.plan(state, context)["questions"]), 1)
-        state["choices"]["group"] = "G1"
-        events = assistant.timetable_import.plan(state, context)["events"]
-        self.assertEqual({event["title"] for event in events}, {"Algèbre", "Calcul"})
-        self.assertEqual({event["source"] for event in events}, {"page 1, page 2", "page 1"})
-        self.assertTrue(all(event["occurrenceId"] in registry for event in events))
 
 
 class PipelineTests(unittest.TestCase):

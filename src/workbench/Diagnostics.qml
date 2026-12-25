@@ -3,7 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "../core/ui" as Shared
+import "../ui" as Shared
 
 // The diagnostics at the foot of the tools column: the log of the last render, and what the
 // application failed to do. Nothing here comes forward or resizes by itself.
@@ -31,13 +31,13 @@ Item {
         property int warnings: 0
         spacing: Shared.Config.compactSpacing
 
-        Caption {
+        Shared.Caption {
             visible: counts.errors > 0
             text: counts.errors
             color: Shared.Config.danger
             font.pixelSize: Shared.Config.popupFontCaption
         }
-        Caption {
+        Shared.Caption {
             visible: counts.warnings > 0
             text: counts.warnings
             color: Shared.Config.stateWarning
@@ -180,7 +180,7 @@ Item {
                 }
             }
         }
-        Caption {
+        Shared.Caption {
             anchors.centerIn: list
             visible: list.visible && !list.count
             text: "No errors."

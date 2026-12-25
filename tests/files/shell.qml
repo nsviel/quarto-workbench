@@ -3,9 +3,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import QtTest
-import "src/core/files"
-import "src/core/ui" as Shared
-import "src/modules/files"
+import "src/files"
+import "src/ui" as Shared
 
 // Offscreen harness of test_files.py: the real browser over the real local provider, then
 // over a synthetic read-only one. TEST_DATA is a throwaway tree built by the test.

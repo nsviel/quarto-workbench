@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.dont_write_bytecode = True
 from test_files import CONFIG, FAKE_COPY, FAKE_PASTE  # noqa: E402
 
-HELPER = CONFIG / "src/core/files/files.py"
+HELPER = CONFIG / "src/files/files.py"
 spec = importlib.util.spec_from_file_location("files", HELPER)
 files = importlib.util.module_from_spec(spec)
 sys.modules["files"] = files

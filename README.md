@@ -71,11 +71,17 @@ Workbench is built around a QML interface, a Python backend and native plugins.
 ```text
 install, bin/, share/              Installation and launch
 shell.qml                          Quickshell entry point
-src/workbench/                     Workbench interface
-src/core/workbench/                Workbench backend
-src/core/                          Supporting components
-src/modules/files/                 File management
+src/workbench/                     The window, its panes and the dock
+src/workbench/editor/              QMD editor: highlighting, folding, snippets, colours
+src/workbench/structure/           Structure tree, Overview columns and project list
+src/workbench/backend/             Python backend and its QML client
+src/assistant/                     Assistant panel, providers and document reading
+src/files/                         File management, explorer and resource preview
+src/terminal/                      Terminal sessions
+src/platform/                      XDG paths, QML and Python
+src/ui/                            Reusable interface components and theme
 plugins/                           Native plugins
+scripts/                           Release script
 tests/                             Test suites
 docs/                              Documentation
 ```
@@ -91,7 +97,9 @@ Native plugins provide QMD syntax highlighting and an integrated terminal based 
 
 Quarto Workbench originated as part of a personal desktop environment and was extracted into an independent project at commit `e6c39fd4697700b12873be4e49c59e231c4d5ba8` of the original dotfiles repository.
 
-The supporting components in `src/core/{ui,files,ai,terminal,paths}`, `src/modules/files` and `plugins/terminal` are independent copies. They do not depend on a shared library or synchronization mechanism with the original project.
+`src/assistant`, `src/files`, `src/terminal`, `src/platform`, most of `src/ui` and `plugins/terminal` began as independent copies of components of that repository (then under `src/core` and `src/modules`). They do not depend on a shared library or synchronization mechanism with the original project.
+
+Parts of those copies that only served the original desktop (calendar import, note search, remote machines, system updates) have since been removed; they remain in the history of this repository.
 
 ## License
 

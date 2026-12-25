@@ -1,5 +1,5 @@
 #!/bin/sh
-# Publishes a stable release from the pushed head of main: the version the dotfiles install.
+# Publishes a stable release from the pushed head of main: the version machines install.
 # Usage: scripts/release.sh vX.Y.Z [gh release create options, e.g. --notes "..."]   (default: --generate-notes)
 set -eu
 cd -- "$(dirname -- "$0")/.."

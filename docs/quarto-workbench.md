@@ -140,7 +140,7 @@ Selection, folds and scroll positions are kept when switching between modes.
 Regions are told apart by their lightness, without shadow or decoration:
 background, panels (structure, slide, resources), editor and dock, then headers.
 Movable splitters are slightly lighter than the other separators. The values are
-tokens of `core/ui/Config.qml`, enabled by `Config.layered`, which only this
+tokens of `src/ui/Config.qml`, enabled by `Config.layered`, which only this
 window sets to true: the bar does not change. Colour remains reserved for
 selection, focus, syntax, states, blocks and file types.
 
@@ -177,7 +177,7 @@ fold, `Enter` or a double click opens the file externally. While the mouse is
 over Resources, these keys act on the pane and `Delete` moves the selection to the
 trash; on leaving, the keyboard goes back to whatever had it.
 
-The preview (`core/ui/FileViewer.qml`) keeps the ratio and shows dimensions,
+The preview (`src/files/FileViewer.qml`) keeps the ratio and shows dimensions,
 format and size. It displays images (animated GIF and WebP, SVG), the first page
 of a PDF and the first 200 lines of a text file of 256 KiB at most; videos,
 sounds and other files only have their icon. Under an image, a checkerboard of
@@ -339,7 +339,7 @@ room for the square by widening the preceding character; at the start of a line,
 the square sits in the inner margin of the editor. The text, the file and the
 history are not changed.
 
-A click opens the shared picker of the shell (`core/ui/ColorPicker.qml`):
+A click opens the shared picker of the shell (`src/ui/ColorPicker.qml`):
 saturation and lightness square, hue, transparency, value to type and eyedropper
 (`hyprpicker`, which keeps the transparency). **Apply** (`Enter`) replaces only
 the value, in its original notation, or in the one typed in the field, as one undo
@@ -607,8 +607,7 @@ Workbench: the bar no longer takes over the display of an operation started here
 
 A few inherited names remain identical for interoperability with Files and Nemo:
 `.dotfiles-partial-*` markers of copies in progress, Proton Drive clipboard type,
-archive mounting by `dotfiles-archive` if present. The `Dotfiles.Workbench` and
-`dotfiles_paths` modules also keep their name to leave the imports unchanged.
+archive mounting by `dotfiles-archive` if present.
 
 ### Data of the former Workbench
 
@@ -644,7 +643,7 @@ A prefix followed by **Tab** expands, at the indentation of the line.
 - The expansion is a distinct undo step: **Ctrl+Z** gives back the typed prefix.
   Like any undo, it puts the cursor back at the start of the selection.
 
-The definitions are in `src/workbench/snippets.json`, reread at each change:
+The definitions are in `src/workbench/editor/snippets.json`, reread at each change:
 `"prefix"` and `"body"` (one line per element), with `${1:default}` and `$1` for
 fields, `$0` for the last one, a same number for a copied field and `\\$` for a
 dollar (written in the JSON). They were taken from the Zed extension on
@@ -797,11 +796,12 @@ column for each kind of file touched.
 
 | Changed | While working | Before closing |
 |---|---|---|
-| `src/core/workbench/` | `test_workbench.py`, `--only` | `test_workbench.py`, full |
-| `src/workbench/` (QML, JS, snippets) | `--only` | full |
-| `src/core/ui/` | `--only` | full; `tests/files` if the Files panel uses it |
-| `src/core/ai/` | `test_ai_*` | `test_ai_*`, `test_context.mjs`, `--only main` |
-| `src/core/files/` | `tests/files` | `tests/files`, `--only picker` |
+| `src/workbench/backend/*.py` | `test_workbench.py`, `--only` | `test_workbench.py`, full |
+| rest of `src/workbench/` (QML, JS, snippets) | `--only` | full |
+| `src/ui/`, `src/platform/` | `--only` | full; `tests/files`; `test_workbench.py` |
+| `src/assistant/` | `test_ai_*` | `test_ai_*`, `test_context.mjs`, `--only main` |
+| `src/files/` | `tests/files` | `tests/files`, `--only picker,resources` |
+| `src/terminal/` | `--only main` | full; `tests/install.sh` |
 | `plugins/`, `install`, `bin/`, `share/` | `tests/install.sh` | `tests/install.sh`, full with the new build |
 | `tests/integration/workbench/` | the scenarios touched | full |
 | Project model, rendering or Overview | | also `--project` |

@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-sys.path.insert(0, str((Path(__file__).resolve().parents[1] / "src/core/ai/assistant_request.py").resolve().parent))
+sys.path.insert(0, str((Path(__file__).resolve().parents[1] / "src/assistant/assistant_request.py").resolve().parent))
 
 import assistant_request as assistant
 from document_sheet import extract, prepare_sheet, workbook_batches

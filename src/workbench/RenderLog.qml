@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../core/ui" as Shared
+import "../ui" as Shared
 
 ScrollView {
     id: root

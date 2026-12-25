@@ -1,5 +1,5 @@
 import QtQuick
-import "../core/ui" as Shared
+import "../ui" as Shared
 
 // Header of a collapsible pane: the shared panel header, whose title folds the pane.
 Shared.PanelHeader {

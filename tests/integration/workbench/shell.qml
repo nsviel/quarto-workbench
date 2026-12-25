@@ -2,7 +2,7 @@
 pragma ComponentBehavior: Bound
 
 // Test shell copied by run.py next to a copy of the configuration: the real window, driven over IPC.
-import "./src/core/ui/ColorNotation.js" as Notation
+import "./src/ui/ColorNotation.js" as Notation
 import QtQuick
 import QtTest
 import Quickshell

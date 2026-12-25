@@ -4,12 +4,14 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
-import "../core/ui" as Shared
-import "../core/ai"
-import "../core/files"
-import "../core/paths"
-import "../modules/files"
+import "../ui" as Shared
+import "../assistant"
+import "../files"
+import "../platform"
 import "Logic.js" as Logic
+import "structure"
+import "editor"
+import "backend"
 
 FloatingWindow {
     id: window
@@ -973,11 +975,11 @@ FloatingWindow {
                         contentItem: RowLayout {
                             id: folder
                             spacing: Shared.Config.compactSpacing
-                            Caption {
+                            Shared.Caption {
                                 text: "\ueaf7"
                                 font.pixelSize: Shared.Config.iconSize
                             }
-                            Caption {
+                            Shared.Caption {
                                 objectName: "folderLabel"
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: 360
@@ -986,7 +988,7 @@ FloatingWindow {
                                 // The folder itself stays readable.
                                 elide: Text.ElideLeft
                             }
-                            Caption {
+                            Shared.Caption {
                                 text: "\ueab4"
                                 color: Shared.Config.textSecondary
                             }
@@ -1008,20 +1010,20 @@ FloatingWindow {
                         contentItem: RowLayout {
                             id: chosen
                             spacing: Shared.Config.compactSpacing
-                            Caption {
+                            Shared.Caption {
                                 objectName: "presentationName"
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: 240
                                 text: window.presentationLabel
                             }
-                            Caption {
+                            Shared.Caption {
                                 text: "\ueab4"
                                 color: Shared.Config.textSecondary
                             }
                         }
                     }
                     // The document, or for a few seconds what the application has to say.
-                    Caption {
+                    Shared.Caption {
                         objectName: "notice"
                         Layout.fillWidth: true
                         // It takes what the folder leaves, a message keeping room to be read.
@@ -1329,7 +1331,7 @@ FloatingWindow {
             height: 24
             color: Shared.Config.surfaceControl
             border.color: Shared.Config.accent
-            Caption {
+            Shared.Caption {
                 id: ghostText
                 anchors.centerIn: parent
             }
@@ -1340,7 +1342,7 @@ FloatingWindow {
             anchors.centerIn: parent
             spacing: 12
 
-            Caption {
+            Shared.Caption {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "No working folder"
                 color: Shared.Config.textSecondary

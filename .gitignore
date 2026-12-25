@@ -1,3 +1,11 @@
+# Python caches
 __pycache__/
-*.pyc
+*.py[cod]
+# Release archives and builds
 dist/
+build/
+# Temporary and editor files
+*.tmp
+*.part
+*.swp
+*~

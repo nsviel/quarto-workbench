@@ -1,0 +1,421 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import "../../ui" as Shared
+
+// One scrolling run of the rows of a StructurePane: all of them, or one presentation of the Overview
+// under its header. The pane keeps the model, the selection, the drag and the rename.
+Item {
+    id: root
+
+    required property var pane
+    property int first: 0           // the first row of the pane shown here
+    property int count: 0
+    property int lifted: 0          // levels of the tree left out on the left
+    property int head: -1           // the row shown as the header, if any
+    property int thumbWidth: 128    // 0: titles alone
+    readonly property var app: pane.app
+    readonly property var headRow: pane.rows[head] ?? null
+    readonly property alias view: list
+    readonly property int headerHeight: head >= 0 ? 30 : 0
+
+    function depthOf(row) {
+        return Math.max(0, (row?.depth ?? 0) - lifted);
+    }
+
+    // The row of the pane at this height of the tree, or -1.
+    function indexAt(y) {
+        if (y < headerHeight)
+            return y >= 0 ? head : -1;
+        const index = list.indexAt(10, y - list.y + list.contentY);
+        return index >= 0 && index < count ? first + index : -1;
+    }
+
+    function itemAt(index) {
+        return index === head ? header : list.itemAtIndex(index - first);
+    }
+
+    function show(index) {
+        if (index >= first && index < first + count)
+            list.positionViewAtIndex(index - first, ListView.Contain);
+    }
+
+    // Kept across a rebuild of the rows.
+    function position() {
+        return list.contentY - list.originY;
+    }
+    function restore(y) {
+        list.forceLayout();
+        list.contentY = list.originY + Math.max(0, Math.min(y, list.contentHeight - list.height));
+    }
+
+    function scrollBy(step) {
+        const before = list.contentY;
+        list.contentY = Math.max(list.originY,
+            Math.min(list.originY + Math.max(0, list.contentHeight - list.height), list.contentY + step));
+        return list.contentY !== before;
+    }
+
+    // The list is not interactive, a drag moves rows: the wheel is applied here.
+    function wheel(event) {
+        if (!pane.scrollColumns(event))
+            scrollBy(-(event.pixelDelta.y || event.angleDelta.y * 0.65));
+    }
+
+    Rectangle {
+        id: header
+        visible: root.head >= 0
+        width: parent.width
+        height: root.headerHeight
+        readonly property bool selected: root.pane.isSelected(root.headRow)
+        readonly property bool target: root.pane.dragging && root.pane.dropIndex === root.head
+        color: selected ? Shared.Config.accentSurface
+            : target ? Shared.Config.buttonHover
+            : root.pane.hoverIndex === root.head ? Shared.Config.surfaceHover : Shared.Config.surfaceHeader
+
+        readonly property bool active: !!root.headRow && root.headRow.root === root.app.presentation
+
+        // The active presentation, whatever is selected in it.
+        Rectangle {
+            objectName: "activeColumn"
+            visible: header.active
+            width: parent.width
+            height: 2
+            color: Shared.Config.accent
+        }
+        Shared.Caption {
+            anchors.left: parent.left
+            anchors.leftMargin: 10
+            anchors.right: total.left
+            anchors.rightMargin: 8
+            height: parent.height
+            text: root.headRow?.heading ?? ""
+            font.bold: true
+            color: header.active ? Shared.Config.accent : Shared.Config.textPrimary
+        }
+        Shared.Caption {
+            id: total
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            height: parent.height
+            text: root.headRow?.slides === null || root.headRow?.slides === undefined ? ""
+                : root.headRow.slides + (root.headRow.slides === 1 ? " slide" : " slides")
+            color: Shared.Config.textMuted
+            font.pixelSize: Shared.Config.popupFontMini
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onPressed: mouse => {
+                list.forceActiveFocus();
+                // Over several documents the header stands for none of them.
+                if (root.headRow.kind === "presentation") {
+                    if (mouse.button === Qt.LeftButton)
+                        root.app.switchPresentation(root.headRow.root);
+                    return;
+                }
+                if (!header.selected || mouse.button === Qt.LeftButton)
+                    root.app.select(root.headRow, "single", root.pane.rows);
+                if (mouse.button === Qt.RightButton)
+                    root.pane.openMenu(this, mouse.x, mouse.y);
+            }
+            onPositionChanged: root.pane.hoverIndex = root.head
+            onExited: root.pane.hoverIndex = -1
+            onWheel: wheel => wheel.accepted = root.pane.scrollColumns(wheel)
+        }
+    }
+
+    ListView {
+        id: list
+        anchors.fill: parent
+        anchors.topMargin: root.headerHeight
+        clip: true
+        model: root.count
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: false
+        reuseItems: false
+        cacheBuffer: 600
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        onMovementEnded: root.app.prioritize()
+        Keys.onPressed: event => root.pane.handleKey(event)
+
+        delegate: Item {
+            id: line
+            required property int index
+            readonly property int at: root.first + index     // in the rows of the pane
+            readonly property var row: root.pane.rows[at] ?? null
+            readonly property int depth: root.depthOf(row)
+            readonly property bool illustrated: root.thumbWidth > 0 && !!row?.slide && row.kind !== "document"
+            readonly property var allImages: illustrated
+                ? root.pane.backend.thumbs[row.doc]?.[row.slide.hash] ?? [] : []
+            // A part shows its own slide.
+            readonly property var images: row?.kind === "part" ? allImages.slice(row.part, row.part + 1)
+                : allImages
+            readonly property bool selected: root.pane.isSelected(row)
+            readonly property bool target: root.pane.dragging && root.pane.dropIndex === at
+            width: list.width
+            height: illustrated ? Math.round(root.thumbWidth * 9 / 16) + 6 : 26
+
+            Rectangle {
+                anchors.fill: parent
+                color: line.selected ? Shared.Config.accentSurface
+                    : line.target && root.pane.dropWhere === "inside" ? Shared.Config.buttonHover
+                    : root.pane.hoverIndex === line.at ? Shared.Config.surfaceHover : "transparent"
+            }
+
+            // Connection lines of the Unix tree command.
+            Repeater {
+                model: Math.max(0, line.depth - 1)
+                delegate: Rectangle {
+                    required property int index
+                    visible: line.row?.guides[index + root.lifted] === true
+                    x: 10 + index * root.pane.indent
+                    width: 1
+                    height: line.height
+                    color: root.pane.guide
+                }
+            }
+            Rectangle {
+                visible: line.depth > 0
+                x: 10 + (line.depth - 1) * root.pane.indent
+                width: 1
+                height: line.row?.last ? line.height / 2 : line.height
+                color: root.pane.guide
+            }
+            Rectangle {
+                visible: line.depth > 0
+                x: 10 + (line.depth - 1) * root.pane.indent
+                y: Math.round(line.height / 2)
+                width: root.pane.indent - 8
+                height: 1
+                color: root.pane.guide
+            }
+
+            Shared.Caption {
+                id: fold
+                x: 4 + line.depth * root.pane.indent
+                width: 14
+                height: parent.height
+                text: line.row?.expandable ? (line.row.open ? "▼" : "▶") : ""
+                color: Shared.Config.textMuted
+                font.pixelSize: Shared.Config.popupFontMini
+                horizontalAlignment: Text.AlignHCenter
+            }
+
+            Shared.Caption {
+                id: name
+                visible: root.pane.renamingIndex !== line.at
+                anchors.left: fold.right
+                anchors.leftMargin: 3
+                height: parent.height
+                width: Math.max(0, Math.min(implicitWidth,
+                    line.width - x - (line.illustrated ? root.thumbWidth + 34 : 8)))
+                text: line.row?.title ?? ""
+                color: ["block", "cover"].includes(line.row?.kind) ? Shared.Config.structureBlock
+                    : line.row?.untitled || line.row?.kind === "part" ? Shared.Config.textSecondary : Shared.Config.textPrimary
+                font.bold: ["course", "document", "block", "cover", "section"].includes(line.row?.kind)
+                font.italic: line.row?.untitled === true || line.row?.kind === "title"
+                    || line.row?.node?.hidden === true
+            }
+
+            // The line joining a title to its thumbnail.
+            Rectangle {
+                visible: line.illustrated
+                anchors.left: name.right
+                anchors.leftMargin: 8
+                anchors.right: preview.left
+                anchors.rightMargin: 4
+                y: Math.round(line.height / 2)
+                height: 1
+                color: line.selected ? Shared.Config.accent : root.pane.guide
+            }
+
+            Rectangle {
+                id: preview
+                visible: line.illustrated
+                anchors.right: parent.right
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: root.thumbWidth
+                height: Math.round(width * 9 / 16)
+                color: Shared.Config.surfaceRaised
+                border.width: line.selected ? 2 : 1
+                border.color: line.selected ? Shared.Config.accent : Shared.Config.border
+                opacity: line.row?.node?.hidden ? 0.4 : 1
+
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: parent.border.width
+                    source: line.images.length ? "file://" + line.images[0] : ""
+                    asynchronous: true
+                    fillMode: Image.PreserveAspectFit
+                    sourceSize.width: 480
+                }
+                Shared.Caption {
+                    anchors.centerIn: parent
+                    visible: !line.images.length
+                    text: "…"
+                    color: Shared.Config.textMuted
+                }
+                Rectangle {
+                    visible: line.images.length > 1
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    width: count.implicitWidth + 6
+                    height: count.implicitHeight
+                    color: Shared.Config.surface
+                    Shared.Caption {
+                        id: count
+                        x: 3
+                        text: "×" + line.images.length
+                        font.pixelSize: Shared.Config.popupFontMini
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: line.target && root.pane.dropWhere !== "inside"
+                x: 4 + line.depth * root.pane.indent
+                width: parent.width - x - 8
+                y: root.pane.dropWhere === "before" ? 0 : parent.height - height
+                height: 2
+                color: Shared.Config.accent
+            }
+
+        }
+    }
+
+    MouseArea {
+        id: mouseArea
+        anchors.fill: list
+        anchors.rightMargin: 10
+        hoverEnabled: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        preventStealing: true
+        property point origin: Qt.point(0, 0)
+        property var pressedRow: null
+        property bool deferred: false
+        property bool onName: false
+
+        function indexAt(y) {
+            return root.indexAt(y + list.y);
+        }
+
+        function rowAt(y) {
+            return root.pane.rows[indexAt(y)] ?? null;
+        }
+
+        function onFold(row, x) {
+            const left = 4 + root.depthOf(row) * root.pane.indent;
+            return row.expandable && x >= left - 4 && x <= left + 18;
+        }
+
+        function overName(row, x) {
+            const left = 4 + root.depthOf(row) * root.pane.indent + 17;
+            metrics.font.bold = ["block", "section"].includes(row.kind);
+            return root.pane.renamable(row) && x >= left && x <= left + metrics.advanceWidth(row.title);
+        }
+
+        FontMetrics {
+            id: metrics
+            font.family: Shared.Config.fontFamily
+            font.pixelSize: Shared.Config.popupFontSecondary
+        }
+
+        onPressed: mouse => {
+            list.forceActiveFocus();
+            origin = Qt.point(mouse.x, mouse.y);
+            deferred = false;
+            onName = false;
+            const row = rowAt(mouse.y);
+            pressedRow = row;
+            if (!row || row.kind === "course")
+                return;
+            const selected = root.pane.isSelected(row);
+            if (mouse.button === Qt.RightButton) {
+                if (!selected)
+                    root.app.select(row, "single", root.pane.rows);
+                root.pane.openMenu(mouseArea, mouse.x, mouse.y);
+            } else if (onFold(row, mouse.x)) {
+                root.app.toggle(row);
+                pressedRow = null;
+            } else if (mouse.modifiers & Qt.ControlModifier) {
+                root.app.select(row, "toggle", root.pane.rows);
+            } else if (mouse.modifiers & Qt.ShiftModifier) {
+                root.app.select(row, "range", root.pane.rows);
+            } else if (selected) {
+                // Pressing inside a selection may start dragging all of it.
+                deferred = true;
+                // A click on the name of the only selected row renames it.
+                onName = root.app.selection.length === 1 && overName(row, mouse.x);
+            } else {
+                root.app.select(row, "single", root.pane.rows);
+            }
+        }
+        onPositionChanged: mouse => {
+            root.pane.hoverIndex = indexAt(mouse.y);
+            if (!(pressedButtons & Qt.LeftButton) || !pressedRow)
+                return;
+            if (!root.pane.dragging) {
+                if (Math.abs(mouse.x - origin.x) + Math.abs(mouse.y - origin.y) < 10
+                        || ["course", "document", "cover", "title"].includes(pressedRow.kind)
+                        || !root.pane.isSelected(pressedRow))
+                    return;
+                root.pane.startDrag(pressedRow);
+            }
+            root.pane.dragTo(mapToItem(root.pane, mouse.x, mouse.y));
+        }
+        onReleased: mouse => {
+            if (root.pane.dragging)
+                root.pane.drop(mouse.modifiers & Qt.ControlModifier);
+            else if (deferred && pressedRow) {
+                root.app.select(pressedRow, "single", root.pane.rows);
+                if (onName)
+                    root.pane.editName();
+            }
+            pressedRow = null;
+        }
+        onCanceled: root.pane.cancelDrag()
+        onExited: root.pane.hoverIndex = -1
+        onWheel: wheel => root.wheel(wheel)
+        onDoubleClicked: mouse => {
+            const row = rowAt(mouse.y);
+            if (mouse.button !== Qt.LeftButton || !row || onFold(row, mouse.x) || overName(row, mouse.x))
+                return;
+            // A slide is opened by its arrow: a double click on it goes to its source, as on any slide.
+            if (row.expandable && row.kind !== "slide")
+                root.app.toggle(row);
+            else
+                root.app.focusEditor();
+        }
+    }
+
+    // Over the area of the list, which would otherwise take its clicks.
+    Shared.NameField {
+        id: nameField
+        objectName: "rowName"
+        readonly property var row: root.pane.rows[root.pane.renamingIndex] ?? null
+        readonly property int local: root.pane.renamingIndex - root.first
+        readonly property Item line: local >= 0 && local < root.count && list.contentHeight > 0
+            ? list.itemAtIndex(local) : null
+        visible: line !== null
+        x: 4 + root.depthOf(row) * root.pane.indent + 17 - leftPadding
+        y: line ? list.y + line.y - list.contentY + (line.height - height) / 2 : 0
+        width: list.width - x - (row?.slide ? root.thumbWidth + 20 : 8)
+        subject: line && root.pane.renaming ? root.app.nameSubject(root.pane.renaming.doc, root.pane.renaming.id) : null
+        onRenamed: (subject, value) => root.app.renameNode(subject, value)
+        onEditedChanged: if (!edited) root.pane.renaming = null
+        onDone: list.forceActiveFocus()
+
+        Connections {
+            target: root.pane
+            function onNameRequested() {
+                if (nameField.line)
+                    Qt.callLater(() => nameField.forceActiveFocus());
+            }
+        }
+    }
+}

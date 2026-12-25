@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import "../core/ui" as Shared
+import "../ui" as Shared
 
 // One line of text asked over the window.
 Rectangle {
@@ -43,7 +43,7 @@ Rectangle {
             x: 12
             y: 12
             width: parent.width - 24
-            Caption { id: heading }
+            Shared.Caption { id: heading }
             Shared.ThemeField {
                 id: field
                 Layout.fillWidth: true

@@ -1,5 +1,5 @@
 import QtQuick
-import "../core/ui" as Shared
+import "../ui" as Shared
 
 // Two panes stacked in a column, each folding to its header, either taking the whole column for a
 // while. The panes are only placed here: none of them is ever created again.

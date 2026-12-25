@@ -22,7 +22,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE.parents[1]
-HELPER = CONFIG / "src/core/files/files.py"
+HELPER = CONFIG / "src/files/files.py"
 spec = importlib.util.spec_from_file_location("files", HELPER)
 files = importlib.util.module_from_spec(spec)
 sys.dont_write_bytecode = True

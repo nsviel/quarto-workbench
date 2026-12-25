@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
-import "src/core/files"
+import "src/files"
 
 // Harness of robustness.py: providers and navigation without any window.
 ShellRoot {

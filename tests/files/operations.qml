@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
-import "src/core/files"
+import "src/files"
 
 // Harness of test_operations.py: the job layer across reloads and restarts, without a window.
 ShellRoot {

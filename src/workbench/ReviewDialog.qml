@@ -3,7 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "../core/ui" as Shared
+import "../ui" as Shared
 import "Logic.js" as Logic
 
 // Line by line review of a proposed replacement.
@@ -48,7 +48,7 @@ Rectangle {
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 12
-            Caption {
+            Shared.Caption {
                 Layout.fillWidth: true
                 text: "Proposed changes · " + (root.proposal?.title ?? "")
                 font.bold: true

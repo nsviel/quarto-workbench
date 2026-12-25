@@ -80,7 +80,7 @@ probe_plugins() {
     cat > "$directory/shell.qml" <<'QML'
 import QtQuick
 import Quickshell
-import Dotfiles.Workbench
+import QuartoWorkbench
 import QMLTermWidget 2.0
 
 ShellRoot {

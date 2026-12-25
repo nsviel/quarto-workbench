@@ -4,8 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import "./src/core/files"
-import "./src/modules/files"
+import "./src/files"
 
 ShellRoot {
     id: shell
