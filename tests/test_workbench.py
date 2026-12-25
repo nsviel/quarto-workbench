@@ -292,7 +292,7 @@ class Editing(unittest.TestCase):
         grouped = qmd.parse(text)
         self.assertEqual(shape(grouped.root), {"document": ["T", {"Pair": ["A", "B"]}, "C"]})
         renamed, _ = qmd.rename(grouped, selection[0], "Couple")
-        self.assertIn("<!-- BLOC: Couple -->", renamed)
+        self.assertIn("<!-- BLOC -->\n<!-- title: Couple -->\n", renamed)
         flat, _ = qmd.ungroup(qmd.parse(renamed), selection[0])
         self.assertNotIn("BLOC", flat)
         self.assert_same_slides(document.text, flat)
@@ -845,45 +845,94 @@ text without heading
 """
 
 
-class Descriptions(unittest.TestCase):
-    def node(self, document, name):
-        return document.nodes()[block(document, name)]
+CANONICAL = """---
+format: revealjs
+---
 
-    def described(self, name, text):
-        document = qmd.parse(DESCRIBED)
-        written = qmd.describe(document, block(document, name), text)[0]
-        return qmd.parse(written)
+<!-- BLOC -->
+<!-- title: Introduction -->
+<!-- description: Introduce the objectives. -->
 
-    def test_written_after_the_opening_comment_and_removed_to_the_byte(self):
+<!-- title: First -->
+## One
+
+x
+
+<!-- /BLOC -->
+
+<!-- BLOC -->
+
+text without heading
+
+<!-- /BLOC -->
+"""
+
+
+class Blocks(unittest.TestCase):
+    def blocks(self, text):
+        return [node for node in qmd.parse(text).root.walk() if node.kind == "block"]
+
+    def read(self, text):
+        return [(node.title, node.description) for node in self.blocks(text)]
+
+    def test_metadata_is_told_from_slide_titles_by_its_place(self):
+        self.assertEqual(self.read(CANONICAL), [("Introduction", "Introduce the objectives."), ("", "")])
+        self.assertEqual([slide.name for slide in qmd.parse(CANONICAL).slides()], ["First", ""])
+        # Named in the marker, as before: the title comment under it is the slide's.
+        older = "<!-- BLOC: Old -->\n<!-- title: Slide -->\n## One\n\n<!-- /BLOC -->\n"
+        self.assertEqual(self.read(older), [("Old", "")])
+        self.assertEqual(qmd.parse(older).slides()[0].name, "Slide")
+
+    def test_renaming_changes_the_title_alone_and_both_fields_are_optional(self):
+        renamed = qmd.rename(qmd.parse(CANONICAL), "b1", "Opening")[0]
+        self.assertEqual(renamed, CANONICAL.replace("title: Introduction", "title: Opening"))
+        untitled = qmd.rename(qmd.parse(CANONICAL), "b1", "")[0]
+        self.assertEqual(untitled, CANONICAL.replace("<!-- title: Introduction -->\n", ""))
+        self.assertEqual(qmd.rename(qmd.parse(untitled), "b1", "Introduction")[0], CANONICAL)
         for text in ("short", "why\n\n## not a slide\nthen --> what", "  indented\nsecond"):
-            for name in ("A", "B"):
-                document = self.described(name, text)
-                node = self.node(document, name)
-                self.assertEqual(node.description, text)
-                self.assertTrue(document.lines[node.start + 1].startswith("<!-- description:"))
-                self.assertEqual(len(document.slides()), 2)
-                for found in document.slides():
-                    self.assertNotIn("description", document.source(found.start, found.end))
-                self.assertEqual(qmd.describe(document, node.id, "")[0], DESCRIBED)
+            written = qmd.describe(qmd.parse(CANONICAL), "b2", text)[0]
+            self.assertEqual(self.read(written)[1], ("", text))
+            self.assertEqual(qmd.describe(qmd.parse(written), "b2", "")[0], CANONICAL)
 
-    def test_a_comment_elsewhere_is_no_description(self):
-        document = qmd.parse(DESCRIBED.replace("x\n", "x\n\n<!-- description: not one -->\n"))
-        self.assertEqual([self.node(document, "A").description, self.node(document, "B").description], ["", ""])
+    def test_an_older_block_is_rewritten_only_when_edited(self):
+        older = ("---\nformat: revealjs\n---\n\n<!-- BLOCK: A -->\n<!-- title: Slide -->\n## One\n\n"
+                 "<!-- /BLOCK -->\n\n<!-- BLOC: B -->\n## Two\n\n<!-- /BLOC -->\n")
+        document = qmd.parse(older)
+        moved = qmd.move(document, ["b2"], "b1", "before")[0]
+        self.assertIn("<!-- BLOCK: A -->", moved)
+        self.assertIn("<!-- BLOC: B -->", qmd.toggle_hidden(document, ["b2"])[0])
+        renamed = qmd.rename(document, "b1", "New")[0]
+        self.assertEqual(renamed, older.replace("<!-- BLOCK: A -->\n", "<!-- BLOCK -->\n<!-- title: New -->\n\n"))
+        self.assertEqual(qmd.parse(renamed).slides()[0].name, "Slide")
+        described = qmd.describe(document, "b2", "aim")[0]
+        self.assertEqual(described, older.replace(
+            "<!-- BLOC: B -->\n", "<!-- BLOC -->\n<!-- title: B -->\n<!-- description: aim -->\n"))
 
-    def test_it_goes_with_its_block(self):
-        document = self.described("A", "aim\nand example")
-        first = self.node(document, "A")
-        hidden = qmd.parse(qmd.toggle_hidden(document, [first.id])[0])
-        self.assertEqual(self.node(hidden, "A").description, "aim\nand example")
-        moved = qmd.parse(qmd.move(document, [block(document, "B")], first.id, "before")[0])
-        self.assertEqual(self.node(moved, "A").description, "aim\nand example")
-        copied = qmd.parse(qmd.duplicate(document, [first.id])[0])
-        self.assertEqual([node.description for node in copied.root.children], ["aim\nand example"] * 2 + [""])
+    def test_metadata_goes_with_its_block(self):
+        document = qmd.parse(CANONICAL)
+        wanted = ("Introduction", "Introduce the objectives.")
+        hidden = qmd.toggle_hidden(document, ["b1"])[0]
+        self.assertEqual(self.read(hidden)[0], wanted)
+        self.assertEqual(self.read(qmd.move(document, ["b2"], "b1", "before")[0]), [("", ""), wanted])
+        self.assertEqual(self.read(qmd.duplicate(document, ["b1"])[0]), [wanted, wanted, ("", "")])
         other = qmd.parse("---\nformat: revealjs\n---\n\n## Other\n")
-        source, destination, _ = qmd.transfer(document, [first.id], other, "doc", "after")
-        self.assertNotIn("description", source)
-        self.assertEqual(self.node(qmd.parse(destination), "A").description, "aim\nand example")
-        self.assertNotIn("description", qmd.ungroup(document, first.id)[0])
+        source, destination, _ = qmd.transfer(document, ["b1"], other, "doc", "after")
+        self.assertEqual((self.read(source), self.read(destination)), ([("", "")], [wanted]))
+        ungrouped = qmd.ungroup(document, "b1")[0]
+        self.assertNotIn("Introduc", ungrouped)
+        self.assertEqual(qmd.parse(ungrouped).slides()[0].name, "First")
+
+    def test_new_blocks_and_names_beside_a_marker(self):
+        plain = qmd.parse("---\nformat: revealjs\n---\n\n## Zero\n\n<!-- title: Kept -->\n## One\n")
+        grouped = qmd.group(plain, [plain.slides()[1].id], "Named")[0]
+        self.assertIn("<!-- BLOC -->\n<!-- title: Named -->\n\n<!-- title: Kept -->\n", grouped)
+        self.assertEqual(self.read(grouped), [("Named", "")])
+        # A slide without heading, right under a bare marker, is named without naming the block.
+        bare = qmd.parse("---\nformat: revealjs\n---\n\n## Zero\n\n<!-- BLOC -->\ntext\n<!-- /BLOC -->\n")
+        if not bare.problem:
+            named = qmd.rename(bare, bare.slides()[1].id, "Mine")[0]
+            self.assertEqual(self.read(named), [("", "")])
+            self.assertEqual(qmd.parse(named).slides()[1].name, "Mine")
 
     def test_the_project_is_called_as_its_configuration_says(self):
         with tempfile.TemporaryDirectory() as folder:

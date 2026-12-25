@@ -677,12 +677,12 @@ FloatingWindow {
         const node = backend.trees[path] ? Logic.find(backend.trees[path].tree, id) : null;
         if (node?.kind !== "block")
             return;
-        const title = node.title;
+        const held = Logic.mark(node);
         const before = node.description;
         prompt.write("Description of " + Logic.label(node), before, value => {
             const now = backend.trees[path] ? Logic.find(backend.trees[path].tree, id) : null;
             // Ids are positions: the block may no longer be the one that was being described.
-            if (now?.kind !== "block" || now.title !== title || now.description !== before)
+            if (now?.kind !== "block" || Logic.mark(now) !== held || now.description !== before)
                 notify("Not described: the document changed meanwhile.", true);
             else if (value !== before)
                 operate("describe", {doc: path, ids: [id], target: id, value});

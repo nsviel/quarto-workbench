@@ -200,31 +200,12 @@ above counts those shown and their slides. This is apart from the active one,
 which may be left out (no key then acts on it), is remembered for each project,
 and writes nothing in any file. A new presentation is shown.
 
-#### Block descriptions
+#### Block titles and descriptions
 
-A description is the comment on the line **right after** the opening marker of a
-block:
-
-```markdown
-<!-- BLOC: Intro -->
-<!-- description: Set the goals. -->
-
-## …
-```
-
-```markdown
-<!-- BLOC: Intro -->
-<!-- description:
-Set the goals.
-Then two examples.
--->
-```
-
-Being a comment, it is not rendered. It moves, copies, hides, transfers and
-undoes with its block; **Remove block markers** removes it with them. A block
-without one is as before, and writing then emptying a description gives back the
-file to the byte. `<!--` and `-->` typed in it are written `<!~~` and `~~>`. A
-comment anywhere else is not a description. The assistant receives the
+A description, as a title, is metadata of its [block](#blocks), read and written
+right after the opening marker. It moves, copies, hides, transfers and undoes
+with the block; **Remove block markers** removes both with them. `<!--` and `-->`
+typed in one are written `<!~~` and `~~>`. The assistant receives the
 descriptions of the blocks around what it is asked about.
 
 #### Indicators
@@ -614,15 +595,30 @@ The tree presents the opening slide (the title slide of the YAML, else the first
 slide) as a **Cover** block. Nothing is written in the file; if another slide
 comes first, it becomes the cover.
 
-A block is a pair of comments, invisible in the render and readable in Zed:
+### Blocks
+
+A block is a pair of comments, invisible in the render and readable in Zed. Its
+title and description are comments of their own on the lines **right after** the
+opening one, each optional:
 
 ```markdown
-<!-- BLOC: Introduction -->
+<!-- BLOC -->
+<!-- title: Introduction -->
+<!-- description: Introduce the learning objectives. -->
 
 ## First slide
 
 <!-- /BLOC -->
 ```
+
+A description may span several lines, the closing `-->` ending its last one or a
+line of its own. The first line that is neither, a blank one included, ends the
+metadata: a title comment further down is that of a slide. A block is told by
+where it is and what it holds, never by its title.
+
+The older `<!-- BLOC: Introduction -->` is still read; a title comment under it
+is then the slide's. Existing files are not rewritten: such a block takes the
+form above when it is renamed or described.
 
 Blocks nest and are optional (`BLOCK` is read too). Q2 adds an empty slide for any
 comment placed before the first heading: the application refuses to group or move
@@ -946,8 +942,7 @@ fields, `$0` for the last one, a same number for a copied field and `\\$` for a
 dollar (written in the JSON). They were taken from the Zed extension on
 24 December 2026 and now evolve on their own.
 
-`BLOC` inserts `<!-- BLOC -->`, without a name: Workbench only recognises a block
-in the form `<!-- BLOC: name -->`.
+`BLOC` inserts `<!-- BLOC -->`, the opening of an untitled [block](#blocks).
 
 ## Source highlighting
 

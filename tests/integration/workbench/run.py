@@ -1278,7 +1278,7 @@ def selection_scenario(session):
     # Past the slide: the block is wider than what is shown, and typing just done is kept.
     session.call("select", "Alpha", "single")
     session.call("operate", "group", json.dumps({"value": "Part"}))
-    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Part"), "grouped")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC -->\n<!-- title: Part"), "grouped")
     session.call("select", "Alpha", "single")
     session.wait(lambda s: s["editor"].startswith("## Alpha"), "slide in the block")
     session.call("focusEditor")
@@ -1286,7 +1286,7 @@ def selection_scenario(session):
     for level in ["typed", "first **bold text** here typed", slide + " typed"]:
         press(RIGHT, level)
     session.call("keyWith", RIGHT, ALT | SHIFT)
-    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Part"), "block shown")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC -->\n<!-- title: Part"), "block shown")
     block = state()["text"].rstrip("\n")
     assert selected() == block and slide + " typed" in session.first.read_text(), (selected(), block)
     assert state()["block"] and state()["start"] == state()["end"], state()
@@ -1427,7 +1427,7 @@ def margin_scenario(session, shots=None):
     session.call("focusEditor")
     session.call("select", "Alpha", "single")
     session.call("operate", "group", json.dumps({"value": "Part"}))
-    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Part"), "block shown")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC -->\n<!-- title: Part"), "block shown")
     session.wait(lambda s: "slide" in guides(), "bracket of the slide")
     assert "block · Part" not in guides(), guides()
     session.stable(lambda: session.call("structures"))
@@ -4071,7 +4071,9 @@ def modes_scenario(session):
     session.call("describe", "CM/CM1/index.qmd", "Intro")
     session.until(lambda: session.call("writeDescription", "Aim: the words.\nThen an example.").strip() == "true",
                   "dialog", 10)
-    written = "<!-- BLOC: Intro -->\n<!-- description:\nAim: the words.\nThen an example.\n-->\n"
+    # A block named in its marker is written in the present form once edited.
+    written = ("<!-- BLOC -->\n<!-- title: Intro -->\n<!-- description:\nAim: the words.\nThen an example."
+               "\n-->\n")
     session.wait(lambda s: written in session.first.read_text(), "description written")
     described = session.first.read_text()
     assert described == original[session.first].replace("<!-- BLOC: Intro -->\n", written), described
@@ -4087,7 +4089,7 @@ def modes_scenario(session):
 
     # It goes with its block: hidden, moved, across presentations.
     session.call("pressRow", "CM/CM1/index.qmd", "Intro", "false")
-    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro -->"), "block selected")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC -->"), "block selected")
     session.call("operate", "hide", "{}")
     session.wait(lambda s: session.first.read_text().count("<!--\n") >= 2, "hidden")
     assert written in session.first.read_text(), session.first.read_text()
@@ -4095,16 +4097,27 @@ def modes_scenario(session):
     session.wait(lambda s: session.first.read_text() == described, "shown again")
     session.call("shift", "1")
     session.wait(lambda s: session.first.read_text().index("BLOC: Second")
-                 < session.first.read_text().index("BLOC: Intro"), "moved down")
+                 < session.first.read_text().index("title: Intro"), "moved down")
     assert written in session.first.read_text(), session.first.read_text()
     session.call("undo", "false")
     session.wait(lambda s: session.first.read_text() == described, "moved back")
     session.call("pointerDrag", "CM/CM1/index.qmd", "Intro", "CM/CM2/index.qmd", "CM/CM2/index.qmd", "0.5")
-    session.wait(lambda s: written in session.second.read_text() and "BLOC: Intro" not in session.first.read_text(),
+    session.wait(lambda s: written in session.second.read_text() and "title: Intro" not in session.first.read_text(),
                  "block and description in the other presentation")
     session.call("undo", "false")
     session.wait(lambda s: session.first.read_text() == described
                  and session.second.read_text() == original[session.second], "transfer undone")
+    # Renamed, only its title changes, and it stays open: it is not told by its title.
+    session.call("foldRow", "CM1", "Intro")
+    until(lambda v: "Alpha" in [row["title"] for row in v["views"][0]["rows"]], "block opened")
+    session.call("operate", "rename", json.dumps({"doc": str(session.first), "target": "b1", "ids": ["b1"],
+                                                 "value": "Opening"}))
+    session.wait(lambda s: session.first.read_text() == described.replace("title: Intro", "title: Opening"),
+                 "title alone renamed")
+    until(lambda v: [row["title"] for row in v["views"][0]["rows"]][1:3] == ["Opening", "Alpha"], "still open")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == described, "rename undone")
+    session.call("openAll", "false")
     session.call("undo", "false")
     unchanged("all undone")
 

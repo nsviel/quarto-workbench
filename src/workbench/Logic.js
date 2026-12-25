@@ -92,7 +92,8 @@ function flatten(course, documents, trees, expanded) {
             const seen = {};
             children.forEach((node, position) => {
                 const lastChild = position === children.length - 1;
-                const name = node.kind + ":" + node.title;
+                // A block is not told by its title, which may change or be missing: by what it opens on.
+                const name = node.kind + ":" + (node.kind === "block" ? slidesOf(node)[0]?.title ?? "" : node.title);
                 seen[name] = (seen[name] || 0) + 1;
                 const key = parentKey + "/" + name + "#" + seen[name];
                 // A level-1 heading is shown once: its title slide is the section row itself.
@@ -398,7 +399,7 @@ function diff(before, after) {
 // What tells a node from the others whatever its id becomes: ids are positions.
 function mark(node) {
     return node.kind === "slide" ? "slide:" + node.hash
-        : node.kind + ":" + node.title + "[" + node.children.map(mark).join(",") + "]";
+        : node.kind + ":" + (node.kind === "block" ? "" : node.title) + "[" + node.children.map(mark).join(",") + "]";
 }
 
 // The ids and kinds in order: unchanged, every id still names the node it named.

@@ -28,9 +28,12 @@ ANSWER = re.compile(r"^\s*:{3,}\s*(?:\{[^}]*(?<![\w-])\.answer(?![\w-])|answer(?
 LIST_ITEM = re.compile(r"^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+")
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
-BLOCK_OPEN = re.compile(r"^[ \t]*<!--[ \t]*(BLOC|BLOCK)[ \t]*:[ \t]*(.*?)[ \t]*-->[ \t]*$")
+# A bare marker; with a name after a colon, the older form, still read.
+BLOCK_OPEN = re.compile(r"^[ \t]*<!--[ \t]*(BLOC|BLOCK)[ \t]*(?::[ \t]*(.*?))?[ \t]*-->[ \t]*$")
 BLOCK_CLOSE = re.compile(r"^[ \t]*<!--[ \t]*/[ \t]*(?:BLOC|BLOCK)[ \t]*-->[ \t]*$")
-# The comment on the line right after the opening marker of a block: what the block is for.
+# The metadata of a block: the comments on the lines right after its opening marker, up to the first
+# other line. Further down, or after a blank line, a title comment is that of a slide.
+BLOCK_TITLE = re.compile(r"^[ \t]*<!--[ \t]*title[ \t]*:((?:(?!-->).)*)-->[ \t]*$")
 DESCRIPTION = re.compile(r"^[ \t]*<!--[ \t]*description[ \t]*:")
 # Editorial title of a slide, shown by the structure instead of its heading. Inside a
 # commented-out slide its delimiters are escaped.
@@ -64,7 +67,9 @@ class Node:
     name_line: int | None = None    # line of its comment
     id: str = ""
     description: str = ""           # of a block
-    described: int = 0              # lines of its comment, right after the opening one
+    legacy: bool = False            # a block named in its opening marker
+    head_end: int = 0               # line after the marker and metadata of a block
+    fields: dict = field(default_factory=dict)   # "title", "description" -> (first line, end)
     children: list = field(default_factory=list)
 
     def walk(self):
@@ -230,14 +235,35 @@ def description_of(lines, index):
     inner[-1] = inner[-1].rstrip()[:-3].rstrip()
     inner[0] = DESCRIPTION.sub("", inner[0]).strip()
     text = "\n".join(inner).strip("\n")
+    return close, unescaped(text)
+
+
+def unescaped(text):
     for plain, escaped in ESCAPES:
         text = text.replace(escaped, plain)
-    return close, text
+    return text
+
+
+def block_metadata(lines, marker, named):
+    """({"title" or "description": (first line, end, text)}, line after them) of the block opened at
+    `marker`. The older form, `named` in its marker, takes no title comment: it is a slide's."""
+    found, index = {}, marker + 1
+    while index < len(lines):
+        title = not named and "title" not in found and BLOCK_TITLE.match(lines[index].rstrip("\r\n"))
+        if title:
+            found["title"] = (index, index + 1, unescaped(title[1].strip()))
+            index += 1
+            continue
+        described = "description" not in found and description_of(lines, index)
+        if not described:
+            break
+        found["description"] = (index, described[0] + 1, described[1])
+        index = described[0] + 1
+    return found, index
 
 
 def classify(lines, body, slide_level=2, spans=None, unclosed=None):
-    """Return (kind, data) per body line: blank, comment, open, description, close, heading, rule
-    or text.
+    """Return (kind, data) per body line: blank, comment, open, meta, close, heading, rule or text.
 
     `spans` receives (kind, first line, last line) of every code fence, div, formula and comment;
     `unclosed` the kind and first line of what nothing closes.
@@ -248,15 +274,15 @@ def classify(lines, body, slide_level=2, spans=None, unclosed=None):
     fence, fence_indent = "", 3
     comment = False
     depth = 0
-    hidden_until = -1
+    hidden_until = meta_until = -1
     for index in range(body, len(lines)):
         line = lines[index].rstrip("\r\n")
+        if index < meta_until:
+            # Its own kind: no slide may take it along as a comment written above it.
+            result.append(("meta", None))
+            continue
         if index <= hidden_until:
-            before = result[-1][0] if result else ""
-            if before == "open":
-                result.append(("description", description_of(lines, index)[1]))
-            else:
-                result.append(("description" if before == "description" else "hiddenbody", None))
+            result.append(("hiddenbody", None))
             continue
         if fence:
             found = FENCE_END.match(line)
@@ -309,10 +335,7 @@ def classify(lines, body, slide_level=2, spans=None, unclosed=None):
             found = BLOCK_OPEN.match(line)
             if found:
                 result.append(("open", (found[1], found[2])))
-                described = description_of(lines, index + 1)
-                if described:
-                    # Its own kind: no slide may take it along as a comment written above it.
-                    hidden_until = described[0]
+                meta_until = block_metadata(lines, index, found[2] is not None)[1]
                 continue
             if BLOCK_CLOSE.match(line):
                 result.append(("close", None))
@@ -447,7 +470,7 @@ def parse(text, slide_level=None, default_level=2):
             start = index
             while start > body and kinds[start - 1][0] == "comment":
                 start -= 1
-            if start > body and kinds[start - 1][0] not in ("blank", "description"):
+            if start > body and kinds[start - 1][0] not in ("blank", "meta", "open"):
                 start = index
             first = next(i for i in range(index + 1, data) if lines[i].strip())
             inner = lines[first].rstrip("\r\n")
@@ -462,7 +485,7 @@ def parse(text, slide_level=None, default_level=2):
             start = index
             while start > body and kinds[start - 1][0] == "comment":
                 start -= 1
-            if start > body and kinds[start - 1][0] not in ("blank", "description"):
+            if start > body and kinds[start - 1][0] not in ("blank", "meta", "open"):
                 start = index
             marker = "rule" if kind == "rule" else "heading"
             boundaries.append((start, "slide", (marker, data, index)))
@@ -485,12 +508,11 @@ def parse(text, slide_level=None, default_level=2):
         if kind == "open":
             while stack[-1].kind == "section":
                 stack.pop().end = start
-            node = Node("block", start, title=data[1], keyword=data[0])
-            if start + 1 < len(lines) and kinds[start + 1][0] == "description":
-                node.description = kinds[start + 1][1]
-                while start + 1 + node.described < len(lines) \
-                        and kinds[start + 1 + node.described][0] == "description":
-                    node.described += 1
+            found, head_end = block_metadata(lines, start, data[1] is not None)
+            node = Node("block", start, keyword=data[0], legacy=data[1] is not None, head_end=head_end,
+                        title=data[1] if data[1] is not None else found.get("title", (0, 0, ""))[2],
+                        description=found.get("description", (0, 0, ""))[2],
+                        fields={name: span[:2] for name, span in found.items()})
             stack[-1].children.append(node)
             stack.append(node)
         elif kind == "close":
@@ -923,9 +945,11 @@ def group(document, ids, name):
         raise EditError("A block can only group neighbouring items of the same level.")
     newline = newline_of(document.text)
     keyword = keyword_of(document)
+    title = valid_name(name) if name.split() else ""
+    heading = comment_of("title", title, newline)
     start, end = nodes[0].start, nodes[-1].end
     inner = padded(document.source(start, end), newline)
-    block = f"<!-- {keyword}: {valid_name(name)} -->{newline}{newline}{inner}<!-- /{keyword} -->{newline}{newline}"
+    block = f"<!-- {keyword} -->{newline}{''.join(heading)}{newline}{inner}<!-- /{keyword} -->{newline}{newline}"
     lines = document.lines[:start] + document.lines[end:]
     text = restore_ending(document.text, splice(lines, start, [block], newline))
     check(document, text)
@@ -940,46 +964,79 @@ def block_node(document, identifier):
     return node
 
 
+def comment_of(name, text, newline):
+    """The lines of a metadata comment of a block, none for an empty text."""
+    for plain, escaped in ESCAPES:
+        text = text.replace(plain, escaped)
+    if "\n" in text:
+        lines = [f"<!-- {name}:"] + text.split("\n") + ["-->"]
+    else:
+        lines = [f"<!-- {name}: {text.strip()} -->"] if text.strip() else []
+    return [line + newline for line in lines]
+
+
+def edit_block(document, node, name, value):
+    """Set one metadata field of a block, an empty value removing it. Only its lines change; a block
+    named in its marker is first written in the present form."""
+    newline = newline_of(document.text)
+    parts = [(field, document.lines[first:end]) for field, (first, end)
+             in sorted(node.fields.items(), key=lambda item: item[1])]
+    marker = padded_line(document.lines[node.start], newline)
+    if node.legacy:
+        marker = f"<!-- {node.keyword} -->{newline}"
+        parts.insert(0, ("title", comment_of("title", node.title, newline)))
+    written = comment_of(name, value, newline)
+    at = next((index for index, (field, _) in enumerate(parts) if field == name), None)
+    if at is not None:
+        parts[at] = (name, written)
+    else:
+        parts.insert(0 if name == "title" else len(parts), (name, written))
+    header = [marker] + [line for _, lines in parts for line in lines]
+    rest = document.lines[node.head_end:]
+    # A comment that follows the block's own must not become one of them.
+    if rest and (BLOCK_TITLE.match(rest[0].rstrip("\r\n")) or DESCRIPTION.match(rest[0])):
+        header.append(newline)
+    result = "".join(document.lines[:node.start] + header + rest)
+    if not rest and not document.text.endswith(("\n", "\r")):
+        result = result.removesuffix(newline)
+    changed = parse(result, document.slide_level)
+    block = block_node(changed, node.id)
+    wanted = {"title": node.title, "description": node.description,
+              name: value if value.strip() else ""}
+    if name == "description" and "\n" not in value:
+        wanted[name] = value.strip()
+    if (block.title, block.description) != (wanted["title"], wanted["description"]) \
+            or [slide.name for slide in changed.slides()] != [slide.name for slide in document.slides()]:
+        raise EditError("This block cannot be written safely; the document was left as is.")
+    check(document, result)
+    return result, [node.id]
+
+
 def describe(document, identifier, text):
-    """Write, replace or (empty) remove the description of a block, and nothing else."""
+    """Write, replace or (empty) remove the description of a block."""
     ensure_safe(document)
     node = block_node(document, identifier)
-    newline = newline_of(document.text)
     text = "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").split("\n")).strip("\n")
     if any(escaped in text for _, escaped in ESCAPES):
         raise EditError("Choose a description without “<!~~” or “~~>”.")
-    for plain, escaped in ESCAPES:
-        text = text.replace(plain, escaped)
-    comment = []
-    if "\n" in text:
-        comment = ["<!-- description:"] + text.split("\n") + ["-->"]
-    elif text.strip():
-        comment = [f"<!-- description: {text.strip()} -->"]
-    lines = list(document.lines)
-    first = node.start + 1
-    lines[node.start] = padded_line(lines[node.start], newline)
-    lines[first:first + node.described] = [line + newline for line in comment]
-    result = "".join(lines)
-    if not document.text.endswith(("\n", "\r")) and first + len(comment) >= len(lines):
-        result = result.removesuffix(newline)
-    wanted = text if comment else ""
-    for plain, escaped in ESCAPES:
-        wanted = wanted.replace(escaped, plain)
-    if block_node(parse(result, document.slide_level), identifier).description != wanted:
-        raise EditError("This description cannot be written safely; the document was left as is.")
-    check(document, result)
-    return result, [identifier]
+    return edit_block(document, node, "description", text)
 
 
 def ungroup(document, identifier):
     ensure_safe(document)
     node = block_node(document, identifier)
     lines = list(document.lines)
-    # The description belongs to the block and goes with its markers.
-    for line, size in ([(node.close, 1)] if node.close is not None else []) + [(node.start, 1 + node.described)]:
-        del lines[line:line + size]
-        if line < len(lines) and not lines[line].strip():
-            del lines[line]
+    # The metadata belongs to the block and goes with its markers.
+    for first, end in ([(node.close, node.close + 1)] if node.close is not None else []) \
+            + [(node.start, node.head_end)]:
+        del lines[first:end]
+        if first < len(lines) and not lines[first].strip():
+            del lines[first]
+    # What followed must not pass to a block around this one.
+    at = node.start
+    if 0 < at < len(lines) and lines[at - 1].strip() \
+            and (BLOCK_TITLE.match(lines[at].rstrip("\r\n")) or DESCRIPTION.match(lines[at])):
+        lines.insert(at, newline_of(document.text))
     text = restore_ending(document.text, "".join(lines))
     check(document, text)
     return text, []
@@ -1047,8 +1104,7 @@ def rename(document, identifier, name):
     newline = newline_of(document.text)
     lines = list(document.lines)
     if node.kind == "block":
-        lines[node.start] = f"<!-- {node.keyword}: {valid_name(name)} -->{newline}"
-        return "".join(lines), [identifier]
+        return edit_block(document, node, "title", valid_name(name) if name.split() else "")
     slide = node if node.kind == "slide" else node.children[0]
     name = " ".join(name.split())
     if any(delimiter in name for pair in ESCAPES for delimiter in pair):
@@ -1077,6 +1133,10 @@ def rename(document, identifier, name):
             lines[at - 1] = padded_line(lines[at - 1], newline)
         if at < len(lines) and lines[at].strip():
             added.append(newline)
+        # Right after a bare marker or its metadata, it would name the block.
+        if any(block.kind == "block" and not block.legacy and block.head_end == at
+               for block in document.root.walk()):
+            added.insert(0, newline)
         lines[at:at] = added
     text = "".join(lines)
     if text != document.text:
