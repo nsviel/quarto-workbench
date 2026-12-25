@@ -30,7 +30,7 @@
 | Diagnostics list and render log | `src/workbench/diagnostics/` |
 | Resources and slide preview, review and prompt dialogs | `src/workbench/*.qml` |
 | Editing, highlighting, folding, snippets | `src/workbench/editor/` |
-| Slide tree, Overview columns, project list | `src/workbench/structure/` |
+| Slide tree, Timeline, Contact Sheet, presentation visibility | `src/workbench/structure/` |
 | What content needs in another presentation: resources, context | `src/workbench/backend/resources.py` |
 | QMD analysis, structural operations, rendering | `src/workbench/backend/` (`Backend.qml` talks to `backend.py`) |
 | Assistant request, isolation and protocol | `src/assistant/` (`AIService.qml`, `assistant_*.py`) |

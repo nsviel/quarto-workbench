@@ -1061,18 +1061,20 @@ unfold everything 41 → 37 ms, typing 16 → 20 ms, typing in a folded file
 
 ### Overview at scale (25 December 2026)
 
-Offscreen window, software rendering, 800 synthetic slides in five presentations
-and a copy of the four Big Data lectures (293 slides):
+Approximate measurements from offscreen runs with software rendering, on 800
+synthetic slides in five presentations and on a copy of the four Big Data
+lectures (293 slides). A dash indicates a measurement that was not recorded.
 
 | Measure | 800 slides | Big Data |
 |---|---|---|
-| Overview shown after opening the folder | 195 ms | |
-| Change of mode, rows rebuilt | 10 to 25 ms | 8 to 11 ms |
-| Change of mode, laid out | 35 to 55 ms | 20 to 25 ms |
-| Those on screen in the Contact Sheet, first time | | 4.6 s |
-| Longest interface gap, scrolling and zooming / changing mode | 62 / 51 ms | 31 ms / — |
-| Timeline cells in existence | under 100 | |
-| Window / Chromium memory (PSS) with thumbnails | 230 / 340 MB | 200 / 800 MB |
+| Overview shown after opening the folder | 0.2–0.27 s | — |
+| Overview mode switch, rows rebuilt | 10–30 ms | 8–15 ms |
+| Overview mode switch, layout complete | 35–60 ms | 20–35 ms |
+| First capture of the visible Contact Sheet thumbnails | — | 4.5–5 s |
+| Longest interface gap during Timeline scroll and zoom | 60–70 ms | about 30 ms |
+| Longest interface gap during Overview mode switches | 50–60 ms | — |
+| Timeline slide cells instantiated | 85 | — |
+| Window / Chromium memory (PSS) with thumbnails | 230–250 / 310–340 MB | about 200 / 750 MB |
 
 Synthetic slides are a few lines of text; real ones weigh about 25 KB each.
 
