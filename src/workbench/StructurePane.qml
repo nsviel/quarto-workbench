@@ -57,7 +57,7 @@ Item {
     }
 
     function editName() {
-        const index = indexOfSelection();
+        const index = rows.findIndex(row => row.doc === app.doc && row.id === app.primary && row.kind !== "part");
         const row = rows[index];
         if (!renamable(row))
             return;
@@ -130,12 +130,22 @@ Item {
         board.contentX = Math.max(0, Math.min(contentX, board.contentWidth - board.width));
     }
 
+    // The row the cursor is on: the shown part when its slide is unfolded, else the node itself.
     function indexOfSelection() {
-        return rows.findIndex(row => row.doc === app.doc && row.id === app.primary);
+        const whole = rows.findIndex(row => row.doc === app.doc && row.id === app.primary);
+        const shown = whole < 0 || app.currentPart < 0 ? -1
+            : rows.findIndex((row, at) => at > whole && row.doc === app.doc && row.id === app.primary
+                && row.part === app.currentPart);
+        return shown < 0 ? whole : shown;
     }
 
     function isSelected(row) {
-        return !!row && row.doc === app.doc && app.selection.includes(row.id);
+        if (!row || row.doc !== app.doc || !app.selection.includes(row.id))
+            return false;
+        const single = app.selection.length === 1 && app.currentPart >= 0;
+        if (row.kind === "part")
+            return single && row.part === app.currentPart;
+        return !(single && row.kind === "slide" && row.expandable && row.open);
     }
 
     function reveal() {
@@ -155,7 +165,7 @@ Item {
         const first = Math.max(view.first, view.indexAt(view.headerHeight + 4));
         for (let i = first; i < rows.length && result.length < 24; ++i) {
             const row = rows[i];
-            if (row.doc === app.doc && row.slide)
+            if (row.doc === app.doc && row.slide && row.kind !== "part")
                 result.push(row.id);
         }
         return result;
@@ -243,13 +253,23 @@ Item {
             return;
         const y = root.mapToItem(view, pointer.x, pointer.y).y;
         const index = view.indexAt(y);
-        const row = rows[index];
+        let row = rows[index];
         const item = view.itemAt(index);
         if (!row || !item || ["course", "cover", "title"].includes(row.kind))
             return;
         if (row.doc === dragDoc && dragIds.includes(row.id))
             return;
         const ratio = view.mapToItem(item, 0, y).y / item.height;
+        // Under an unfolded slide or on one of its parts, the drop is after the whole of it.
+        if (row.kind === "part" || row.kind === "slide" && row.expandable && row.open && ratio >= 0.5) {
+            let last = index;
+            while (rows[last + 1]?.kind === "part" && rows[last + 1].doc === row.doc
+                    && rows[last + 1].id === row.id)
+                last++;
+            dropIndex = last;
+            dropWhere = "after";
+            return;
+        }
         dropIndex = index;
         dropWhere = row.kind === "document" ? "inside"
             : row.kind === "slide" ? (ratio < 0.5 ? "before" : "after")

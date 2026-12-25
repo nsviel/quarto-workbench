@@ -616,14 +616,14 @@ class Workbench:
     def command_external(self, path):
         self.spawn(["xdg-open", str(path)])
 
-    def command_live(self, doc, hash=""):
+    def command_live(self, doc, hash="", step=0):
         entry = self.renderer.decks.get(doc)
         if not entry:
             raise qmd.EditError("The presentation has not been rendered yet.")
         url = Path(entry["page"]).as_uri()
         indexes = entry["indexes"].get(hash)
         if indexes:
-            horizontal, vertical, _ = entry["positions"][indexes[0]]
+            horizontal, vertical, _ = entry["positions"][indexes[min(max(int(step), 0), len(indexes) - 1)]]
             url += f"#/{horizontal}" + (f"/{vertical}" if vertical else "")
         self.chromium(url, "live")
 

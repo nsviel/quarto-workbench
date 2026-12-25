@@ -675,6 +675,228 @@ def arrows_scenario(session):
     on("Alpha")
 
 
+# Stands for the Teaching quiz filter: a question slide, then one slide per .answer block.
+QUIZ_FILTER = """
+function Pandoc(doc)
+  local blocks, number, i = pandoc.Blocks({}), 0, 1
+  while i <= #doc.blocks do
+    local heading, div = doc.blocks[i], doc.blocks[i + 1]
+    if heading.t == "Header" and div and div.t == "Div" and div.classes:includes("quiz") then
+      number = number + 1
+      local attr = pandoc.Attr("", {}, {["data-quiz-number"] = tostring(number)})
+      local function slide(title, content)
+        blocks:insert(pandoc.Header(2, title, attr))
+        blocks:extend(content)
+      end
+      local question, answers = pandoc.Blocks({}), {}
+      for _, block in ipairs(div.content) do
+        if block.t == "Div" and block.classes:includes("answer") then
+          table.insert(answers, block)
+        else
+          question:insert(block)
+        end
+      end
+      slide(heading.content, question)
+      for _, answer in ipairs(answers) do
+        slide("Answer " .. number, answer.content)
+      end
+      i = i + 2
+    else
+      blocks:insert(heading)
+      i = i + 1
+    end
+  end
+  doc.blocks = blocks
+  return doc
+end
+"""
+
+QUIZ_DECK = """---
+format: revealjs
+filters: [quiz.lua]
+---
+
+## Before
+
+text
+
+## Which one?
+
+::: {.quiz}
+
+- a
+- [b]{.correct .fragment}
+
+::: {.answer}
+
+first explanation
+
+:::
+
+::: {.answer}
+
+second explanation
+
+:::
+
+:::
+
+## After
+
+end
+"""
+
+
+def quiz_scenario(session, shots=None):
+    """A slide rendering to several ones: one unit that unfolds, and a preview following the caret."""
+    course = session.course.parent / "Quizzes"
+    course.mkdir()
+    (course / "_quarto.yml").write_text("project:\n  type: default\n  output-dir: dist\n")
+    (course / "quiz.lua").write_text(QUIZ_FILTER)
+    lecture = course / "index.qmd"
+    lecture.write_text(QUIZ_DECK)
+
+    def parts():
+        return json.loads(session.call("parts"))
+
+    def shown(part, row, what):
+        end = time.monotonic() + 20
+        while True:
+            now = parts()
+            thumbs = [item["thumb"] for item in now["rows"]]
+            ready = now["part"] == part and now["cursor"] == row and now["step"] == max(part, 0) \
+                and now["image"] and (not thumbs or now["image"] == thumbs[max(part, 0)])
+            if ready:
+                return now
+            assert time.monotonic() < end, (what, now, session.state()["editor"])
+            time.sleep(0.2)
+
+    def cursor(text, part, row):
+        session.call("cursor", session.state()["editor"].index(text))
+        return shown(part, row, "caret on " + text)
+
+    def grab(name):
+        if shots:
+            time.sleep(0.8)
+            session.call("grab", shots / f"{name}.png")
+            time.sleep(0.4)
+
+    def order():
+        return [row[1] for row in session.state()["rows"] if row[0] == "slide"]
+
+    def undone():
+        session.call("undo", "false")
+        session.wait(lambda s: lecture.read_text() == QUIZ_DECK and s["render"] == "ok", "undo")
+
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", course)
+    session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 3, "render of the quiz")
+    quiz = "Quiz · Which one?"
+    assert order() == ["Before", quiz, "After"], order()
+    assert not parts()["rows"], "a quiz starts folded"
+
+    session.call("select", quiz, "single")
+    session.wait(lambda s: s["editor"].startswith("## Which one?"), "the whole quiz in the editor")
+    shown(-1, quiz, "the whole quiz shows its question")
+    session.call("unfold", quiz)
+    now = parts()
+    assert [row["title"] for row in now["rows"]] == ["Question", "Answer 1", "Answer 2"], now
+    end = time.monotonic() + 20
+    while len({item["thumb"] for item in parts()["rows"] if item["thumb"]}) != 3:
+        assert time.monotonic() < end, ("a thumbnail each", parts())
+        time.sleep(0.2)
+
+    # A child opens its slide, its source under the caret.
+    session.call("select", "Answer 2", "single")
+    now = shown(2, "Answer 2", "second answer")
+    assert [row["selected"] for row in now["rows"]] == [False, False, True], now
+    assert not now["whole"][0]["selected"] and session.state()["selection"] == [now_id(session)], now
+    grab("quiz-answer")
+
+    # The preview follows the caret, both ways.
+    cursor("- a", 0, "Question")
+    cursor("first explanation", 1, "Answer 1")
+    cursor("second explanation", 2, "Answer 2")
+    cursor("## Which", 0, "Question")
+
+    # Typed in an answer, the text is saved and rendered, and the answer stays shown.
+    cursor("first explanation", 1, "Answer 1")
+    before = shown(1, "Answer 1", "before typing")["image"]
+    session.call("type", "changed ")
+    session.wait(lambda s: "changed first" in lecture.read_text() and s["render"] == "ok", "typing")
+    end = time.monotonic() + 20
+    while shown(1, "Answer 1", "after typing")["image"] == before:
+        assert time.monotonic() < end, "the preview shows the new render"
+        time.sleep(0.2)
+    undone()
+
+    # ↑ and ↓ go through the parts; the arrows of Slide move the highlight.
+    session.call("select", "Question", "single")
+    shown(0, "Question", "question")
+    session.call("walk", "1")
+    shown(1, "Answer 1", "down")
+    session.call("walk", "1")
+    shown(2, "Answer 2", "down again")
+    session.call("walk", "1")
+    session.wait(lambda s: s["editor"].startswith("## After"), "below the quiz")
+    session.call("walk", "-1")
+    shown(2, "Answer 2", "back up into the last part")
+    session.call("select", "Question", "single")
+    shown(0, "Question", "question")
+    assert session.call("click", "Next slide").strip() == "true"
+    shown(1, "Answer 1", "next slide")
+
+    # Fragment − and + stay within the slide shown.
+    assert session.call("click", "Previous fragment").strip() == "true"
+    session.call("select", "Question", "single")
+    shown(0, "Question", "question again")
+    for button in ("Previous fragment", "Next fragment", "Next fragment"):
+        session.call("click", button)
+        time.sleep(1)
+        assert parts()["part"] == 0 and parts()["step"] == 0, (button, parts())
+
+    # Whatever is done to a child is done to the whole quiz.
+    session.call("select", "Answer 1", "single")
+    shown(1, "Answer 1", "child")
+    session.call("operate", "duplicate", "{}")
+    session.wait(lambda s: order() == ["Before", quiz, quiz, "After"], "duplicate from a child")
+    assert lecture.read_text().count("::: {.quiz}") == 2 and lecture.read_text().count("::: {.answer}") == 4
+    undone()
+    session.call("select", "Answer 2", "single")
+    shown(2, "Answer 2", "child")
+    session.call("operate", "delete", "{}")
+    session.wait(lambda s: order() == ["Before", "After"], "delete from a child")
+    assert "quiz}" not in lecture.read_text() and "explanation" not in lecture.read_text()
+    undone()
+    session.call("select", "Answer 1", "single")
+    shown(1, "Answer 1", "child")
+    session.call("shift", "-1")
+    session.wait(lambda s: order() == [quiz, "Before", "After"] or order()[:2] == [quiz, "Before"], "move from a child")
+    assert lecture.read_text().index("## Which") < lecture.read_text().index("## Before")
+    undone()
+
+    # A child is dragged as the quiz, and a drop on a child lands after the quiz.
+    if not parts()["rows"]:
+        session.call("unfold", quiz)
+    session.call("dropOn", "Answer 2", "After", "0.8")
+    session.wait(lambda s: order() == ["Before", "After", quiz], "drag of a child")
+    undone()
+    if not parts()["rows"]:
+        session.call("unfold", quiz)
+    session.call("dropOn", "After", "Question", "0.2")
+    time.sleep(1)
+    assert lecture.read_text() == QUIZ_DECK, "already after the quiz: nothing to move"
+    session.call("dropOn", "Before", "Answer 1", "0.2")
+    session.wait(lambda s: order() == [quiz, "Before", "After"], "drop on a child")
+    assert lecture.read_text().index("second explanation") < lecture.read_text().index("## Before")
+    undone()
+    grab("quiz-tree")
+
+
+def now_id(session):
+    return session.state()["primary"]
+
+
 def hide_scenario(session):
     """Hide slide comments the whole slide out, the deck drops it, Show slide gives the source back."""
     commented = lambda: session.call("commented").strip() == "true"
@@ -1921,7 +2143,7 @@ def main():
             if warnings:
                 print("\n".join(sorted(set(warnings))[:30]))
     # Each in a fresh window.
-    for extra in [interruptions_scenario, resources_scenario, columns_scenario, picker_scenario, arrows_scenario, hide_scenario, titles_scenario, room_scenario, selection_scenario, margin_scenario, snippets_scenario] + ([syntax_scenario, colors_scenario, folding_scenario] if arguments.plugins else []):
+    for extra in [interruptions_scenario, resources_scenario, columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario, room_scenario, selection_scenario, margin_scenario, snippets_scenario] + ([syntax_scenario, colors_scenario, folding_scenario] if arguments.plugins else []):
         with tempfile.TemporaryDirectory(prefix="qwb-", ignore_cleanup_errors=True) as directory:
             session = Session(Path(directory), arguments.plugins)
             try:

@@ -33,6 +33,16 @@ function slidesOf(node) {
     return result;
 }
 
+// The part of a slide written on this line: the last range around it, parts going inwards.
+function partAt(node, line) {
+    let found = -1;
+    (node.parts ?? []).forEach((part, index) => {
+        if (part.start <= line && line < part.end)
+            found = index;
+    });
+    return found;
+}
+
 function label(node) {
     if (node.kind === "block")
         return node.title || "Block";
@@ -59,6 +69,20 @@ function flatten(course, documents, trees, expanded) {
             node: data ? data.tree : null});
         if (!open || !data)
             return;
+        // A slide rendering to several ones unfolds into them. They are views of it: they carry its
+        // id, so that whatever is done to one is done to the whole.
+        const addParts = (row, expandedByDefault) => {
+            const parts = row.node?.parts ?? [];
+            if (row.kind === "slide" && parts.length)
+                Object.assign(row, {expandable: true, open: expanded[row.key] === true});
+            rows.push(row);
+            if (row.kind !== "slide" || !row.open)
+                return;
+            parts.forEach((part, index) => rows.push({key: row.key + "/" + index, doc: row.doc,
+                id: row.id, kind: "part", part: index, title: part.label, depth: row.depth + 1,
+                guides: row.guides.concat([!row.last]), last: index === parts.length - 1,
+                expandable: false, open: false, node: row.node, slide: row.node}));
+        };
         const visit = (children, parentKey, depth, guides) => {
             const seen = {};
             children.forEach((node, position) => {
@@ -71,7 +95,7 @@ function flatten(course, documents, trees, expanded) {
                 const nested = node.kind === "section" ? node.children.slice(1) : node.children;
                 const expandable = nested.length > 0;
                 const isOpen = expanded[key] !== false;
-                rows.push({key, doc: document.path, id: node.id, kind: node.kind, title: label(node),
+                addParts({key, doc: document.path, id: node.id, kind: node.kind, title: label(node),
                     untitled: node.kind === "slide" && !node.title && !node.name, depth, guides, last: lastChild,
                     expandable, open: isOpen, node, slide: node.kind === "slide" ? node : slide});
                 if (expandable && isOpen)
@@ -96,7 +120,7 @@ function flatten(course, documents, trees, expanded) {
                 title: "Cover", depth: 2, guides: [!last], last: coverLast, expandable: true,
                 open: isOpen, node: null, slide: null});
             if (isOpen)
-                rows.push(Object.assign({key: key + "/slide", doc: document.path, depth: 3,
+                addParts(Object.assign({key: key + "/slide", doc: document.path, depth: 3,
                     guides: [!last, !coverLast], last: true, expandable: false, open: false}, cover));
         }
         visit(rest, document.path, 2, [!last]);
@@ -110,7 +134,7 @@ function branches(course, documents, trees) {
     for (const document of documents)
         open[document.path] = true;
     return flatten(course, documents, trees, open)
-        .filter(row => row.expandable && row.kind !== "document").map(row => row.key);
+        .filter(row => row.expandable && !["document", "slide"].includes(row.kind)).map(row => row.key);
 }
 
 // Lines shown by the editor for a selection: the neighbouring range, or the primary node alone.

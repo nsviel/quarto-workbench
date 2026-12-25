@@ -409,6 +409,37 @@ ShellRoot {
             mouse.mouseClick(field, at.x, at.y + at.height / 2);
         }
 
+        // A slide of several parts: what is shown, and its rows of the structure.
+        function parts(): string {
+            const tree = pane("StructurePane");
+            const preview = pane("PreviewPane");
+            const at = tree.indexOfSelection();
+            return JSON.stringify({part: window.currentPart, step: preview.step, image: preview.image,
+                cursor: at < 0 ? "" : tree.rows[at].title,
+                rows: tree.rows.filter(row => row.kind === "part").map(row => ({title: row.title,
+                    selected: tree.isSelected(row),
+                    thumb: preview.backend.thumbs[row.doc]?.[row.slide.hash]?.[row.part] ?? ""})),
+                whole: tree.rows.filter(row => row.kind === "slide" && row.node?.parts?.length)
+                    .map(row => ({title: row.title, selected: tree.isSelected(row), open: row.open}))});
+        }
+        function unfold(title: string): void {
+            window.toggle(pane("StructurePane").rows.find(row => row.title === title));
+        }
+        function walk(step: int): void {
+            window.walk(step, false);
+        }
+        function dropOn(from: string, to: string, ratio: real): void {
+            const tree = pane("StructurePane");
+            select(from, "single");
+            tree.dragDoc = window.doc;
+            tree.dragIds = window.selection.slice();
+            const index = tree.rows.findIndex(row => row.title === to);
+            tree.showRow(index);
+            const item = tree.viewOf(index).itemAt(index);
+            tree.dragTo(item.mapToItem(tree, 60, item.height * ratio));
+            tree.drop(false);
+        }
+
         function cursor(position: int): void {
             pane("EditorPane").textField.cursorPosition = position;
         }

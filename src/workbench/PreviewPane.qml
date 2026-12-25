@@ -11,6 +11,7 @@ ColumnLayout {
     required property var backend
     required property var app
     property var slide: null        // {doc, hash}
+    property int part: -1           // of a slide with several ones: the one to show
     property int step: 0
     property int fragment: -1
     property var exact: null        // capture with a chosen number of fragments
@@ -22,8 +23,17 @@ ColumnLayout {
     property bool toLastState: false    // set when stepping back into the previous slide
 
     onSlideChanged: {
-        step = toLastState && slide ? Math.max(0, (backend.thumbs[slide.doc]?.[slide.hash]?.length ?? 1) - 1) : 0;
+        const back = toLastState && slide;
+        step = back ? Math.max(0, (backend.thumbs[slide.doc]?.[slide.hash]?.length ?? 1) - 1)
+            : Math.max(0, part);
         toLastState = false;
+        fragment = -1;
+        exact = null;
+        if (back)
+            app.showPart(step);
+    }
+    onPartChanged: if (step !== Math.max(0, part)) {
+        step = Math.max(0, part);
         fragment = -1;
         exact = null;
     }
@@ -35,6 +45,7 @@ ColumnLayout {
         if (next >= 0 && next < images.length) {
             step = next;
             exact = null;
+            app.showPart(next);
             return;
         }
         const id = app.neighbourSlide(direction);

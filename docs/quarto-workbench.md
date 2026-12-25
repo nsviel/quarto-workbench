@@ -379,8 +379,15 @@ titre Markdown ou du contenu.
 - Une nouvelle diapo (`Ctrl+N`, complétion **New slide**) et le snippet `BLOC`
   l'ajoutent vide, à remplir.
 - Un quiz Teaching (`## Question` suivi de `::: {.quiz}`) est une diapo comme
-  les autres : il se déplace, se duplique, se masque et se replie en entier. Ses
-  diapos de question et de réponse sont parcourues sous cette seule ligne.
+  les autres : il se déplace, se duplique, se masque et se replie en entier.
+- Une diapo source qui en rend plusieurs (aujourd'hui le quiz) se déplie dans
+  **Structure** (`▶`, ou `→`) en **Question** et **Answer**, chacune avec sa
+  miniature ; repliée par défaut. Choisir un enfant montre sa diapo et place le
+  curseur sur sa source. Toute opération faite sur un enfant (déplacer,
+  dupliquer, supprimer, masquer, glisser) porte sur le quiz entier.
+- L'aperçu suit le curseur : un bloc `.answer` montre sa réponse, le reste la
+  question. **‹ ›** passent d'une diapo à l'autre ; **Fragment − +** restent dans
+  la diapo affichée. Les parties sont décrites par `parts_of` (`qmd.py`).
 
 Aucun cours existant n'est modifié sans renommage.
 

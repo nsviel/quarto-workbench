@@ -121,8 +121,11 @@ Item {
             readonly property var row: root.pane.rows[at] ?? null
             readonly property int depth: root.depthOf(row)
             readonly property bool illustrated: !!row?.slide && row.kind !== "document"
-            readonly property var images: illustrated
+            readonly property var allImages: illustrated
                 ? root.pane.backend.thumbs[row.doc]?.[row.slide.hash] ?? [] : []
+            // A part shows its own slide.
+            readonly property var images: row?.kind === "part" ? allImages.slice(row.part, row.part + 1)
+                : allImages
             readonly property bool selected: root.pane.isSelected(row)
             readonly property bool target: root.pane.dragging && root.pane.dropIndex === at
             width: list.width
@@ -184,7 +187,7 @@ Item {
                     line.width - x - (line.illustrated ? root.thumbWidth + 34 : 8)))
                 text: line.row?.title ?? ""
                 color: ["block", "cover"].includes(line.row?.kind) ? Shared.Config.structureBlock
-                    : line.row?.untitled ? Shared.Config.textSecondary : Shared.Config.textPrimary
+                    : line.row?.untitled || line.row?.kind === "part" ? Shared.Config.textSecondary : Shared.Config.textPrimary
                 font.bold: ["course", "block", "cover", "section"].includes(line.row?.kind)
                 font.italic: line.row?.untitled === true || line.row?.kind === "title"
                     || line.row?.node?.hidden === true
@@ -354,7 +357,8 @@ Item {
             const row = rowAt(mouse.y);
             if (mouse.button !== Qt.LeftButton || !row || onFold(row, mouse.x) || overName(row, mouse.x))
                 return;
-            if (row.expandable)
+            // A slide is opened by its arrow: a double click on it goes to its source, as on any slide.
+            if (row.expandable && row.kind !== "slide")
                 root.app.toggle(row);
             else
                 root.app.focusEditor();

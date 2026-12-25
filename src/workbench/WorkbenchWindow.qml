@@ -43,6 +43,9 @@ FloatingWindow {
 
     // Content of the selected slide, to find it again when lines move under it.
     property string followed: ""
+    // The part of the selected slide that is shown, -1 for the slide as a whole.
+    property int part: -1
+    readonly property int currentPart: part < (slideOf(primary)?.parts?.length ?? 0) ? part : -1
     property var saved: ({})
     property string statusNotice: ""
     property bool statusFailed: false
@@ -229,6 +232,19 @@ FloatingWindow {
             showSlide(id);
     }
 
+    function showPart(index) {
+        if (slideOf(primary)?.parts?.length)
+            part = index;
+    }
+
+    // The preview follows the caret among the parts of the slide shown.
+    function caretAt(line) {
+        const node = primary === "title" || selection.length > 1 ? null : slideOf(primary);
+        const index = node?.parts ? Logic.partAt(node, line) : -1;
+        if (index >= 0)
+            part = index;
+    }
+
     // ↑ and ↓ from Slide, as in the structure.
     function walk(step, extend) {
         tree.moveCursor(step, extend);
@@ -255,15 +271,18 @@ FloatingWindow {
 
     // --- Selection ------------------------------------------------------------------------------
 
-    function setSelection(path, ids, main, showSource) {
+    function setSelection(path, ids, main, showSource, shownPart) {
         const changedDocument = path !== doc;
+        part = shownPart ?? -1;
         doc = path;
         selection = ids;
         primary = main;
         followed = slideOf(main)?.hash ?? "";
         tree.rebuild();
         if (showSource !== false)
-            showSelection();
+            // The caret goes to the part asked for, after the line that opens it.
+            showSelection(currentPart < 0 ? undefined
+                : slideOf(main).parts[currentPart].start + (currentPart ? 1 : 0));
         if (changedDocument) {
             render();
             resources.refresh();
@@ -291,6 +310,13 @@ FloatingWindow {
             return;
         if (row.kind === "document" && !backend.trees[row.doc])
             return;
+        if (row.kind === "part") {
+            if (mode !== "toggle" && mode !== "range") {
+                setSelection(row.doc, [row.id], row.id, true, row.part);
+                return;
+            }
+            row = {doc: row.doc, id: row.id, kind: "slide"};
+        }
         // The Cover row stands for the opening slide.
         if (row.kind === "cover")
             row = {doc: row.doc, id: row.target, kind: "slide"};
@@ -304,7 +330,9 @@ FloatingWindow {
             const to = tree.rows.findIndex(item => item.doc === doc && item.id === row.id);
             if (from >= 0 && to >= 0) {
                 const ids = tree.rows.slice(Math.min(from, to), Math.max(from, to) + 1)
-                    .filter(item => item.doc === doc && !["document", "cover"].includes(item.kind)).map(item => item.id);
+                    .filter(item => item.doc === doc && !["document", "cover", "part"].includes(item.kind))
+                    .map(item => item.id);
+                part = -1;
                 selection = ids;
                 showSelection();
             }
@@ -521,7 +549,7 @@ FloatingWindow {
 
     function openLive() {
         if (currentSlide)
-            backend.send("live", {doc, hash: currentSlide.hash});
+            backend.send("live", {doc, hash: currentSlide.hash, step: preview.step});
     }
 
     // --- Resources and assistant ----------------------------------------------------------------
@@ -621,6 +649,9 @@ FloatingWindow {
     function handle(event) {
         editor.received(event);
         preview.received(event);
+        // The parts have moved with what was typed: the caret is located again.
+        if (event.type === "saved" || event.type === "tree")
+            Qt.callLater(editor.reportCaret);
         if (event.type === "source" && pendingSource?.token === event.token) {
             const request = pendingSource;
             pendingSource = null;
@@ -917,6 +948,7 @@ FloatingWindow {
                         backend: backend
                         app: window
                         slide: window.currentSlide
+                        part: window.currentPart
                     }
                     Splitter {
                         id: slideDivider

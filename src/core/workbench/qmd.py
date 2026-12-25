@@ -23,6 +23,7 @@ METADATA_KEY = re.compile(r"^[A-Za-z_][\w-]*[ \t]*:(?:[ \t]|$)")
 DIV = re.compile(r"^\s*:{3,}(.*)$")
 # The Teaching quiz: a div of its slide, which the filter renders as a question and its answers.
 QUIZ = re.compile(r"^\s*:{3,}\s*(?:\{[^}]*(?<![\w-])\.quiz(?![\w-])|quiz(?![\w-]))")
+ANSWER = re.compile(r"^\s*:{3,}\s*(?:\{[^}]*(?<![\w-])\.answer(?![\w-])|answer(?![\w-]))")
 # Up to three spaces before the marks still make a heading.
 LIST_ITEM = re.compile(r"^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+")
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
@@ -51,6 +52,7 @@ class Node:
     attributes: str = ""
     marker: str = ""                # heading, rule, implicit, title
     quiz: bool = False
+    parts: list = field(default_factory=list)    # the slides it renders to, when several
     close: int | None = None        # line of the closing block comment
     keyword: str = "BLOC"
     hidden: bool = False
@@ -352,6 +354,30 @@ def title_comment(lines, slide):
     return None, ""
 
 
+def parts_of(lines, slide, spans):
+    """The slides one source slide renders to, in deck order: [{label, start, end}], [] for one.
+
+    The range of a part holds what it is written from; the first one is the whole slide, so the
+    innermost range around a line tells which part it belongs to. A new kind of source that
+    renders to several slides only has to be described here.
+    """
+    if not slide.quiz or slide.hidden:
+        return []
+    divs = sorted((first, last) for kind, first, last in spans
+                  if kind == "div" and slide.start <= first < slide.end)
+    quiz = next((span for span in divs if QUIZ.match(lines[span[0]])), None)
+    answers = []
+    for first, last in divs:
+        around = [span for span in divs if span[0] < first and last <= span[1]]
+        if around and around[-1] == quiz and ANSWER.match(lines[first]):
+            answers.append((first, last + 1))
+    if not answers:
+        return []
+    return [{"label": "Question", "start": slide.start, "end": slide.end}] + [
+        {"label": "Answer" if len(answers) == 1 else f"Answer {number}", "start": start, "end": end}
+        for number, (start, end) in enumerate(answers, 1)]
+
+
 def parse(text, slide_level=None, default_level=2):
     lines = split_lines(text)
     body = front_matter_end(lines)
@@ -444,6 +470,7 @@ def parse(text, slide_level=None, default_level=2):
             slide.line = line
             slide.quiz = any(QUIZ.match(lines[i]) for i in range(start, end) if i not in coded)
             slide.name_line, slide.name = title_comment(lines, slide)
+            slide.parts = parts_of(lines, slide, spans)
             if marker == "heading" and level < slide_level and not opening:
                 while stack[-1].kind == "section" and stack[-1].level >= level:
                     stack.pop().end = start
@@ -915,6 +942,7 @@ def tree(document):
             "start": node.start, "end": node.end,
             "textEnd": document.content_end(node.start, node.end),
             "attributes": node.attributes, "marker": node.marker, "hidden": node.hidden, "quiz": node.quiz,
+            "parts": node.parts,
             "commented": node.opening is not None, "name": node.name,
             "excerpt": excerpt(document, node) if node.kind == "slide" and not node.title else "",
             "children": [serial(child) for child in node.children],

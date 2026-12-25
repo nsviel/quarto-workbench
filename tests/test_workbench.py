@@ -673,6 +673,24 @@ class Quiz(unittest.TestCase):
             self.assertEqual([line.strip() for line in document.lines[found["line"]:] if line.strip()][:2],
                              [":::", ":::"])
 
+    def test_parts_follow_the_slides_the_quiz_renders_to(self):
+        document = qmd.parse(self.DECK)
+        self.assertEqual([slide.parts for slide in document.slides()][::2], [[], []])
+        quiz = document.slides()[1]
+        question, answer = quiz.parts
+        self.assertEqual((question["label"], question["start"], question["end"]), ("Question", quiz.start, quiz.end))
+        self.assertEqual(answer["label"], "Answer")
+        self.assertEqual(document.lines[answer["start"]], "::: {.answer}\n")
+        self.assertEqual(document.lines[answer["end"] - 1], ":::\n")
+        # One per direct .answer block; a div of that class further in is only content.
+        source = ("## Q\n\n::: {.quiz}\n- a\n\n::: {.answer}\n::: {.answer}\nx\n:::\n:::\n\n"
+                  ":::: answer\ny\n::::\n:::\n")
+        parts = qmd.parse(source).slides()[0].parts
+        self.assertEqual([part["label"] for part in parts], ["Question", "Answer 1", "Answer 2"])
+        hidden = qmd.parse(qmd.toggle_hidden(document, [quiz.id])[0])
+        self.assertEqual(hidden.slides()[1].parts, [])
+        self.assertEqual(qmd.tree(document)["children"][1]["parts"], quiz.parts)
+
     def test_the_slide_folds_as_a_whole(self):
         document = qmd.parse(self.DECK)
         boxes = selection.structures(document, 0, len(document.lines))

@@ -34,6 +34,8 @@ Item {
     // A structure selected as such: its lines are painted, no text is selected and the cursor stays.
     property bool structural: false
     property bool acting: false         // the text is selected for the time of one operation
+    property bool caretPlaced: false    // moved since the lines were shown, by the user
+    property bool placing: false
     property var structureBox: null     // {top, bottom, kind} of the lines painted
     // Blank lines kept after each slide to write in (Pads.js): shown, not written until used.
     property var gaps: []
@@ -72,6 +74,16 @@ Item {
     }
 
     // Lines of the buffer and of the file, which lacks the virtual ones.
+    // Where the user's caret is, once the file and its structure hold what is typed.
+    function reportCaret() {
+        if (!caretPlaced || loading || dirty || inFlight)
+            return;
+        let row = 0;
+        while (row + 1 < lineStarts.length && lineStarts[row + 1] <= field.cursorPosition)
+            row++;
+        app.caretAt(fileLine(startLine + row));
+    }
+
     function fileLine(line) {
         return line - virtualLines.filter(index => index < line - startLine).length;
     }
@@ -535,8 +547,11 @@ Item {
             pendingRange = null;
             if (!wider)
                 forgetSelection();
+            placing = true;
             field.cursorPosition = pendingCaret === null ? 0
                 : lineStarts[Math.max(0, Math.min(lineStarts.length - 1, bufferLine(pendingCaret) - startLine))];
+            placing = false;
+            caretPlaced = false;
             pendingCaret = null;
             view.contentY = 0;
             if (wider) {
@@ -1301,6 +1316,10 @@ Item {
                             Qt.callLater(folds.reveal);
                         }
                         snippetSession.cursorMoved();
+                        if (!root.loading && !root.padding && !root.placing && !root.acting) {
+                            root.caretPlaced = true;
+                            Qt.callLater(root.reportCaret);
+                        }
                         if (root.completions.length && cursorPosition < root.completionFrom)
                             root.completions = [];
                     }
