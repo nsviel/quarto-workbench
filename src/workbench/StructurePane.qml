@@ -5,8 +5,8 @@ import QtQuick.Controls
 import "../core/ui" as Shared
 import "Logic.js" as Logic
 
-// Course, lectures, sections, blocks and illustrated slides: in one tree, or in Overview with one
-// column per document. Both are StructureTree views of the same rows.
+// Lectures, sections, blocks and slides: in Edit mode one tree of the active presentation, with
+// thumbnails; in Overview one column per presentation. Both are StructureTree views of such rows.
 Item {
     id: root
 
@@ -27,20 +27,26 @@ Item {
     readonly property bool dragging: dragIds.length > 0
 
     property bool columnar: false
-    // In Overview, where each document starts among the rows and how many follow its own.
+    // In Overview, where each presentation starts among the rows and how many follow its header.
     readonly property var columns: {
         const result = [];
         rows.forEach((row, index) => {
-            if (row.kind === "document")
+            if (row.column)
                 result.push({head: index, count: 0});
             else if (result.length)
                 result[result.length - 1].count++;
         });
         return result;
     }
-    readonly property int minimumColumnWidth: 420
+    readonly property int minimumColumnWidth: 280
     readonly property int columnWidth: Math.max(minimumColumnWidth, Math.floor(width / Math.max(1, columns.length)))
     readonly property alias board: board
+
+    // What the tree showed last, and how far each presentation was scrolled in it.
+    property string shownRoot: ""
+    property var scrolls: ({})
+    // The selection when the pane was last hidden: unchanged, its scroll is left as it is.
+    property string seen: ""
 
     // The branches the header button folds or unfolds together; documents keep their own state.
     property var branches: []
@@ -111,23 +117,36 @@ Item {
         return true;
     }
 
+    // The header of the column of a presentation, scrolled into view.
+    function showColumn(root) {
+        const view = views().find(item => item.headRow?.root === root);
+        if (view)
+            showRow(view.head);
+    }
+
     function rebuild() {
-        const before = [single].concat(columnar ? views() : []).map(view => ({view, y: view.position()}));
-        const contentX = board.contentX;
-        let expanded = app.expanded;
+        const course = backend.course;
+        const trees = backend.trees;
         if (columnar) {
-            // A column always shows its document, whatever is folded in the tree.
-            expanded = Object.assign({}, expanded);
-            for (const document of backend.documents)
-                expanded[document.path] = true;
+            const before = {};
+            for (const view of views())
+                before[view.headRow?.root] = view.position();
+            const contentX = board.contentX;
+            rows = Logic.overview(course, app.presentations, backend.documents, trees, app.expanded);
+            branches = Logic.branches(course, backend.documents, trees);
+            for (const view of views())
+                view.restore(before[view.headRow?.root] ?? 0);
+            board.contentX = Math.max(0, Math.min(contentX, board.contentWidth - board.width));
+            return;
         }
-        rows = Logic.flatten(backend.course, backend.documents, backend.trees, expanded);
-        branches = Logic.branches(backend.course, backend.documents, backend.trees);
-        const present = views();
-        for (const item of before)
-            if (item.view === single || present.includes(item.view))
-                item.view.restore(item.y);
-        board.contentX = Math.max(0, Math.min(contentX, board.contentWidth - board.width));
+        scrolls[shownRoot] = single.position();
+        shownRoot = app.presentation;
+        // Without an active presentation, everything that could be read is offered.
+        const documents = shownRoot ? backend.documents.filter(item => item.root === shownRoot)
+            : backend.documents;
+        rows = Logic.flatten(course, documents, trees, app.expanded);
+        branches = Logic.branches(course, documents, trees);
+        single.restore(scrolls[shownRoot] ?? 0);
     }
 
     // The row the cursor is on: the shown part when its slide is unfolded, else the node itself.
@@ -177,7 +196,7 @@ Item {
 
     function moveCursor(step, extend) {
         let index = indexOfSelection() + step;
-        while (index >= 0 && index < rows.length && ["course", "cover"].includes(rows[index].kind))
+        while (index >= 0 && index < rows.length && ["course", "presentation", "cover"].includes(rows[index].kind))
             index += step;
         if (index < 0 || index >= rows.length)
             return;
@@ -255,7 +274,7 @@ Item {
         const index = view.indexAt(y);
         let row = rows[index];
         const item = view.itemAt(index);
-        if (!row || !item || ["course", "cover", "title"].includes(row.kind))
+        if (!row || !item || ["course", "presentation", "cover", "title"].includes(row.kind))
             return;
         if (row.doc === dragDoc && dragIds.includes(row.id))
             return;
@@ -294,10 +313,14 @@ Item {
     // The Overview is only kept up to date while it is shown.
     onVisibleChanged: {
         renaming = null;
-        if (visible) {
-            rebuild();
-            reveal();
+        const selected = JSON.stringify([app.doc, app.primary, app.currentPart]);
+        if (!visible) {
+            seen = selected;
+            return;
         }
+        rebuild();
+        if (selected !== seen)
+            reveal();
     }
     onThumbWidthChanged: Qt.callLater(rebuild)
 
@@ -406,6 +429,8 @@ Item {
                     id: column
                     required property int index
                     readonly property var span: root.columns[index] ?? ({head: -1, count: 0})
+                    // The course and the document, or the course alone under a header of its own.
+                    readonly property int lifted: root.rows[span.head]?.kind === "presentation" ? 1 : 2
                     readonly property alias tree: columnTree
                     width: root.columnWidth
                     height: parent?.height ?? 0
@@ -420,8 +445,8 @@ Item {
                         head: column.span.head
                         first: column.span.head + 1
                         count: column.span.count
-                        lifted: 2       // the course and the document
-                        thumbWidth: Math.min(root.thumbWidth, Math.max(128, Math.round(width * 0.35)))
+                        lifted: column.lifted
+                        thumbWidth: root.thumbWidth
                     }
                     Shared.Separator {
                         visible: column.index < repeater.count - 1

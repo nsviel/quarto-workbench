@@ -175,6 +175,13 @@ def titles(state):
     return [row[1] for row in state["rows"] if row[0] in ("slide", "block")]
 
 
+def choose(session, label):
+    """Another presentation, from the selector of the top bar."""
+    assert session.call("click", "Presentation").strip() == "true", "selector"
+    time.sleep(0.4)
+    assert session.call("choosePresentation", label).strip() == "true", label
+
+
 def scenario(session, shots):
     def shot(name):
         if shots:
@@ -247,7 +254,7 @@ def scenario(session, shots):
                  "undo of the transfer")
 
     # Drag and drop, within a lecture and as a copy.
-    session.call("select", "CM1", "single")
+    choose(session, "CM1")
     session.wait(lambda s: s["doc"] == str(session.first), "back to the first lecture")
     session.call("drag", "Gamma", "Alpha", "0.2", "false")
     session.wait(lambda s: titles(s)[1:4] == ["Intro", "Gamma", "Alpha"], "drag before a slide")
@@ -2113,7 +2120,7 @@ def folding_scenario(session, shots=None):
 
 
 def columns_scenario(session):
-    """Overview: one column per document, scrolled and dragged across with the pointer."""
+    """Overview: one column per presentation, scrolled and dragged across with the pointer."""
     def columns():
         return json.loads(session.call("columns"))
 
@@ -2128,17 +2135,23 @@ def columns_scenario(session):
     for name in ("CM3", "CM4", "CM5"):
         (course / "CM" / name).mkdir()
         (course / "CM" / name / "index.qmd").write_text(long if name == "CM3" else f"## {name} only\n")
+    # One presentation of several documents, under its own _quarto.yml.
+    several = course / "CM/CM6"
+    several.mkdir()
+    (several / "_quarto.yml").write_text("format: revealjs\n")
+    (several / "a.qmd").write_text("## Sigma\n")
+    (several / "b.qmd").write_text("## Tau\n\n<!--\n## Hidden\n-->\n\n## Upsilon\n")
+    sources = {path: path.read_bytes() for path in course.rglob("*.qmd")}
     session.wait(lambda s: True, "window")
     session.call("openFolder", course)
     session.wait(lambda s: s["render"] == "ok", "course open")
     original = session.first.read_text()
-    edit_rows = session.state()["rows"]
 
     # The sides folded, the Overview takes the whole window.
     session.call("set", "structureOpen", "false")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
-    until(lambda s, c: len(c["views"]) == 5, "one column per document")
+    until(lambda s, c: len(c["views"]) == 6, "one column per presentation")
     # A long name on the left, then a narrow window: the switch keeps to the middle.
     for width in (1500, 720):
         session.call("resize", width)
@@ -2151,13 +2164,17 @@ def columns_scenario(session):
             assert start <= left and end >= left + size, (start, left, size, end)
             assert not text or room >= 100, ("a message has no room left", room)
     session.call("set", "statusNotice", json.dumps(""))
-    session.call("resize", 1500)
-    time.sleep(0.3)
+    session.call("resize", 1100)
+    time.sleep(0.5)
     board = columns()
     first, second, third = (view["title"] for view in board["views"][:3])
     assert board["content"] > board["width"] and board["board"] == 0, board
-    assert [view["x"] for view in board["views"]] == [n * board["views"][1]["x"] for n in range(5)], board
-    assert all(view["width"] >= 419 for view in board["views"]), board
+    assert [view["x"] for view in board["views"]] == [n * board["views"][1]["x"] for n in range(6)], board
+    assert all(view["width"] >= 279 for view in board["views"]), board
+    assert [view["heading"] for view in board["views"]] == ["CM1", "CM2", "CM3", "CM4", "CM5", "CM6"], board
+    assert [view["slides"] for view in board["views"]][1:] == [1, 40, 1, 1, 3], board
+    assert [view["active"] for view in board["views"]] == [True] + [False] * 5, board
+    assert column("CM6")["rows"] == ["CM6 · a", "Cover", "Sigma", "CM6 · b", "Cover", "Tau", "Hidden", "Upsilon"], board
     # Folded documents show their slides too.
     assert "Delta" in column(second)["rows"] and "Welcome" in column(first)["rows"], board
 
@@ -2203,16 +2220,76 @@ def columns_scenario(session):
     # The header button folds the branches of every document, then unfolds them.
     assert session.call("click", "Fold all").strip() == "true", "fold button"
     until(lambda s, c: "Welcome" not in column(first)["rows"], "all folded")
-    assert "Cover" in column(first)["rows"] and len(columns()["views"]) == 5, columns()
+    assert "Cover" in column(first)["rows"] and len(columns()["views"]) == 6, columns()
     assert session.call("click", "Unfold all").strip() == "true", "unfold button"
     until(lambda s, c: "Welcome" in column(first)["rows"], "all unfolded")
 
-    # Edit shows the single tree again, folds as they were.
-    session.call("set", "overview", "false")
+    # The project panel on the left: every presentation, its documents when it has several.
+    assert {path: path.read_bytes() for path in sources} == sources, "the edits above are all undone"
     session.call("set", "structureOpen", "true")
-    state = session.wait(lambda s: len(s["rows"]) < 30, "tree again")
-    assert [row[1] for row in state["rows"] if row[0] == "document"] == [row[1] for row in edit_rows if row[0] == "document"]
-    assert "Slide 00" not in titles(state), "folded documents are folded again"
+    time.sleep(0.5)
+
+    def project():
+        return json.loads(session.call("project"))
+
+    assert [entry[0] for entry in project()] == ["CM1", "CM2", "CM3", "CM4", "CM5", "CM6", "CM6 · a", "CM6 · b"], project()
+    assert [entry[1] for entry in project()][1:] == [1, 40, 1, 1, 3, 1, 2], project()
+    assert session.call("chooseEntry", "CM5").strip() == "true"
+    until(lambda s, c: s["editor"].startswith("## CM5 only") and c["board"] > 0, "chosen and brought into view")
+    board = columns()
+    fifth = column("CM5")
+    assert board["board"] <= fifth["x"] and fifth["x"] + fifth["width"] <= board["board"] + board["width"] + 1, board
+    assert fifth["active"] and not column("CM1")["active"], board
+    assert [entry[0] for entry in project() if entry[2]] == ["CM5"], project()
+    # The active one is only scrolled back to.
+    session.call("wheel", "CM3", 6000, 0)
+    until(lambda s, c: c["board"] == 0, "scrolled away")
+    assert session.call("chooseEntry", "CM5").strip() == "true"
+    until(lambda s, c: c["board"] > 0, "shown again")
+    # The cursor goes from one column to the next, over the header of several documents.
+    session.call("walk", "1")
+    session.wait(lambda s: s["doc"] == str(several / "a.qmd") and s["primary"] == "doc", "next column")
+    session.call("walk", "-1")
+    session.wait(lambda s: s["editor"].startswith("## CM5 only"), "and back")
+    assert session.call("chooseEntry", "CM6 · b").strip() == "true"
+    session.wait(lambda s: s["doc"] == str(several / "b.qmd") and s["selection"] == ["doc"], "one of its documents")
+    session.call("pressRow", "CM6", "Upsilon", "false")
+    session.wait(lambda s: s["editor"].startswith("## Upsilon"), "a slide of it")
+
+    # Edit shows the tree of the active presentation; each mode is found as it was left.
+    kept, selected = columns(), session.state()["selection"]
+    assert session.call("click", "Edit").strip() == "true"
+    state = session.wait(lambda s: s["editor"].startswith("## Upsilon"), "tree again")
+    assert [row[1] for row in state["rows"] if row[0] == "document"] == ["CM6 · a", "CM6 · b"], state["rows"]
+    assert "Welcome" not in titles(state) and "Upsilon" in titles(state), state["rows"]
+    assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
+    time.sleep(0.5)
+    assert columns() == kept and session.state()["selection"] == selected, (kept, columns())
+    # A header over several documents stands for the presentation, left and come back to.
+    session.call("pressRow", "CM1", "Alpha", "false")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "elsewhere")
+    session.call("pressRow", "CM6", "CM6", "false")
+    session.wait(lambda s: s["editor"].startswith("## Upsilon"), "back where it was left")
+
+    # The tree keeps its scroll, away from the selection, over a round trip through Overview.
+    session.call("chooseEntry", "CM3")
+    session.wait(lambda s: s["editor"].startswith("## Slide 00"), "the long one")
+    assert session.call("click", "Edit").strip() == "true"
+    time.sleep(0.5)
+    position = int(session.call("treeScroll", "900"))
+    assert position > 500, position
+    for label in ("Overview (Ctrl+Shift+O)", "Edit"):
+        assert session.call("click", label).strip() == "true", label
+        time.sleep(0.5)
+    assert int(session.call("treeScroll", "0")) == position, (position, session.call("treeScroll", "0"))
+    assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
+
+    session.call("resize", 720)
+    session.call("set", "toolsOpen", "true")
+    time.sleep(0.8)
+    widths = json.loads(session.call("widths"))
+    assert widths["tree"] >= 200 and widths["tools"] >= 212 and columns()["width"] >= 280, (widths, columns())
+    assert {path: path.read_bytes() for path in sources} == sources, "navigating changed a source"
 
 
 def diagnostics_scenario(session):
@@ -2492,21 +2569,28 @@ exec "{shutil.which('q2')}" "$@"
     session.call("select", "Gamma", "single")
     session.wait(lambda s: s["editor"].startswith("## Gamma"), "a slide of the first")
 
-    # The folder refuses writes: neither the selector nor a row of another presentation leaves it.
+    # The folder refuses writes: neither the selector, nor a row of another presentation in Overview,
+    # nor the project panel leaves it.
     first.chmod(0o500)
     try:
-        for leave in ("selector", "row"):
+        for leave in ("selector", "row", "panel"):
             session.call("type", f"{leave} ")
             if leave == "selector":
                 choose("CM2")
             else:
-                session.call("select", "CM2", "single")
+                session.call("set", "overview", "true")
+                time.sleep(0.5)
+                if leave == "row":
+                    session.call("pressRow", "CM2", "Delta", "false")
+                else:
+                    assert session.call("chooseEntry", "CM2").strip() == "true", "project panel"
             state = session.wait(lambda s: any(p[1].startswith("Not saved") for p in s["problems"])
                                  and not s["inFlight"], f"failed save by the {leave}")
             time.sleep(1)
             state = session.state()
             assert state["doc"] == str(session.first) and f"{leave} " in state["editor"], state["editor"]
             assert view()["name"] == "CM1" and session.first.read_text() == original, view()
+            session.call("set", "overview", "false")
     finally:
         first.chmod(0o700)
     choose("CM2")

@@ -40,8 +40,9 @@ remains possible.
 
 The active presentation is that of the active document, in both modes. As soon as
 there are several, a selector next to the folder names it and switches to
-another; choosing a slide of another one in **Structure** or **Overview** switches
-too. Both views keep showing the whole project.
+another. In Edit mode, **Structure** shows the active presentation alone; in
+[Overview](#overview), the whole project is laid out, and choosing anything of
+another presentation switches to it.
 
 | Specific to each presentation | Common to the window |
 |---|---|
@@ -59,7 +60,7 @@ Three columns, which first take 20, 52 and 28 % of the window:
 
 | Column | Content |
 |---|---|
-| left, navigation | **Structure** |
+| left, navigation | **Structure**; in Overview, **Project** |
 | centre, work | **Slide**, and under it the editor; or **Overview** in their place |
 | right, tools | **Resources**, under it the dock (assistant, terminal), and at the very bottom the diagnostics |
 
@@ -72,10 +73,11 @@ of the four panes folds down to its header or takes its whole column for a while
 room above the diagnostics). No pane is recreated: sessions, conversations,
 processes and scroll positions remain.
 
-- **Structure**: under its header, the course tree with thumbnails, over the
-  whole height, single or multiple selection, structural operations. The button
-  on the right of the header folds at once the covers, sections and blocks of all
-  documents, then unfolds them; documents keep their state.
+- **Structure**: under its header, the tree of the active presentation with
+  thumbnails, over the whole height, single or multiple selection, structural
+  operations. The button on the right of the header folds at once the covers,
+  sections and blocks of the documents shown, then unfolds them; documents keep
+  their state. Each presentation keeps its scroll position.
 - **Editor**: the QMD source of the selection only, with the line numbers of the
   file. Its header carries undo, redo, recompile, search, maximise and fold.
 - **Slide**: the image in the native format of the slide, in the largest possible
@@ -88,15 +90,8 @@ the active document, in a secondary shade (omitted when it has the same name). I
 the middle of the window, whatever the width of the two sides, the switch between
 the two modes, the active one on a coloured background:
 
-- **Overview** (`Ctrl+Shift+O`) replaces the editor and the slide with **one
-  column per document** under its name; the side columns remain. Going to the
-  editor leaves it. Each column scrolls on its own; when they do not all fit (at
-  least 420 px each), the horizontal bar, the horizontal wheel or `Shift`+wheel
-  move across the whole. Documents are always unfolded there, without touching the
-  folds of Edit mode. Selection, menu, renaming, keyboard and drag and drop are
-  those of the tree; the header of a column stands for the document row (select
-  it, its menu, drop on it to append at the end), and a drag near an edge
-  scrolls.
+- **Overview** (`Ctrl+Shift+O`) lays the whole project out in place of the editor
+  and the slide: see [below](#overview).
 - **Edit** brings back the editor and the slide as they were.
 
 In a narrow window, the folder name and then the text beside it are shortened. On
@@ -113,6 +108,32 @@ A click on the header folds Slide or Resources, the other pane of the column
 taking the room. Until their splitters have been moved, the slide takes the width
 of the centre (at most half of the height) and the dock 60 % of the right column;
 afterwards the chosen shares are kept.
+
+### Overview
+
+The centre shows **one column per presentation**, as text: covers, sections,
+blocks and slides, a slide that renders several unfolding into them. No
+thumbnails: they stay in **Structure**.
+
+- The header of a column names the presentation and counts the slides of its deck
+  (title slides included, hidden slides excluded). The active presentation has an
+  accented name and a line over its header.
+- With a single document, the header stands for its row: select it, its menu,
+  drop on it to append at the end. With several documents, each has its row in the
+  column, and the header only switches to the presentation.
+- Each column scrolls on its own; when they do not all fit (at least 280 px each),
+  the horizontal bar, the horizontal wheel or `Shift`+wheel move across the whole.
+- Documents are always unfolded there, without touching the folds of Edit mode;
+  covers, sections and blocks fold in both modes together.
+- Selection, menu, renaming, keyboard and drag and drop are those of the tree,
+  moves and copies between presentations included; a drag near an edge scrolls.
+  Double click or `Enter` goes to the editor.
+
+On the left, **Project** lists the presentations, with their documents when they
+have several, and their slide counts. Choosing one makes it active, where it was
+left, and brings its column into view; `↑` `↓` go from one to the next.
+
+Selection, folds and scroll positions are kept when switching between modes.
 
 ### Surfaces
 

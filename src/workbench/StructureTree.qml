@@ -4,8 +4,8 @@ import QtQuick
 import QtQuick.Controls
 import "../core/ui" as Shared
 
-// One scrolling run of the rows of a StructurePane: all of them, or one document of the Overview
-// under its name. The pane keeps the model, the selection, the drag and the rename.
+// One scrolling run of the rows of a StructurePane: all of them, or one presentation of the Overview
+// under its header. The pane keeps the model, the selection, the drag and the rename.
 Item {
     id: root
 
@@ -14,11 +14,11 @@ Item {
     property int count: 0
     property int lifted: 0          // levels of the tree left out on the left
     property int head: -1           // the row shown as the header, if any
-    property int thumbWidth: 128
+    property int thumbWidth: 128    // 0: titles alone
     readonly property var app: pane.app
     readonly property var headRow: pane.rows[head] ?? null
     readonly property alias view: list
-    readonly property int headerHeight: head >= 0 ? 28 : 0
+    readonly property int headerHeight: head >= 0 ? 30 : 0
 
     function depthOf(row) {
         return Math.max(0, (row?.depth ?? 0) - lifted);
@@ -74,13 +74,35 @@ Item {
             : target ? Shared.Config.buttonHover
             : root.pane.hoverIndex === root.head ? Shared.Config.surfaceHover : Shared.Config.surfaceHeader
 
+        readonly property bool active: !!root.headRow && root.headRow.root === root.app.presentation
+
+        // The active presentation, whatever is selected in it.
+        Rectangle {
+            objectName: "activeColumn"
+            visible: header.active
+            width: parent.width
+            height: 2
+            color: Shared.Config.accent
+        }
         Caption {
-            anchors.fill: parent
+            anchors.left: parent.left
             anchors.leftMargin: 10
-            anchors.rightMargin: 10
-            text: root.headRow?.title ?? ""
+            anchors.right: total.left
+            anchors.rightMargin: 8
+            height: parent.height
+            text: root.headRow?.heading ?? ""
             font.bold: true
-            color: Shared.Config.textPrimary
+            color: header.active ? Shared.Config.accent : Shared.Config.textPrimary
+        }
+        Caption {
+            id: total
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            height: parent.height
+            text: root.headRow?.slides === null || root.headRow?.slides === undefined ? ""
+                : root.headRow.slides + (root.headRow.slides === 1 ? " slide" : " slides")
+            color: Shared.Config.textMuted
+            font.pixelSize: Shared.Config.popupFontMini
         }
 
         MouseArea {
@@ -89,6 +111,12 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onPressed: mouse => {
                 list.forceActiveFocus();
+                // Over several documents the header stands for none of them.
+                if (root.headRow.kind === "presentation") {
+                    if (mouse.button === Qt.LeftButton)
+                        root.app.switchPresentation(root.headRow.root);
+                    return;
+                }
                 if (!header.selected || mouse.button === Qt.LeftButton)
                     root.app.select(root.headRow, "single", root.pane.rows);
                 if (mouse.button === Qt.RightButton)
@@ -120,7 +148,7 @@ Item {
             readonly property int at: root.first + index     // in the rows of the pane
             readonly property var row: root.pane.rows[at] ?? null
             readonly property int depth: root.depthOf(row)
-            readonly property bool illustrated: !!row?.slide && row.kind !== "document"
+            readonly property bool illustrated: root.thumbWidth > 0 && !!row?.slide && row.kind !== "document"
             readonly property var allImages: illustrated
                 ? root.pane.backend.thumbs[row.doc]?.[row.slide.hash] ?? [] : []
             // A part shows its own slide.
@@ -188,7 +216,7 @@ Item {
                 text: line.row?.title ?? ""
                 color: ["block", "cover"].includes(line.row?.kind) ? Shared.Config.structureBlock
                     : line.row?.untitled || line.row?.kind === "part" ? Shared.Config.textSecondary : Shared.Config.textPrimary
-                font.bold: ["course", "block", "cover", "section"].includes(line.row?.kind)
+                font.bold: ["course", "document", "block", "cover", "section"].includes(line.row?.kind)
                 font.italic: line.row?.untitled === true || line.row?.kind === "title"
                     || line.row?.node?.hidden === true
             }

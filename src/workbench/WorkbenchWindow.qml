@@ -164,6 +164,21 @@ FloatingWindow {
         return own.some(item => item.path === visit?.doc) ? visit : {doc: own[0]?.path ?? "", id: "", hash: ""};
     }
 
+    // Chosen in the project panel: the active one already is only brought into view.
+    function showPresentation(root) {
+        if (root === presentation)
+            board.showColumn(root);
+        else
+            switchPresentation(root);
+    }
+
+    function showDocument(path) {
+        editor.whenSaved(() => {
+            select({kind: "document", doc: path, id: "doc"});
+            revealSelection();
+        }, "switch");
+    }
+
     function switchPresentation(root) {
         if (root === presentation)
             return;
@@ -384,6 +399,8 @@ FloatingWindow {
                 return;
             }
             remember();
+            // The tree shows this presentation alone: its document comes unfolded.
+            expanded = Object.assign({}, expanded, {[path]: true});
         }
         part = shownPart ?? -1;
         doc = path;
@@ -419,7 +436,7 @@ FloatingWindow {
 
     // `rows` are those of the view the row was taken from: a range follows their order.
     function select(row, mode, rows = structure.rows) {
-        if (!row || row.kind === "course")
+        if (!row || row.kind === "course" || row.kind === "presentation")
             return;
         if (row.kind === "document" && !backend.trees[row.doc])
             return;
@@ -454,7 +471,7 @@ FloatingWindow {
         }
     }
 
-    // The tree of the left column and the Overview of the centre show the same rows.
+    // What the keyboard and the thumbnails follow: the tree, or the Overview when it is shown.
     readonly property var structure: overview ? board : tree
 
     function rebuildStructure() {
@@ -1125,23 +1142,32 @@ FloatingWindow {
                 readonly property real workWidth: width - workX
                     - (window.toolsOpen ? toolsWidth + splitterWidth : 0)
 
+                // The left column: the active presentation to edit, the whole project in Overview.
                 StructurePane {
                     id: tree
-                    visible: window.structureOpen
+                    visible: window.structureOpen && !window.overview
                     width: columns.structureWidth
                     height: parent.height
                     backend: backend
                     app: window
                     thumbWidth: Math.max(96, Math.min(176, width * 0.3))
                 }
+                ProjectPane {
+                    objectName: "projectPane"
+                    visible: window.structureOpen && window.overview
+                    width: columns.structureWidth
+                    height: parent.height
+                    backend: backend
+                    app: window
+                }
                 Splitter {
                     objectName: "structureSplitter"
                     visible: window.structureOpen
-                    x: tree.width
+                    x: columns.structureWidth
                     width: implicitWidth
                     height: parent.height
                     onMoved: delta => window.structureShare
-                        = columns.structureFit(tree.width + delta) / columns.width
+                        = columns.structureFit(columns.structureWidth + delta) / columns.width
                 }
 
                 // In the centre, the Overview or the slide over the editor.
@@ -1155,7 +1181,7 @@ FloatingWindow {
                     backend: backend
                     app: window
                     columnar: true
-                    thumbWidth: 240
+                    thumbWidth: 0
                 }
                 SplitColumn {
                     id: work

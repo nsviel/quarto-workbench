@@ -200,7 +200,10 @@ ShellRoot {
         function resizeHeight(height: int): void { mouse.Window.window.height = height; }
         function widths(): string {
             const size = name => pane(name).visible ? pane(name).width : 0;
-            return JSON.stringify({window: window.contentItem.width, tree: size("StructurePane"),
+            // The left column: the tree, or the project panel in Overview.
+            const project = named(window.contentItem, "projectPane");
+            return JSON.stringify({window: window.contentItem.width,
+                tree: size("StructurePane") || (project.visible ? project.width : 0),
                 work: size("EditorPane"), tools: size("Dock")});
         }
 
@@ -546,6 +549,8 @@ ShellRoot {
             return JSON.stringify({board: tree.board.contentX, width: tree.board.width,
                 content: tree.board.contentWidth, views: tree.views().map(view => ({
                     title: tree.rows[view.head]?.title ?? "", x: view.parent.x, width: view.width,
+                    heading: tree.rows[view.head]?.heading ?? "", slides: tree.rows[view.head]?.slides ?? null,
+                    active: named(view, "activeColumn").visible,
                     y: Math.round(view.view.contentY - view.view.originY),
                     rows: tree.rows.slice(view.first, view.first + view.count).map(row => row.title)}))});
         }
@@ -553,7 +558,7 @@ ShellRoot {
         // Where a row is in the window, by its title and the column that holds it.
         function rowPoint(document: string, title: string, ratio: real): var {
             const tree = named(window.contentItem, "overview");
-            const head = tree.rows.findIndex(row => row.kind === "document" && row.title === document);
+            const head = tree.rows.findIndex(row => row.column && row.title === document);
             const index = title === document ? head
                 : tree.rows.findIndex((row, at) => at > head && row.title === title);
             tree.showRow(index);
@@ -574,6 +579,35 @@ ShellRoot {
             const end = rowPoint(to, target, ratio);
             mouse.mouseMove(window.contentItem, end.x, end.y, -1, Qt.LeftButton);
             mouse.mouseRelease(window.contentItem, end.x, end.y);
+        }
+
+        // The entries of the project panel, and a click on the one named.
+        function projectItems(): var {
+            const found = [];
+            const visit = item => {
+                if (item.objectName === "projectEntry" && item.visible)
+                    found.push(item);
+                for (const child of item.children)
+                    visit(child);
+            };
+            visit(named(window.contentItem, "projectPane"));
+            return found.sort((a, b) => a.index - b.index);
+        }
+        function project(): string {
+            return JSON.stringify(projectItems().map(item => [item.entry.label, item.entry.slides, item.current]));
+        }
+        function chooseEntry(label: string): bool {
+            const found = projectItems().find(item => item.entry.label === label);
+            if (found)
+                mouse.mouseClick(found);
+            return !!found;
+        }
+
+        // How far the tree of Edit mode is scrolled, after moving it by `step`.
+        function treeScroll(step: int): int {
+            const view = pane("StructurePane").views()[0];
+            view.scrollBy(step);
+            return Math.round(view.position());
         }
 
         function wheel(document: string, x: int, y: int): void {

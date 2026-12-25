@@ -40,6 +40,8 @@ A workspace dedicated to writing and composing presentations:
 
 A workspace dedicated to higher-level presentation organization.
 
+It lays out the presentations of a project side by side, one structural column each, with a project panel to move between them.
+
 Overview is evolving toward a multi-document environment for organizing sections, presentations and complete courses, with structural navigation and reorganization across documents.
 
 Both modes operate on the same Quarto sources.
