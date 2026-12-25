@@ -1471,7 +1471,7 @@ FloatingWindow {
                     objectName: "modeSwitch"
                     anchors.centerIn: parent
                     overview: window.overview
-                    onChosen: overview => window.overview = overview
+                    onModeChosen: overview => window.overview = overview
                 }
                 RowLayout {
                     objectName: "windowActions"

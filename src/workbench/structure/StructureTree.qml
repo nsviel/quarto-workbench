@@ -20,7 +20,7 @@ Item {
     readonly property var app: pane.app
     readonly property var headRow: pane.rows[head] ?? null
     readonly property alias view: list
-    readonly property int headerHeight: head >= 0 ? 44 : 0
+    readonly property int headerHeight: header.height
 
     function depthOf(row) {
         return Math.max(0, (row?.depth ?? 0) - lifted);
@@ -94,95 +94,12 @@ Item {
             scrollBy(-(event.pixelDelta.y || event.angleDelta.y * 0.65));
     }
 
-    Rectangle {
+    ColumnHeader {
         id: header
-        visible: root.head >= 0
         width: parent.width
-        height: root.headerHeight
-        readonly property bool selected: root.pane.isSelected(root.headRow)
-        readonly property bool target: root.pane.dragging && root.pane.dropIndex === root.head
-            && !root.pane.dropProblem
-        color: selected ? Shared.Config.accentSurface
-            : target ? Shared.Config.buttonHover
-            : root.pane.hoverIndex === root.head ? Shared.Config.surfaceHover : Shared.Config.surfaceHeader
-
-        readonly property bool active: !!root.headRow && root.headRow.doc === root.app.doc
-
-        // The active presentation, whatever is selected in it.
-        Rectangle {
-            objectName: "activeColumn"
-            visible: header.active
-            width: parent.width
-            height: 2
-            color: Shared.Config.accent
-        }
-        Shared.Caption {
-            anchors.left: parent.left
-            anchors.leftMargin: 10
-            anchors.right: total.left
-            anchors.rightMargin: 8
-            y: 4
-            text: (root.headRow?.local && root.headRow.expandable ? (root.headRow.open ? "▼ " : "▶ ") : "")
-                + (root.headRow?.heading ?? "")
-            font.bold: true
-            color: header.active ? Shared.Config.accent : Shared.Config.textPrimary
-        }
-        Shared.Caption {
-            anchors.left: parent.left
-            anchors.leftMargin: 10
-            anchors.right: parent.right
-            anchors.rightMargin: 10
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 4
-            objectName: "columnName"
-            // What tells it from one titled alike; its path is in the tooltip.
-            text: (root.headRow ? root.app.shortNames[root.headRow.doc] ?? "" : "")
-                + (root.headRow?.summary ? " · " + root.headRow.summary : "")
-            color: Shared.Config.textMuted
-            font.pixelSize: Shared.Config.popupFontMini
-        }
-        Shared.Caption {
-            id: total
-            objectName: "columnCount"
-            anchors.right: parent.right
-            anchors.rightMargin: 10
-            y: 4
-            text: root.headRow?.slides === null || root.headRow?.slides === undefined ? ""
-                : Logic.slidesText(root.headRow.slides, root.headRow.hiddenSlides)
-            color: Shared.Config.textMuted
-            font.pixelSize: Shared.Config.popupFontMini
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onPressed: mouse => {
-                list.forceActiveFocus();
-                // The triangle before the title of a summary opens it, without choosing it.
-                if (mouse.button === Qt.LeftButton && root.headRow.local && root.headRow.expandable
-                        && mouse.x < 26 && mouse.y < height / 2) {
-                    root.app.toggle(root.headRow);
-                    return;
-                }
-                if (!header.selected || mouse.button === Qt.LeftButton)
-                    root.app.select(root.headRow, "single", root.pane.rows);
-                if (mouse.button === Qt.RightButton)
-                    root.pane.openMenu(this, mouse.x, mouse.y);
-            }
-            onPositionChanged: root.pane.hoverIndex = root.head
-            onExited: root.pane.hoverIndex = -1
-            onDoubleClicked: mouse => {
-                if (mouse.button === Qt.LeftButton && root.headRow?.local && root.headRow.expandable && mouse.x >= 26)
-                    root.app.toggle(root.headRow);
-            }
-            onWheel: wheel => wheel.accepted = root.pane.scrollColumns(wheel)
-
-            Shared.StatusTooltip {
-                visible: parent.containsMouse && !root.pane.dragging
-                text: root.headRow ? root.app.documentPath(root.headRow.doc) : ""
-            }
-        }
+        pane: root.pane
+        head: root.head
+        keyboard: list
     }
 
     ListView {

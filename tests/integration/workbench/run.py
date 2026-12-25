@@ -3461,8 +3461,8 @@ def project_scenario(session, project):
     print(f"project: longest interface gap over those scrolls {float(session.call('longestGap')):.0f} ms; cache "
           f"{cached(session)[0]} files {cached(session)[1] / 1e6:.1f} MB; memory {memory(session)}", flush=True)
     sheet = json.loads(session.call("sheetLayout"))
-    assert sheet["columns"] >= 2 and len({cell["y"] for cell in sheet["cells"]}) >= 2, sheet["columns"]
-    print(f"project: contact sheet of {sheet['columns']} columns, {sheet['width']:.0f} px", flush=True)
+    assert sheet["sheets"] == len(paths) and len({cell["y"] for cell in sheet["cells"]}) >= 2, sheet["sheets"]
+    print(f"project: {sheet['sheets']} contact sheets of {sheet['columns']} abreast, {sheet['width']:.0f} px", flush=True)
     session.call("mode", "structure")
     session.until(lambda: len(json.loads(session.call("columns"))["views"]) == len(labels), "columns", 30)
     views = session.stable(lambda: json.loads(session.call("columns")))["views"]
@@ -4056,6 +4056,10 @@ def modes_scenario(session):
     session.call("hover", "modeSwitch")
     session.until(lambda: fills() == [0, 0], "transparent again", 10, fills)
 
+    switch = json.loads(session.call("overviewHeader"))
+    assert switch["segments"] == sorted(switch["segments"]) and switch["segments"][-1] < switch["title"], switch
+    assert switch["resources"] == "CM2", switch
+
     # Structure is the default: the hierarchy.
     until(lambda v: len(v["views"]) == 4, "four presentations")
     assert view()["mode"] == "structure", view()["mode"]
@@ -4171,7 +4175,7 @@ def modes_scenario(session):
     displayed(3, "second left out")
     assert loose.read_text() == before and all(path.read_text() == text for path, text in original.items())
 
-    # Thumbnails: a sheet in as many columns as fit, each presentation apart, pictures on screen alone.
+    # Thumbnails: a column per presentation, as in the other modes, its slides in as many as fit abreast.
     at("thumbnails")
     session.call("scrollBoard", 0, 0)
     pictured(session)
@@ -4181,23 +4185,26 @@ def modes_scenario(session):
 
     def laid_out():
         found = session.stable(sheet)
-        assert found["visible"] and found["cells"], found
-        lines = {}
+        assert found["visible"] and found["cells"] and found["sheets"] == 3, found
+        lines, spans = {}, {}
         for cell in found["cells"]:
-            lines.setdefault(cell["y"], []).append(cell)
-        assert all(len({cell["doc"] for cell in line}) == 1 and len(line) <= found["columns"]
-                   for line in lines.values()), found
-        assert all(abs(cell["width"] / cell["height"] - 1050 / 700) < 0.05 and cell["x"] + cell["width"] <= found["width"]
+            lines.setdefault((cell["column"], cell["y"]), []).append(cell)
+            spans.setdefault(cell["column"], []).append(cell)
+        assert all(len({cell["doc"] for cell in cells}) == 1 for cells in spans.values()), found
+        assert all(max(cell["x"] + cell["width"] for cell in spans[left]) <= min(cell["x"] for cell in spans[left + 1])
+                   for left in range(len(spans) - 1)), found
+        assert all(len(line) <= found["columns"] for line in lines.values()), found
+        assert all(abs(cell["width"] / cell["height"] - 1050 / 700) < 0.05 and cell["inside"]
                    for cell in found["cells"]), found
         return found, max(map(len, lines.values()))
 
     wide, most = laid_out()
-    assert wide["columns"] >= 3 and most >= 3, (wide["columns"], most)
-    session.call("resize", 900)
-    session.until(lambda: sheet()["columns"] < wide["columns"], "fewer columns", 10, sheet)
+    assert wide["columns"] >= 2 and most >= 2, (wide["columns"], most)
+    session.call("resize", 2400)
+    session.until(lambda: sheet()["columns"] > wide["columns"], "more abreast", 10, sheet)
     laid_out()
     session.call("resize", 1500)
-    session.until(lambda: sheet()["columns"] == wide["columns"], "columns again", 10, sheet)
+    session.until(lambda: sheet()["columns"] == wide["columns"], "as before", 10, sheet)
 
     # Each mode draws the same whatever mode was left for it.
     def drawn(mode):

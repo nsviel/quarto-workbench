@@ -157,36 +157,39 @@ ShellRoot {
                         title: row.title, count: row.count ?? null, open: row.open, tint: row.tint ?? null,
                         description: row.node?.description ?? "", selected: board.isSelected(row)}))}))});
         }
-        // The contact sheet as laid out: its columns, and the cells on screen.
+        // The contact sheets as laid out: the cells to a line, and what is on screen.
         function sheetLayout(): string {
             const board = named(window.contentItem, "overview");
-            const sheet = named(board, "sheet");
-            const cells = [];
-            const visit = item => {
-                if (item.objectName === "sheetCell" && item.row) {
-                    const at = item.mapToItem(sheet, 0, 0);
-                    cells.push({title: item.row.title, doc: item.row.doc.split("/").slice(-2)[0],
-                        banded: named(item.parent, "sheetBand").visible,
-                        x: Math.round(at.x), y: Math.round(at.y), width: item.width, height: item.height});
-                }
-                item.children.forEach(visit);
-            };
-            visit(sheet);
-            const groups = [];
-            const headers = item => {
-                if (item.objectName === "sheetGroup" && item.visible)
-                    groups.push({title: item.title, count: item.count, open: item.row.open,
-                        y: Math.round(item.mapToItem(sheet, 0, 0).y)});
-                item.children.forEach(headers);
-            };
-            headers(sheet);
-            return JSON.stringify({visible: sheet.visible, width: sheet.width, columns: sheet.columns,
-                cells: cells.sort((a, b) => a.y - b.y || a.x - b.x), groups: groups.sort((a, b) => a.y - b.y)});
+            const sheets = board.views().filter(view => view.objectName === "sheet");
+            const cells = [], groups = [];
+            for (const sheet of sheets) {
+                const visit = item => {
+                    if (item.objectName === "sheetCell" && item.row) {
+                        const at = item.mapToItem(board, 0, 0);
+                        cells.push({title: item.row.title, doc: item.row.doc.split("/").slice(-2)[0],
+                            banded: named(item.parent, "sheetBand").visible, column: sheets.indexOf(sheet),
+                            x: Math.round(at.x), y: Math.round(at.y), width: item.width, height: item.height,
+                            inside: item.mapToItem(sheet, item.width, 0).x <= sheet.width});
+                    } else if (item.objectName === "sheetGroup" && item.visible) {
+                        groups.push({title: item.title, count: item.count, open: item.row.open,
+                            column: sheets.indexOf(sheet), y: Math.round(item.mapToItem(board, 0, 0).y)});
+                    }
+                    item.children.forEach(visit);
+                };
+                visit(sheet);
+            }
+            return JSON.stringify({visible: sheets.length > 0, width: board.width, sheets: sheets.length,
+                columns: sheets[0]?.columns ?? 0,
+                cells: cells.sort((a, b) => a.column - b.column || a.y - b.y || a.x - b.x),
+                groups: groups.sort((a, b) => a.column - b.column || a.y - b.y)});
         }
-        // The triangle of a block of the contact sheet.
+        // The triangle of a block of a contact sheet.
         function foldGroup(document: string, title: string): void {
             const at = rowPoint(document, title, 0.5);
-            const sheet = named(named(window.contentItem, "overview"), "sheet");
+            const board = named(window.contentItem, "overview");
+            const head = board.rows.findIndex(row => row.column
+                && [row.title, row.detail, window.documentPath(row.doc)].includes(document));
+            const sheet = board.views().find(view => view.head === head);
             mouse.mouseClick(window.contentItem, sheet.mapToItem(window.contentItem, sheet.margin + 14, 0).x, at.y);
         }
         // What Overview draws, delegate by delegate, to compare a mode with itself.
@@ -267,6 +270,14 @@ ShellRoot {
                 fills: ["folderButton", "presentationButton"].map(name =>
                     named(window.contentItem, name).background.color.a),
                 modes: [x("editorMode"), x("overviewMode")]});
+        }
+        // The header of Overview, its modes then its title, and what that of the resources is about.
+        function overviewHeader(): string {
+            const x = name => Math.round(named(window.contentItem, name).mapToItem(window.contentItem, 0, 0).x);
+            return JSON.stringify({segments: ["modeStructure", "modeBlocks", "modeThumbnails"].map(x),
+                title: Math.round(named(named(window.contentItem, "overview"), "structureHeader")
+                    .mapToItem(window.contentItem, 0, 0).x),
+                resources: named(named(window.contentItem, "resourcesHeader"), "headerDetail").text});
         }
         // The indicators as they are written: the project, each column header and each row.
         function indicators(): string {
@@ -844,7 +855,7 @@ ShellRoot {
             const tree = named(window.contentItem, "overview");
             return JSON.stringify({board: tree.board.contentX, width: tree.board.width,
                 content: tree.board.contentWidth, views: tree.views().map(view => ({
-                    title: tree.rows[view.head]?.title ?? "", x: view.parent.x, width: view.width,
+                    title: tree.rows[view.head]?.title ?? "", x: view.parent.parent.x, width: view.width,
                     heading: tree.rows[view.head]?.heading ?? "", detail: window.documentPath(tree.rows[view.head]?.doc ?? ""), slides: tree.rows[view.head]?.slides ?? null,
                     active: named(view, "activeColumn").visible,
                     y: Math.round(view.view.contentY - view.view.originY),
@@ -860,7 +871,8 @@ ShellRoot {
                 : tree.rows.findIndex((row, at) => at >= head && row.title === title);
             tree.showRow(index);
             const item = tree.viewOf(index).itemAt(index);
-            return item.mapToItem(window.contentItem, 120, item.height * ratio);
+            // A thumbnail may be narrower than where a row is otherwise pressed.
+            return item.mapToItem(window.contentItem, Math.min(120, item.width / 2), item.height * ratio);
         }
 
         function pressRow(document: string, title: string, right: bool): void {

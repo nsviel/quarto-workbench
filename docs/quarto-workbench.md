@@ -164,7 +164,7 @@ afterwards the chosen shares are kept.
 
 ### Overview
 
-Three modes, chosen with the buttons of its header and remembered for each
+Three modes, chosen with the switch at the left of its header and remembered for each
 project. They are views of one structural model: selection, menu, keys, drag and
 drop, undo and transfers between presentations are the same in all.
 
@@ -172,7 +172,7 @@ drop, undo and transfers between presentations are the same in all.
 |---|---|
 | **Structure** (default) | one column per presentation: cover, sections, blocks and slides in their hierarchy, each slide beside its thumbnail |
 | **Blocks** | one column per presentation: a coloured area per block, with its title, slide count and description |
-| **Thumbnails** | a contact sheet: every slide, presentation after presentation, block by block |
+| **Thumbnails** | one column per presentation: a contact sheet of every slide, block by block |
 
 - In **Structure**, the headers of sections and blocks stay compact, without a
   thumbnail.
@@ -183,8 +183,8 @@ drop, undo and transfers between presentations are the same in all.
   nothing is changed unseen. The colours only tell neighbouring blocks apart.
 - A double click on the [description](#block-descriptions) of a block, or **Edit
   description…** in its menu, edits it (`Ctrl+Enter` saves, `Esc` cancels).
-- **Thumbnails** takes as many columns as its width holds, in the shape of the
-  slides, without titles; a header names each presentation. A slide opening a
+- A column of **Thumbnails** holds as many slides abreast as its width allows, in
+  their shape, without titles. A slide opening a
   section stands for that section: it selects and moves it whole. `←` `→` go
   from one slide to the next, `↑` `↓` a line at a time, `F2` asks for the name.
   Only the thumbnails on screen are captured.
@@ -195,7 +195,7 @@ drop, undo and transfers between presentations are the same in all.
   opens it, for as long as the window. As in **Blocks**, nothing acts on a
   selection that a closed block hides before showing it, and a range that only
   passes into an open block does not take the whole of it.
-- Columns (**Structure**, **Blocks**) scroll on their own; when they do not all
+- Columns scroll on their own; when they do not all
   fit (at least 280 px each), the horizontal bar, the horizontal wheel or
   `Shift`+wheel move across them.
 - The header of a presentation stands for the document: select it, its menu, drop

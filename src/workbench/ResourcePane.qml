@@ -257,7 +257,9 @@ ColumnLayout {
     PaneHeader {
         Layout.fillWidth: true
         above: Shared.Config.compactSpacing
+        objectName: "resourcesHeader"
         title: "Resources"
+        detail: root.app.shortNames[root.app.doc] ?? ""
         summary: root.backend.resources.root.split("/").pop() || ""
         open: root.open
         onToggled: root.toggled()

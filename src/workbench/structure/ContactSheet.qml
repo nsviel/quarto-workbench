@@ -5,44 +5,46 @@ import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
 
-// The Thumbnails mode of a StructurePane: the slides of the presentations shown, one after the other,
-// in as many columns as the width holds, each block starting a grid under its header. It offers the pane
-// what a StructureTree does; the pane keeps the model, the selection, the drag and the operations. Only
-// the lines on screen exist.
+// The Thumbnails mode of a StructurePane, one presentation under its header: its slides in as many
+// columns as the width holds, each block starting a grid under its own. It offers the pane what a
+// StructureTree does; the pane keeps the model, the selection, the drag and the operations. Only the
+// lines on screen exist.
 Item {
     id: root
 
     required property var pane
     readonly property var app: pane.app
     // What the pane asks of any of its views.
-    readonly property int first: 0
-    readonly property int count: pane.rows.length
-    readonly property int head: -1
-    readonly property var headRow: null
-    readonly property int headerHeight: 0
-    readonly property bool onScreen: true
+    property int first: 0           // the first row of the pane shown here
+    property int count: 0
+    property int head: -1           // the row shown as the header
+    property bool onScreen: true    // a column scrolled out of the board loads no picture
+    readonly property var headRow: pane.rows[head] ?? null
+    readonly property int headerHeight: header.height
     readonly property alias view: list
 
-    readonly property int margin: 12
+    readonly property int margin: 10
     readonly property int gap: 8
-    readonly property int headingHeight: 32
     readonly property int groupHeight: 26
     readonly property int breakHeight: 12       // above the slides that follow a block without being in it
-    readonly property int minimumCell: 180
+    readonly property int minimumCell: 125    // two abreast in the narrowest column
     readonly property int columns: Math.max(1, Math.floor((width - 2 * margin + gap) / (minimumCell + gap)))
     readonly property int cellWidth: Math.max(1, Math.floor((width - 2 * margin - (columns - 1) * gap) / columns))
 
-    // {head: row} for a presentation or a block, {cells: [rows]} for a line of slides.
+    // {head: row} for a block, {cells: [rows]} for a line of slides.
     readonly property var lines: {
         const result = [];
         let cells = null;
         let within = "";        // the block of the slides or header last listed
-        pane.rows.forEach((row, index) => {
-            if (row.column || row.group) {
-                result.push({head: index, group: row.group === true});
+        for (let index = first; index < first + count; ++index) {
+            const row = pane.rows[index];
+            if (!row)
+                break;
+            if (row.group) {
+                result.push({head: index});
                 cells = null;
-                within = row.group ? row.key : "";
-                return;
+                within = row.key;
+                continue;
             }
             if (!cells || cells.length === columns || row.within !== within) {
                 cells = [];
@@ -50,7 +52,7 @@ Item {
                 within = row.within;
             }
             cells.push(index);
-        });
+        }
         return result;
     }
     // The slide at the top, kept there when the number of columns changes.
@@ -79,7 +81,9 @@ Item {
 
     // The row under a point, -1 between or after the cells.
     function indexAt(x, y) {
-        const line = lines[list.indexAt(1, list.contentY + y)];
+        if (y < headerHeight)
+            return y >= 0 ? head : -1;
+        const line = lines[list.indexAt(1, list.contentY + y - headerHeight)];
         if (!line)
             return -1;
         if (!line.cells)
@@ -89,26 +93,28 @@ Item {
         return inside >= 0 && inside <= cellWidth ? line.cells[at] ?? -1 : -1;
     }
 
-    // What a drop at this point aims at: a row and how far across it, or null. Under everything is
-    // the end of the last presentation.
+    // What a drop at this point aims at: a row and how far across it, or null. The header and the
+    // room under the last line are the presentation.
     function aim(x, y) {
-        if (y < 0 || y > height || !lines.length)
+        if (y < 0 || y > height)
             return null;
-        const line = lines[list.indexAt(1, list.contentY + y)];
-        if (!line) {
-            const last = [...lines].reverse().find(item => !item.cells);
-            return last ? {index: last.head, ratio: 0.5} : null;
-        }
+        const at = list.contentY + y - headerHeight;
+        const number = y < headerHeight ? -1 : list.indexAt(1, at);
+        const line = lines[number];
+        if (!line)
+            return {index: head, ratio: 0.5};
         if (!line.cells) {
             // A block is aimed at from above, within or below, as in the other modes.
-            const item = list.itemAtIndex(lines.indexOf(line));
-            return {index: line.head, ratio: line.group && item ? (list.contentY + y - item.y) / item.height : 0.5};
+            const item = list.itemAtIndex(number);
+            return {index: line.head, ratio: item ? (at - item.y) / item.height : 0.5};
         }
-        const at = Math.min(cellAt(x), line.cells.length - 1);
-        return {index: line.cells[at], ratio: (x - margin - at * (cellWidth + gap)) / cellWidth};
+        const cell = Math.min(cellAt(x), line.cells.length - 1);
+        return {index: line.cells[cell], ratio: (x - margin - cell * (cellWidth + gap)) / cellWidth};
     }
 
     function itemAt(index) {
+        if (index === head)
+            return header;
         const item = list.itemAtIndex(lineOf(index));
         return item?.cellOf(index) ?? null;
     }
@@ -138,7 +144,7 @@ Item {
     function show(index) {
         const at = lineOf(index);
         if (at >= 0)
-            list.positionViewAtIndex(at, pane.rows[index]?.column ? ListView.Beginning : ListView.Contain);
+            list.positionViewAtIndex(at, ListView.Contain);
     }
 
     function position() {
@@ -157,6 +163,12 @@ Item {
         return list.contentY !== before;
     }
 
+    // As in a StructureTree: a sideways wheel moves across the columns.
+    function wheel(event) {
+        if (!pane.scrollColumns(event))
+            scrollBy(-(event.pixelDelta.y || event.angleDelta.y * 0.65));
+    }
+
     onColumnsChanged: {
         const kept = anchor;
         Qt.callLater(() => {
@@ -169,10 +181,19 @@ Item {
     }
     onLinesChanged: list.fit()
 
+    ColumnHeader {
+        id: header
+        width: parent.width
+        pane: root.pane
+        head: root.head
+        keyboard: list
+    }
+
     ListView {
         id: list
         objectName: "sheetList"
         anchors.fill: parent
+        anchors.topMargin: root.headerHeight
         clip: true
         // A count, so that the lines and the scroll outlive a rebuild of the rows.
         function fit() {
@@ -213,7 +234,7 @@ Item {
             width: list.width
             readonly property int lead: entry.apart ? root.breakHeight : 0
             height: entry.cells ? Math.round(root.cellWidth / ratio) + root.gap + lead
-                : entry.group ? root.groupHeight : root.headingHeight
+                : root.groupHeight
 
             function cellOf(index) {
                 if (!entry.cells)
@@ -221,50 +242,11 @@ Item {
                 return cells.itemAt(entry.cells.indexOf(index));
             }
 
-            // The presentation the slides under it belong to.
-            Rectangle {
-                id: heading
-                visible: !!line.headRow && !line.entry.group
-                anchors.fill: parent
-                readonly property bool active: !!line.headRow && line.headRow.doc === root.app.doc
-                readonly property bool selected: !!line.headRow && root.pane.isSelected(line.headRow)
-                color: selected ? Shared.Config.accentSurface
-                    : root.pane.dragging && root.pane.dropIndex === line.entry.head && !root.pane.dropProblem
-                        ? Shared.Config.buttonHover
-                    : Shared.Config.surfaceHeader
-                Rectangle {
-                    visible: heading.active
-                    width: parent.width
-                    height: 2
-                    color: Shared.Config.accent
-                }
-                Shared.Caption {
-                    anchors.left: parent.left
-                    anchors.leftMargin: root.margin
-                    anchors.right: total.left
-                    anchors.rightMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: line.headRow?.heading ?? ""
-                    font.bold: true
-                    color: heading.active ? Shared.Config.accent : Shared.Config.textPrimary
-                }
-                Shared.Caption {
-                    id: total
-                    anchors.right: parent.right
-                    anchors.rightMargin: root.margin
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: line.headRow?.slides === null || line.headRow?.slides === undefined ? ""
-                        : Logic.slidesText(line.headRow.slides, line.headRow.hiddenSlides)
-                    color: Shared.Config.textMuted
-                    font.pixelSize: Shared.Config.popupFontMini
-                }
-            }
-
             // A block: its title and what it holds, a click on the triangle closing it.
             Rectangle {
                 id: group
                 objectName: "sheetGroup"
-                readonly property var row: line.entry.group ? line.headRow : null
+                readonly property var row: line.headRow
                 readonly property bool selected: !!row && root.pane.isSelected(row)
                 readonly property alias title: groupTitle.text
                 readonly property alias count: groupCount.text
@@ -363,7 +345,7 @@ Item {
                         objectName: "thumbnail"
                         anchors.fill: parent
                         anchors.margins: parent.border.width
-                        source: cell.images.length ? "file://" + cell.images[0] : ""
+                        source: root.onScreen && cell.images.length ? "file://" + cell.images[0] : ""
                         asynchronous: true
                         fillMode: Image.PreserveAspectFit
                         sourceSize.width: 480
@@ -407,6 +389,10 @@ Item {
         id: mouseArea
         anchors.fill: list
         anchors.rightMargin: 10
+        // In the coordinates of the whole view, header included.
+        function indexAt(x, y) {
+            return root.indexAt(x, y + list.y);
+        }
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         preventStealing: true
@@ -431,7 +417,7 @@ Item {
             origin = Qt.point(mouse.x, mouse.y);
             deferred = false;
             toggling = false;
-            const row = root.pane.rows[root.indexAt(mouse.x, mouse.y)] ?? null;
+            const row = root.pane.rows[mouseArea.indexAt(mouse.x, mouse.y)] ?? null;
             pressedRow = row;
             if (!row)
                 return;
@@ -459,7 +445,7 @@ Item {
             }
         }
         onPositionChanged: mouse => {
-            root.pane.hoverIndex = root.indexAt(mouse.x, mouse.y);
+            root.pane.hoverIndex = mouseArea.indexAt(mouse.x, mouse.y);
             if (!(pressedButtons & Qt.LeftButton) || !pressedRow)
                 return;
             if (!root.pane.dragging) {
@@ -479,9 +465,9 @@ Item {
         }
         onCanceled: root.pane.cancelDrag()
         onExited: root.pane.hoverIndex = -1
-        onWheel: wheel => root.scrollBy(-(wheel.pixelDelta.y || wheel.angleDelta.y * 0.65))
+        onWheel: wheel => root.wheel(wheel)
         onDoubleClicked: mouse => {
-            const row = root.pane.rows[root.indexAt(mouse.x, mouse.y)] ?? null;
+            const row = root.pane.rows[mouseArea.indexAt(mouse.x, mouse.y)] ?? null;
             if (mouse.button !== Qt.LeftButton || !row || root.onFold(row, mouse.x))
                 return;
             deferred = false;

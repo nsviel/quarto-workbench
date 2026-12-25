@@ -6,8 +6,8 @@ import "../../ui" as Shared
 import "../Logic.js" as Logic
 
 // Lectures, sections, blocks and slides: in Edit mode one tree of the active presentation, with
-// thumbnails; in Overview the presentations shown, in one of three modes. Structure and Blocks are
-// one StructureTree column per presentation, Thumbnails one ContactSheet.
+// thumbnails; in Overview the presentations shown, one column each, in one of three modes: a
+// StructureTree for Structure and Blocks, a ContactSheet for Thumbnails.
 Item {
     id: root
 
@@ -124,11 +124,12 @@ Item {
     function views() {
         if (!columnar)
             return [single];
-        if (sheeted)
-            return [sheet];
         const result = [];
-        for (let i = 0; i < repeater.count; ++i)
-            result.push(repeater.itemAt(i).tree);
+        for (let i = 0; i < repeater.count; ++i) {
+            const view = repeater.itemAt(i).tree;
+            if (view)
+                result.push(view);
+        }
         return result;
     }
 
@@ -143,8 +144,8 @@ Item {
         if (!view)
             return;
         view.show(index);
-        if (columnar && !sheeted) {
-            const column = view.parent;
+        if (columnar) {
+            const column = view.parent.parent;
             board.contentX = Math.max(0, Math.min(column.x,
                 Math.max(board.contentX, column.x + column.width - board.width)));
         }
@@ -154,7 +155,7 @@ Item {
     function scrollColumns(wheel) {
         const shifted = wheel.modifiers & Qt.ShiftModifier;
         const delta = wheel.angleDelta.x || (shifted ? wheel.angleDelta.y : 0);
-        if (!columnar || sheeted || !delta)
+        if (!columnar || !delta)
             return false;
         board.contentX = Math.max(0, Math.min(board.contentWidth - board.width, board.contentX - delta));
         return true;
@@ -162,12 +163,6 @@ Item {
 
     // The header of the column of a presentation, scrolled into view.
     function showColumn(path) {
-        if (sheeted) {
-            const index = rows.findIndex(row => row.column && row.doc === path);
-            if (index >= 0)
-                sheet.show(index);
-            return;
-        }
         const view = views().find(item => item.headRow?.doc === path);
         if (view)
             showRow(view.head);
@@ -190,16 +185,6 @@ Item {
     function rebuild() {
         const course = backend.course;
         const trees = backend.trees;
-        // From the mode itself: `planning` and `sheeted` may not have followed it yet.
-        if (mode === "thumbnails") {
-            const at = sheet.position();
-            rows = Logic.sheet(course, app.displayed, trees, app.closedGroups);
-            branches = [];
-            sheet.restore(at);
-            moves = {};
-            app.prioritize();
-            return;
-        }
         if (columnar) {
             const before = {};
             for (const view of views())
@@ -209,9 +194,11 @@ Item {
             const anchor = left < 0 ? "" : rows[columns[left].head]?.doc ?? "";
             const offset = board.contentX - Math.max(0, left) * columnWidth;
             const contentX = board.contentX;
+            // From the mode itself: `planning` and `sheeted` may not have followed it yet.
             rows = mode === "blocks" ? Logic.plan(course, app.displayed, trees, app.opened)
+                : mode === "thumbnails" ? Logic.sheet(course, app.displayed, trees, app.closedGroups)
                 : Logic.overview(course, app.displayed, trees, app.expanded);
-            branches = Logic.branches(course, app.displayed, trees);
+            branches = mode === "thumbnails" ? [] : Logic.branches(course, app.displayed, trees);
             for (const view of views()) {
                 const path = view.headRow?.doc;
                 view.restore(before[moves[path] ?? path] ?? 0);
@@ -343,7 +330,8 @@ Item {
 
     // ↑ and ↓ among thumbnails: a line at a time.
     function moveLine(direction, extend) {
-        const index = sheet.neighbour(indexOfSelection(), direction);
+        const at = indexOfSelection();
+        const index = viewOf(at)?.neighbour(at, direction) ?? -1;
         if (index < 0)
             return moveCursor(direction, extend);
         app.select(rows[index], extend ? "range" : "single", rows);
@@ -648,7 +636,7 @@ Item {
         onTriggered: {
             const edge = 40;
             let moved = false;
-            if (root.columnar && !root.sheeted) {
+            if (root.columnar) {
                 const x = root.pointer.x;
                 const sideways = x < edge ? -14 : x > board.width - edge ? 14 : 0;
                 const before = board.contentX;
@@ -660,7 +648,7 @@ Item {
                 const y = root.mapToItem(view, root.pointer.x, root.pointer.y).y - view.headerHeight;
                 const step = y < edge ? -14 : y > view.view.height - edge ? 14 : 0;
                 // Over the header of a column nothing scrolls: the drop is on the document.
-                if (step && !(root.columnar && !root.sheeted && y < 0))
+                if (step && !(root.columnar && y < 0))
                     moved = view.scrollBy(step) || moved;
             }
             if (moved)
@@ -684,12 +672,21 @@ Item {
         width: parent.width
         height: Shared.Config.tabHeight + Shared.Config.compactSpacing
         color: Shared.Config.surfaceHeader
+        ViewControl {
+            id: modeControl
+            visible: root.columnar
+            anchors.left: parent.left
+            anchors.leftMargin: Shared.Config.compactSpacing
+            anchors.verticalCenter: parent.verticalCenter
+            mode: root.mode
+            onModeChosen: mode => root.app.setMode(mode)
+        }
         Shared.PanelHeader {
             objectName: "structureHeader"
-            anchors.left: parent.left
+            anchors.left: root.columnar ? modeControl.right : parent.left
             anchors.right: parent.right
             anchors.margins: Shared.Config.compactSpacing
-            anchors.leftMargin: 0
+            anchors.leftMargin: root.columnar ? Shared.Config.controlSpacing : 0
             // On the line of the other headers, under the same margin.
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 0
@@ -697,11 +694,6 @@ Item {
             title: root.columnar ? "Overview" : "Structure"
             glyph: ""
             actions: [
-                ViewControl {
-                    visible: root.columnar
-                    mode: root.mode
-                    onChosen: mode => root.app.setMode(mode)
-                },
                 Shared.PopupActionButton {
                     compact: true
                     quiet: true
@@ -740,7 +732,7 @@ Item {
         id: board
         anchors.fill: parent
         anchors.topMargin: header.height
-        visible: root.columnar && !root.sheeted
+        visible: root.columnar
         clip: true
         contentWidth: root.columns.length * root.columnWidth
         contentHeight: height
@@ -759,28 +751,47 @@ Item {
             Repeater {
                 id: repeater
                 // A count, so that the columns and their scroll outlive a rebuild of the rows.
-                model: root.columnar && !root.sheeted ? root.columns.length : 0
+                model: root.columnar ? root.columns.length : 0
                 delegate: Item {
                     id: column
                     required property int index
                     readonly property var span: root.columns[index] ?? ({head: -1, count: 0})
-                    readonly property alias tree: columnTree
+                    readonly property var tree: shown.item
                     width: root.columnWidth
                     height: parent?.height ?? 0
 
-                    StructureTree {
-                        id: columnTree
-                        objectName: "column"
+                    Loader {
+                        id: shown
                         anchors.fill: parent
                         anchors.rightMargin: Shared.Config.borderWidth
                         anchors.bottomMargin: sideways.policy === ScrollBar.AlwaysOn ? sideways.height : 0
-                        pane: root
-                        head: column.span.head
-                        first: column.span.head + 1
-                        count: column.span.count
-                        lifted: 2           // the course and the document
-                        thumbWidth: root.thumbWidth
-                        onScreen: column.x + column.width > board.contentX && column.x < board.contentX + board.width
+                        sourceComponent: root.sheeted ? sheetColumn : treeColumn
+                    }
+                    Component {
+                        id: treeColumn
+                        StructureTree {
+                            objectName: "column"
+                            pane: root
+                            head: column.span.head
+                            first: column.span.head + 1
+                            count: column.span.count
+                            lifted: 2           // the course and the document
+                            thumbWidth: root.thumbWidth
+                            onScreen: column.x + column.width > board.contentX
+                                && column.x < board.contentX + board.width
+                        }
+                    }
+                    Component {
+                        id: sheetColumn
+                        ContactSheet {
+                            objectName: "sheet"
+                            pane: root
+                            head: column.span.head
+                            first: column.span.head + 1
+                            count: column.span.count
+                            onScreen: column.x + column.width > board.contentX
+                                && column.x < board.contentX + board.width
+                        }
                     }
                     Shared.Separator {
                         visible: column.index < repeater.count - 1
@@ -791,15 +802,6 @@ Item {
                 }
             }
         }
-    }
-
-    ContactSheet {
-        id: sheet
-        objectName: "sheet"
-        anchors.fill: parent
-        anchors.topMargin: header.height
-        visible: root.sheeted
-        pane: root
     }
 
     Shared.Caption {
