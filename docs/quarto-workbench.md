@@ -756,7 +756,7 @@ Tests, from the root of the repository:
 
 ```sh
 python3 -B tests/test_workbench.py
-python3 -B tests/integration/workbench/run.py [--plugins <QML import path>] [captures]
+python3 -B tests/integration/workbench/run.py --plugins <QML import path> [selection] [captures]
 python3 -B -m unittest discover -s tests -p 'test_ai_*.py'
 python3 -B -m unittest discover -s tests/files
 node tests/test_context.mjs
@@ -767,18 +767,71 @@ tests/install.sh
 (`<build>/terminal-resources:<build>/qml`). Without it, the colour, folding and
 terminal scenarios do not run: that is not a qualification.
 
-The second also exercises the folder picker next to the explorer of the bar,
+### Interface profiles
+
+`run.py` runs each scenario in its own window and temporary directory, four at a
+time (`--jobs`). One line per scenario; a failure also gives a directory holding
+the traceback, the log and one screenshot.
+The full profile took 40 s this way on 25 December 2026 (32 threads);
+one at a time (`--jobs 1`) took about 2 min 20.
+
+| Profile | Command (after `--plugins …`) | What it covers |
+|---|---|---|
+| Smoke | `--profile smoke` | Startup, first render, save, undo |
+| Targeted | `--only columns,quiz` (names: `--list`) | The scenarios named; each is self-contained |
+| Full | nothing | Every scenario |
+| Real project | `--project <folder>` | A copy without render caches: every presentation renders, both modes, narrow window, restart, files unchanged |
+
+Profiles and selections add up: `--profile full --project <folder>`. The folder
+given is only read.
+
+### What a change needs
+
+While working, the most targeted row; before closing, everything in the second
+column for each kind of file touched.
+
+| Changed | While working | Before closing |
+|---|---|---|
+| `src/core/workbench/` | `test_workbench.py`, `--only` | `test_workbench.py`, full |
+| `src/workbench/` (QML, JS, snippets) | `--only` | full |
+| `src/core/ui/` | `--only` | full; `tests/files` if the Files panel uses it |
+| `src/core/ai/` | `test_ai_*` | `test_ai_*`, `test_context.mjs`, `--only main` |
+| `src/core/files/` | `tests/files` | `tests/files`, `--only picker` |
+| `plugins/`, `install`, `bin/`, `share/` | `tests/install.sh` | `tests/install.sh`, full with the new build |
+| `tests/integration/workbench/` | the scenarios touched | full |
+| Project model, rendering or Overview | | also `--project` |
+| Documentation only | none | none |
+
+### Screenshots
+
+Assertions first. A successful run takes no screenshot. Give a directory to
+`run.py` (with `--only` for one scenario) to look at something visual; after a
+failure, open its screenshot only when the traceback and log do not explain it.
+
+### Writing a scenario
+
+- Wait for a condition: `session.wait`, `session.until`, `session.accepted` for a
+  menu entry, `session.persisted` before a restart, `session.settle` or
+  `session.stable` for what is only laid out at the next frame.
+- `session.quiet` is for what must *not* happen, or for a delay of the application
+  itself. Say which, as everywhere it is used.
+- History merges what is typed at one place within 3 s. A step that must be
+  undone on its own has to wait that long: fast runs no longer do so by accident.
+- A deck that is not `format: revealjs` never starts Reveal: its render waits
+  30 s, and the backend up to 10 s more when the window closes meanwhile.
+
+`run.py` also exercises the folder picker next to the explorer of the bar,
 started in a separate process: navigation, filter, separate selection and
 scrolling, `Cancel`, `Esc`, `Open`, and `files.json` unchanged by the picker.
 
 To be checked in a session: the picker and the Files panel of the bar open at the
 same time, taking and returning the keyboard.
 
-The first covers QMD analysis, structural operations, files, write conflicts,
+`test_workbench.py` covers QMD analysis, structural operations, files, write conflicts,
 alignment with the deck and syntax tokens (with `q2 lsp` if installed). With
-`--plugins`, the second also checks the colours painted in the editor during
+`--plugins`, `run.py` also checks the colours painted in the editor during
 errors, insertions and deletions, the colour squares and the folding of
-structures. The second runs the offscreen window with real `q2` and Chromium on a
+structures. `run.py` runs the offscreen window with real `q2` and Chromium on a
 synthetic course: thumbnails, saving, undo, moves (keyboard, simulated mouse,
 between documents with an image), completion, writing room under the slides (file
 unchanged without typing), resources, assistant proposal, external change,

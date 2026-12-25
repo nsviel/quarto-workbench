@@ -144,10 +144,11 @@ ShellRoot {
             return folder;
         }
         function resourceKey(key: int): void { pane("ResourcePane").handleKey(key); }
-        function rightClick(label: string): string {
+        function rightClick(label: string): bool {
             const item = control(window.contentItem, label);
-            mouse.mouseClick(item, 4, item.height / 2, Qt.RightButton);
-            return "ok";
+            if (item)
+                mouse.mouseClick(item, 4, item.height / 2, Qt.RightButton);
+            return !!item;
         }
         // From the viewer or a name of the tree onto the text of the editor.
         function dragToEditor(label: string): void {
@@ -210,6 +211,16 @@ ShellRoot {
         function pane(name: string): var {
             return find(window.contentItem, name);
         }
+
+        // Everything the layout decides, to tell when it has stopped moving.
+        function geometry(): string {
+            return widths() + JSON.stringify([layoutState(), dockState(), diagnosticsState()]);
+        }
+        // What the window will remember.
+        function persisted(): string { return JSON.stringify(window.persisted); }
+        // What the backend last told of one document, shown or not.
+        function renderOf(doc: string): string { return pane("StructurePane").backend.renders[doc]?.state ?? ""; }
+        function treeText(doc: string): string { return JSON.stringify(pane("StructurePane").backend.trees[doc] ?? null); }
 
         function state(): string {
             const editor = pane("EditorPane");
