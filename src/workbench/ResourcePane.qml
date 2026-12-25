@@ -18,7 +18,9 @@ ColumnLayout {
     property string current: ""
     property real split: 0.45      // Share of the width taken by the tree.
     property bool open: true
+    property bool maximized: false
     signal toggled()
+    signal maximizeRequested()
     signal splitMoved(real share)
     readonly property var rows: flatten(backend.resources.items, 0, expanded)
     readonly property var entry: find(backend.resources.items, current)
@@ -250,6 +252,7 @@ ColumnLayout {
 
     PaneHeader {
         Layout.fillWidth: true
+        above: Shared.Config.compactSpacing
         title: "Resources"
         summary: root.backend.resources.root.split("/").pop() || ""
         open: root.open
@@ -266,6 +269,12 @@ ColumnLayout {
                 tooltip: "Open the folder"
                 enabled: !!root.backend.resources.root
                 onClicked: root.openExternally(root.backend.resources.root)
+            },
+            Shared.ExpandButton {
+                objectName: "maximizeResources"
+                compact: true
+                expanded: root.maximized
+                onClicked: root.maximizeRequested()
             }
         ]
     }
@@ -364,6 +373,7 @@ ColumnLayout {
 
         Splitter {
             id: divider
+            objectName: "resourceDivider"
             x: body.treeWidth
             width: implicitWidth
             height: parent.height

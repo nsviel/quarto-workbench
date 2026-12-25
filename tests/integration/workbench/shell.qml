@@ -74,6 +74,8 @@ ShellRoot {
             ? item : null;
     }
 
+    property var marked: []
+
     IpcHandler {
         target: "test"
 
@@ -105,18 +107,8 @@ ShellRoot {
             return !!item;
         }
 
-        function dragSplitter(index: int, dx: real, dy: real): void {
-            const found = [];
-            const visit = item => {
-                if (!item.visible)
-                    return;
-                if (item.toString().startsWith("Splitter"))
-                    found.push(item);
-                for (const child of item.children)
-                    visit(child);
-            };
-            visit(window.contentItem);
-            const splitter = found[index];
+        function dragSplitter(name: string, dx: real, dy: real): void {
+            const splitter = named(window.contentItem, name);
             const x = splitter.width / 2, y = splitter.height / 2;
             const at = splitter.mapToItem(window.contentItem, x, y);
             mouse.mousePress(window.contentItem, at.x, at.y);
@@ -193,7 +185,7 @@ ShellRoot {
         function widths(): string {
             const size = name => pane(name).visible ? pane(name).width : 0;
             return JSON.stringify({window: window.contentItem.width, tree: size("StructurePane"),
-                representation: size("ResourcePane"), implementation: size("Dock")});
+                work: size("EditorPane"), tools: size("Dock")});
         }
 
         function pane(name: string): var {
@@ -502,7 +494,7 @@ ShellRoot {
 
         // The Overview columns: what each shows and how far it and the board are scrolled.
         function columns(): string {
-            const tree = pane("StructurePane");
+            const tree = named(window.contentItem, "overview");
             return JSON.stringify({board: tree.board.contentX, width: tree.board.width,
                 content: tree.board.contentWidth, views: tree.views().map(view => ({
                     title: tree.rows[view.head]?.title ?? "", x: view.parent.x, width: view.width,
@@ -512,7 +504,7 @@ ShellRoot {
 
         // Where a row is in the window, by its title and the column that holds it.
         function rowPoint(document: string, title: string, ratio: real): var {
-            const tree = pane("StructurePane");
+            const tree = named(window.contentItem, "overview");
             const head = tree.rows.findIndex(row => row.kind === "document" && row.title === document);
             const index = title === document ? head
                 : tree.rows.findIndex((row, at) => at > head && row.title === title);
@@ -537,7 +529,7 @@ ShellRoot {
         }
 
         function wheel(document: string, x: int, y: int): void {
-            const tree = pane("StructurePane");
+            const tree = named(window.contentItem, "overview");
             const view = tree.views().find(view => tree.rows[view.head]?.title === document);
             mouse.mouseWheel(view, 100, 150, x, y);
         }
@@ -621,18 +613,23 @@ ShellRoot {
             const frame = find(window.contentItem, "PreviewPane");
             const resources = find(window.contentItem, "ResourcePane");
             const editor = find(window.contentItem, "EditorPane");
+            const overview = named(window.contentItem, "overview");
             const slide = named(frame, "slideFrame");
-            return {editor: editor.visible ? editor.height : 0, resources: resources.height,
-                preview: frame.height, frameWidth: slide.width, frameHeight: slide.height,
+            const top = item => item.mapToItem(window.contentItem, 0, 0);
+            return {editor: editor.visible ? editor.height : 0, resources: resources.visible ? resources.height : 0,
+                preview: frame.visible ? frame.height : 0, overview: overview.visible ? overview.width : 0,
+                frameWidth: slide.width, frameHeight: slide.height,
                 areaWidth: slide.parent.width, areaHeight: slide.parent.height, ratio: slide.ratio,
                 // Room left above the slide and under its controls.
                 above: slide.mapToItem(slide.parent.parent, 0, 0).y,
                 below: slide.parent.parent.height - named(frame, "slideControls").y
                     - named(frame, "slideControls").height,
-                // Slide, then its controls, then Resources, from the top down.
                 slideBottom: slide.mapToItem(window.contentItem, 0, slide.height).y,
-                controlsTop: named(frame, "slideControls").mapToItem(window.contentItem, 0, 0).y,
-                resourcesTop: resources.mapToItem(window.contentItem, 0, 0).y};
+                controlsTop: top(named(frame, "slideControls")).y,
+                // Where the panes are: the editor over the slide, Resources over the dock.
+                editorAt: [top(editor).x, top(editor).y], previewAt: [top(frame).x, top(frame).y],
+                resourcesAt: [top(resources).x, top(resources).y],
+                dockAt: [top(pane("Dock")).x, top(pane("Dock")).y]};
         }
 
         function compose(text: string): void {
@@ -654,7 +651,24 @@ ShellRoot {
             dock.terminals.close(dock.terminalSessions[index]);
         }
         function toggleDock(): void { window.toggleDock(); }
-        function maximizeDock(value: bool): void { window.maximizeDock(value); }
+        function maximizeDock(value: bool): void {
+            if (window.dockMaximized !== value)
+                window.maximizePane("dock");
+        }
+        function foldPane(name: string): void { window.foldPane(name); }
+        function maximizePane(name: string): void { window.maximizePane(name); }
+        // Marks the panes and sessions, then tells which of them are still the same objects.
+        function mark(): void {
+            shell.marked = ["StructurePane", "EditorPane", "PreviewPane", "ResourcePane", "Dock"].map(pane)
+                .concat([named(window.contentItem, "overview"), pane("Dock").panel(pane("Dock").assistant),
+                    pane("Dock").terminals?.selected ?? window]);
+        }
+        function same(): bool {
+            const now = ["StructurePane", "EditorPane", "PreviewPane", "ResourcePane", "Dock"].map(pane)
+                .concat([named(window.contentItem, "overview"), pane("Dock").panel(pane("Dock").assistant),
+                    pane("Dock").terminals?.selected ?? window]);
+            return now.length === shell.marked.length && now.every((item, at) => item === shell.marked[at]);
+        }
         function shellText(text: string): void { pane("Dock").terminals.selected.terminal.session.sendText(text); }
 
         function grab(path: string): void {

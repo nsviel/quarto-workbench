@@ -26,18 +26,25 @@ FloatingWindow {
     property string primary: ""
     property var expanded: ({})
     // Layout
+    // Three columns: the structure, the work on the slides, the tools. The sides fold.
     property bool structureOpen: true
-    property bool overview: false
-    property bool dockOpen: true
-    property bool dockMaximized: false
-    property real dockHeight: 340
-    property string dockKind: "assistant"
-    property bool resourcesOpen: true
+    property bool toolsOpen: true
+    property bool overview: false       // in place of the editor and the slide
+    property bool editorOpen: true
     property bool previewOpen: true
-    // Shares of the window width; the representation column takes what the two others leave.
+    property bool resourcesOpen: true
+    property bool dockOpen: true
+    // The pane taking its whole column for a while: "upper", "lower" or "".
+    property string workMaximized: ""
+    property string toolsMaximized: ""
+    readonly property bool dockMaximized: toolsMaximized === "lower"
+    property string dockKind: "assistant"
+    // Shares of the window width for the sides, the work taking the rest, then of its column for
+    // the lower pane, 0 while its splitter has not been moved.
     property real structureShare: 0.2
-    property real implementationShare: 0.37
-    property real resourceShare: 0      // of its column; 0: what the slide leaves
+    property real toolsShare: 0.28
+    property real previewShare: 0
+    property real dockShare: 0
     property real resourceSplit: 0.45
     property bool executeCode: false
 
@@ -61,9 +68,9 @@ FloatingWindow {
         doc: backend.course ? doc : saved.doc ?? "",
         primary: backend.course ? primary : saved.primary ?? "",
         hash: backend.course ? slideOf(primary)?.hash ?? "" : saved.hash ?? "",
-        expanded, structureOpen, structureShare, implementationShare, resourceShare,
-        resourceSplit,
-        resourcesOpen, previewOpen, dockOpen, dockMaximized, dockHeight, dockKind, executeCode
+        expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
+        workMaximized, toolsMaximized, structureShare, toolsShare, previewShare, dockShare,
+        resourceSplit, dockKind, executeCode
     })
     property bool restored: false
     onPersistedChanged: if (restored) saveState.restart()
@@ -90,10 +97,8 @@ FloatingWindow {
         } catch (_) {
             saved = {};
         }
-        for (const name of ["structureOpen", "structureShare",
-                "implementationShare", "resourceShare", "resourceSplit", "resourcesOpen", "previewOpen", "dockOpen", "dockMaximized", "dockHeight",
-                "dockKind", "executeCode", "expanded"])
-            if (saved[name] !== undefined)
+        for (const name in persisted)
+            if (!["course", "doc", "primary", "hash"].includes(name) && saved[name] !== undefined)
                 window[name] = saved[name];
     }
 
@@ -217,7 +222,7 @@ FloatingWindow {
 
     function showSlide(id) {
         setSelection(doc, [id], id);
-        tree.reveal();
+        revealSelection();
     }
 
     // ← and → over a slide, from the structure as from Slide. A panel out of sight has no states
@@ -247,7 +252,7 @@ FloatingWindow {
 
     // ↑ and ↓ from Slide, as in the structure.
     function walk(step, extend) {
-        tree.moveCursor(step, extend);
+        structure.moveCursor(step, extend);
     }
 
     function documentLabel(path) {
@@ -278,7 +283,7 @@ FloatingWindow {
         selection = ids;
         primary = main;
         followed = slideOf(main)?.hash ?? "";
-        tree.rebuild();
+        rebuildStructure();
         if (showSource !== false)
             // The caret goes to the part asked for, after the line that opens it.
             showSelection(currentPart < 0 ? undefined
@@ -305,7 +310,8 @@ FloatingWindow {
         }
     }
 
-    function select(row, mode) {
+    // `rows` are those of the view the row was taken from: a range follows their order.
+    function select(row, mode, rows = structure.rows) {
         if (!row || row.kind === "course")
             return;
         if (row.kind === "document" && !backend.trees[row.doc])
@@ -326,10 +332,10 @@ FloatingWindow {
             if (ids.length)
                 setSelection(row.doc, ids, ids.includes(row.id) ? row.id : ids[ids.length - 1]);
         } else if (mode === "range" && row.doc === doc && primary && primary !== "doc") {
-            const from = tree.rows.findIndex(item => item.doc === doc && item.id === primary);
-            const to = tree.rows.findIndex(item => item.doc === doc && item.id === row.id);
+            const from = rows.findIndex(item => item.doc === doc && item.id === primary);
+            const to = rows.findIndex(item => item.doc === doc && item.id === row.id);
             if (from >= 0 && to >= 0) {
-                const ids = tree.rows.slice(Math.min(from, to), Math.max(from, to) + 1)
+                const ids = rows.slice(Math.min(from, to), Math.max(from, to) + 1)
                     .filter(item => item.doc === doc && !["document", "cover", "part"].includes(item.kind))
                     .map(item => item.id);
                 part = -1;
@@ -341,9 +347,24 @@ FloatingWindow {
         }
     }
 
+    // The tree of the left column and the Overview of the centre show the same rows.
+    readonly property var structure: overview ? board : tree
+
+    function rebuildStructure() {
+        tree.rebuild();
+        if (overview)
+            board.rebuild();
+    }
+
+    function revealSelection() {
+        tree.reveal();
+        if (overview)
+            board.reveal();
+    }
+
     function toggle(row) {
         expanded = Object.assign({}, expanded, {[row.key]: !row.open});
-        tree.rebuild();
+        rebuildStructure();
         prioritize();
     }
 
@@ -352,12 +373,12 @@ FloatingWindow {
         for (const key of keys)
             changed[key] = !fold;
         expanded = changed;
-        tree.rebuild();
+        rebuildStructure();
         prioritize();
     }
 
     function treeChanged(path) {
-        tree.rebuild();
+        rebuildStructure();
         const data = backend.trees[path];
         if (pendingSelect && pendingSelect.doc === path) {
             const wanted = pendingSelect;
@@ -366,7 +387,7 @@ FloatingWindow {
                 ? Logic.slidesOf(data.tree).find(node => node.hash === wanted.hash) : null;
             const node = byHash ?? Logic.find(data.tree, wanted.id) ?? Logic.slidesOf(data.tree)[0];
             setSelection(path, [node?.id ?? "doc"], node?.id ?? "doc");
-            tree.reveal();
+            revealSelection();
             // Nothing is written before the previous session has been taken up again.
             restored = true;
         } else if (path === doc && primary !== "doc" && primary !== "title" && editor.doc === path) {
@@ -381,54 +402,76 @@ FloatingWindow {
                 selection = [node.id];
                 primary = node.id;
                 followed = slideOf(node.id)?.hash ?? "";
-                tree.rebuild();
+                rebuildStructure();
             }
         }
     }
 
     function focusEditor() {
         overview = false;
-        dockMaximized = false;
+        editorOpen = true;
+        if (workMaximized === "lower")
+            workMaximized = "";
         editor.focusEditor();
+    }
+
+    // --- Panes ----------------------------------------------------------------------------------
+
+    // Folding or unfolding a pane ends the maximisation in its column.
+    function foldPane(name) {
+        window[name + "Open"] = !window[name + "Open"];
+        if (name === "editor" || name === "preview")
+            workMaximized = "";
+        else
+            toolsMaximized = "";
+    }
+
+    // The pane takes its column, or gives it back.
+    function maximizePane(name) {
+        const column = name === "editor" || name === "preview" ? "workMaximized" : "toolsMaximized";
+        const side = name === "editor" || name === "resources" ? "upper" : "lower";
+        window[column] = window[column] === side ? "" : side;
+        if (window[column])
+            window[name + "Open"] = true;
     }
 
     // --- Dock -----------------------------------------------------------------------------------
 
-    function toggleDock() {
-        const hidden = overview;
-        overview = false;
-        dockOpen = hidden || !dockOpen;
-        if (!dockOpen)
-            dockMaximized = false;
-        else
-            Qt.callLater(dock.focusActive);
+    // Brings the dock into view, unfolded.
+    function showDock() {
+        toolsOpen = true;
+        dockOpen = true;
+        if (toolsMaximized === "upper")
+            toolsMaximized = "";
     }
 
-    function maximizeDock(maximized) {
-        dockMaximized = maximized;
-        if (maximized)
-            dockOpen = true;
+    function toggleDock() {
+        if (!toolsOpen || toolsMaximized === "upper" || !dockOpen) {
+            showDock();
+            Qt.callLater(dock.focusActive);
+        } else {
+            foldPane("dock");
+        }
     }
 
     // Brings the log forward; the sessions of the other tabs go on.
     function showRenderLog() {
-        overview = false;
-        dockOpen = true;
+        showDock();
         dockKind = "log";
     }
 
     function focusTree() {
-        tree.focusTree();
+        structure.focusTree();
     }
 
     function prioritize() {
-        backend.send("priority", {ids: (slideOf(primary) ? [slideOf(primary).id] : []).concat(tree.visibleSlides())});
+        backend.send("priority", {ids: (slideOf(primary) ? [slideOf(primary).id] : []).concat(structure.visibleSlides())});
     }
 
     function render() {
         if (doc)
             backend.send("render", {doc, execute: executeCode,
-                priority: (slideOf(primary) ? [slideOf(primary).id] : []).concat(tree.visibleSlides())});
+                priority: (slideOf(primary) ? [slideOf(primary).id] : []).concat(structure.visibleSlides())});
     }
 
     // --- Operations -----------------------------------------------------------------------------
@@ -526,10 +569,6 @@ FloatingWindow {
         operate("rename", {doc: subject.doc, ids: [subject.id], target: subject.id, value});
     }
 
-    function rename() {
-        tree.editName();
-    }
-
     function undo(redo) {
         editor.whenSaved(() => backend.send("undo", {redo: !!redo}));
     }
@@ -564,8 +603,8 @@ FloatingWindow {
 
     function dropResource(path, item, x, y) {
         ghost.visible = false;
-        // A hidden editor keeps its geometry, now under another column.
-        if (editor.visible)
+        // A hidden or folded editor keeps its geometry, now under something else.
+        if (editor.visible && window.editorOpen)
             editor.dropResourceAt(item, x, y, path);
     }
 
@@ -624,7 +663,7 @@ FloatingWindow {
 
     // The assistant of the dock, asked about the text selected in the editor.
     function askAssistant() {
-        dockMaximized = false;
+        showDock();
         if (!dock.panel(dock.assistant))
             dock.newAssistant();
         dock.show("assistant");
@@ -675,7 +714,7 @@ FloatingWindow {
             const data = backend.trees[event.doc];
             if (ids.length) {
                 setSelection(event.doc, ids, ids[0]);
-                tree.reveal();
+                revealSelection();
             } else if (data) {
                 const node = Logic.atLine(data.tree, editor.startLine) ?? Logic.slidesOf(data.tree).pop();
                 setSelection(event.doc, [node?.id ?? "doc"], node?.id ?? "doc");
@@ -838,10 +877,15 @@ FloatingWindow {
                     compact: true
                     quiet: true
                     glyph: "\uebf3"
-                    // Overview is the structure alone: there is nothing to hide there.
-                    enabled: !window.overview
                     tooltip: "Structure"
                     onClicked: window.structureOpen = !window.structureOpen
+                }
+                Shared.PopupActionButton {
+                    compact: true
+                    quiet: true
+                    glyph: "\uebf4"
+                    tooltip: "Tools"
+                    onClicked: window.toolsOpen = !window.toolsOpen
                 }
                 Shared.Separator {
                     implicitWidth: Shared.Config.borderWidth
@@ -874,161 +918,163 @@ FloatingWindow {
 
             Shared.Separator { Layout.fillWidth: true }
 
-            RowLayout {
+            Item {
                 id: columns
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                // The panes size themselves from this row: its own size must not depend on them.
-                Layout.preferredWidth: 100
-                Layout.preferredHeight: 100
-                spacing: 0
 
-                readonly property bool showTree: window.structureOpen || window.overview
-                readonly property bool showSide: !window.overview
-                readonly property bool showEditor: !window.overview
+                readonly property int structureMinimum: 200
+                readonly property int workMinimum: 280
+                readonly property int toolsMinimum: 220
+                readonly property int splitterWidth: 5
 
                 // Widths kept from a larger window must leave the other columns usable.
                 function structureFit(wanted) {
-                    return Math.max(220, Math.min(wanted, width - (showSide ? 260 : 0) - (showEditor ? 300 : 0)));
+                    return Math.max(structureMinimum, Math.min(wanted, width - workMinimum - splitterWidth
+                        - (window.toolsOpen ? toolsMinimum + splitterWidth : 0)));
                 }
-                function editorFit(wanted) {
-                    return Math.max(300, Math.min(wanted, width - (showTree ? structureColumn : 0)
-                        - (showSide ? 260 : 0)));
+                function toolsFit(wanted) {
+                    return Math.max(toolsMinimum, Math.min(wanted, width - workMinimum - splitterWidth
+                        - (window.structureOpen ? structureWidth + splitterWidth : 0)));
                 }
-                readonly property real structureColumn: structureFit(width * window.structureShare)
+                readonly property real structureWidth: Math.round(structureFit(width * window.structureShare))
+                readonly property real toolsWidth: Math.round(toolsFit(width * window.toolsShare))
+                readonly property real workX: window.structureOpen ? structureWidth + splitterWidth : 0
+                readonly property real workWidth: width - workX
+                    - (window.toolsOpen ? toolsWidth + splitterWidth : 0)
 
                 StructurePane {
                     id: tree
-                    visible: columns.showTree
-                    Layout.fillHeight: true
-                    Layout.fillWidth: !columns.showSide && !columns.showEditor
-                    Layout.preferredWidth: columns.structureColumn
+                    visible: window.structureOpen
+                    width: columns.structureWidth
+                    height: parent.height
                     backend: backend
                     app: window
-                    thumbWidth: window.overview ? 240 : Math.max(96, Math.min(176, width * 0.3))
+                    thumbWidth: Math.max(96, Math.min(176, width * 0.3))
                 }
-
                 Splitter {
-                    visible: columns.showTree && (columns.showSide || columns.showEditor)
-                    Layout.fillHeight: true
+                    objectName: "structureSplitter"
+                    visible: window.structureOpen
+                    x: tree.width
+                    width: implicitWidth
+                    height: parent.height
                     onMoved: delta => window.structureShare
                         = columns.structureFit(tree.width + delta) / columns.width
                 }
 
-                // The presentation: the current slide and, under it, the resources it can use. Placed by
-                // hand: the slide's height follows the column's width, which a layout cannot settle.
-                Item {
-                    id: side
-                    visible: columns.showSide
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumWidth: 200
-                    Layout.preferredWidth: 100
-                    Layout.margins: 4
+                // In the centre, the Overview or the editor over the slide.
+                StructurePane {
+                    id: board
+                    objectName: "overview"
+                    visible: window.overview
+                    x: columns.workX
+                    width: columns.workWidth
+                    height: parent.height
+                    backend: backend
+                    app: window
+                    columnar: true
+                    thumbWidth: 240
+                }
+                SplitColumn {
+                    id: work
+                    visible: !window.overview
+                    x: columns.workX + 4
+                    y: 4
+                    width: columns.workWidth - 8
+                    height: parent.height - 8
+                    name: "workSplitter"
+                    upper: editor
+                    lower: preview
+                    upperHeader: editor.headerHeight
+                    lowerHeader: preview.implicitHeight
+                    upperOpen: window.editorOpen
+                    lowerOpen: window.previewOpen
+                    maximized: window.workMaximized
+                    share: window.previewShare
+                    // The slide over the whole width, the editor keeping the larger part.
+                    preferred: Math.min(preview.heightFor(width), height * 0.5)
+                    onShareChosen: share => window.previewShare = share
 
+                    EditorPane {
+                        id: editor
+                        backend: backend
+                        app: window
+                        open: window.editorOpen
+                    }
                     Rectangle {
-                        anchors.fill: parent
+                        z: -1
+                        visible: preview.visible
+                        anchors.fill: preview
                         anchors.margins: -Shared.Config.compactSpacing
                         color: Shared.Config.surfacePanel
                     }
-
-                    readonly property bool split: window.previewOpen && window.resourcesOpen
-                    readonly property real gap: split ? slideDivider.implicitHeight : rule.implicitHeight
-                    readonly property real resourcesHeight: !window.resourcesOpen ? resources.implicitHeight
-                        : !window.previewOpen ? height - gap - preview.implicitHeight
-                        : window.resourceShare > 0 ? height * window.resourceShare
-                        : Math.max(height * 0.3, height - gap - preview.heightFor(width))
-
                     PreviewPane {
                         id: preview
-                        width: side.width
-                        height: open ? Math.max(0, side.height - side.gap - side.resourcesHeight) : implicitHeight
                         open: window.previewOpen
-                        onToggled: window.previewOpen = !window.previewOpen
+                        onToggled: window.foldPane("preview")
+                        maximized: window.workMaximized === "lower"
+                        onMaximizeRequested: window.maximizePane("preview")
                         backend: backend
                         app: window
                         slide: window.currentSlide
                         part: window.currentPart
                     }
-                    Splitter {
-                        id: slideDivider
-                        visible: side.split
-                        horizontal: true
-                        y: preview.height
-                        width: side.width
-                        height: implicitHeight
-                        onMoved: delta => window.resourceShare = Math.max(0.1, Math.min(0.75,
-                            (resources.height - delta) / side.height))
-                    }
-                    Shared.Separator {
-                        id: rule
-                        visible: !side.split
-                        y: preview.height
-                        width: side.width
+                }
+
+                Splitter {
+                    objectName: "toolsSplitter"
+                    visible: window.toolsOpen
+                    x: columns.width - columns.toolsWidth - width
+                    width: implicitWidth
+                    height: parent.height
+                    onMoved: delta => window.toolsShare
+                        = columns.toolsFit(columns.toolsWidth - delta) / columns.width
+                }
+                // Resources over the dock of assistants, terminals and render log.
+                SplitColumn {
+                    id: tools
+                    visible: window.toolsOpen
+                    x: columns.width - columns.toolsWidth + 4
+                    y: 4
+                    width: columns.toolsWidth - 8
+                    height: parent.height - 8
+                    name: "toolsColumnSplitter"
+                    upper: resources
+                    lower: dock
+                    upperHeader: resources.implicitHeight
+                    lowerHeader: dock.headerHeight
+                    upperOpen: window.resourcesOpen
+                    lowerOpen: window.dockOpen
+                    maximized: window.toolsMaximized
+                    share: window.dockShare
+                    preferred: height * 0.6
+                    onShareChosen: share => window.dockShare = share
+
+                    Rectangle {
+                        z: -1
+                        visible: resources.visible
+                        anchors.fill: resources
+                        anchors.margins: -Shared.Config.compactSpacing
+                        color: Shared.Config.surfacePanel
                     }
                     ResourcePane {
                         id: resources
-                        y: preview.height + side.gap
-                        width: side.width
-                        height: side.resourcesHeight
                         open: window.resourcesOpen
-                        onToggled: window.resourcesOpen = !window.resourcesOpen
+                        onToggled: window.foldPane("resources")
+                        maximized: window.toolsMaximized === "upper"
+                        onMaximizeRequested: window.maximizePane("resources")
                         split: window.resourceSplit
                         onSplitMoved: share => window.resourceSplit = share
                         backend: backend
                         app: window
                     }
-                }
-
-                Splitter {
-                    visible: columns.showSide && columns.showEditor
-                    Layout.fillHeight: true
-                    onMoved: delta => window.implementationShare
-                        = columns.editorFit(centre.width - delta) / columns.width
-                }
-
-                // The editor and, under it, the dock of assistants, terminals and render log.
-                ColumnLayout {
-                    id: centre
-                    visible: columns.showEditor
-                    Layout.fillWidth: !columns.showSide
-                    Layout.fillHeight: true
-                    Layout.preferredWidth: columns.editorFit(columns.width * window.implementationShare)
-                    spacing: 0
-
-                    EditorPane {
-                        id: editor
-                        visible: !window.dockMaximized
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.preferredHeight: 100
-                        Layout.margins: 4
-                        backend: backend
-                        app: window
-                    }
-                    Splitter {
-                        visible: window.dockOpen && !window.dockMaximized
-                        horizontal: true
-                        Layout.fillWidth: true
-                        onMoved: delta => window.dockHeight = Math.max(240, Math.min(columns.height - 160,
-                            dock.height - delta))
-                    }
-                    Shared.Separator {
-                        visible: !window.dockOpen
-                        Layout.fillWidth: true
-                    }
                     Dock {
                         id: dock
-                        Layout.fillWidth: true
-                        Layout.fillHeight: window.dockMaximized
-                        Layout.preferredHeight: !window.dockOpen ? headerHeight
-                            : Math.max(headerHeight, Math.min(window.dockHeight, columns.height - 160))
-                        Layout.margins: 4
                         app: window
                         backend: backend
                         service: assistantService
                         overlay: content
-                        foldedHeight: window.dockHeight
+                        foldedHeight: tools.unfolded
                     }
                 }
             }

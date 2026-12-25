@@ -322,38 +322,51 @@ def scenario(session, shots):
         return json.loads(session.call("widths")), json.loads(session.call("status"))
 
     edit_widths = press("Edit")[0]
-    assert press("Overview (Ctrl+Shift+O)")[0] != edit_widths
-    assert session.call("click", "Structure").strip() == "true"
+    session.call("showAssistant", "1")
+    session.call("mark")
+    press("Overview (Ctrl+Shift+O)")
+    shown = session.state()["layout"]
+    assert shown["overview"] and not shown["editor"] and not shown["preview"], shown
+    assert shown["resources"] and json.loads(session.call("widths"))["tree"] == edit_widths["tree"], shown
     shot("5-overview")
     assert press("Edit")[0] == edit_widths
-    assert press("Structure")[0] != edit_widths
-    assert press("Structure")[0] == edit_widths
+    for side in ("Structure", "Tools"):
+        assert press(side)[0] != edit_widths
+        shot("5-without-" + side.lower())
+        assert press(side)[0] == edit_widths
+    assert session.call("same").strip() == "true", "a pane or a session was created again"
 
     # The window comes back where it was left: selection, layout, folds and active tab.
     session.call("set", "overview", "false")
     session.call("select", "Gamma", "single")
     session.wait(lambda s: s["editor"].startswith("## Gamma"), "last selection")
     session.call("showTerminal", "0")
-    session.call("set", "dockHeight", "300")
+    session.call("set", "dockShare", "0.4")
     session.call("set", "resourcesOpen", "false")
     session.call("set", "structureShare", "0.25")
-    session.call("set", "implementationShare", "0.4")
+    session.call("set", "toolsShare", "0.3")
+    session.call("set", "previewShare", "0.3")
     time.sleep(1.5)
     kept = json.loads(session.call("widths"))
     session.restart()
     state = session.wait(lambda s: s["editor"].startswith("## Gamma") and s["doc"] == str(session.first)
                          and s["dock"]["terminals"] == 1, "restored session")
     assert state["dock"]["kind"] == "terminal" and state["dock"]["open"] and not state["dock"]["maximized"], state["dock"]
-    assert abs(state["dock"]["height"] - 300) <= 1, state["dock"]
     assert json.loads(session.call("widths")) == kept, (kept, session.call("widths"))
     assert state["layout"]["resources"] < 60 < state["layout"]["preview"], state["layout"]
+    assert state["dock"]["height"] > 700, "the dock takes the room of the folded Resources"
     shot("7-restored")
 
     # Folded and on the log, then maximised: both come back too.
     for expected, actions in (("folded", [("showLog",), ("toggleDock",), ("set", "previewOpen", "false")]),
                               ("maximized", [("maximizeDock", "true")]),
-                              ("shared", [("set", "resourcesOpen", "true"),
-                                          ("set", "previewOpen", "true"), ("set", "resourceShare", "0.5")])):
+                              ("sides", [("set", "structureOpen", "false"), ("set", "toolsOpen", "false"),
+                                         ("maximizePane", "editor"), ("set", "overview", "true")]),
+                              ("shared", [("set", "structureOpen", "true"), ("set", "toolsOpen", "true"),
+                                          ("set", "overview", "false"), ("maximizePane", "editor"),
+                                          ("maximizeDock", "false"), ("set", "resourcesOpen", "true"),
+                                          ("set", "dockOpen", "true"), ("set", "previewOpen", "true"),
+                                          ("set", "dockShare", "0.5")])):
         for action in actions:
             session.call(*action)
         time.sleep(1.5)
@@ -365,10 +378,15 @@ def scenario(session, shots):
             assert state["layout"]["preview"] < 60 and state["layout"]["resources"] < 60, state["layout"]
             shot("8-folded")
         elif expected == "maximized":
-            assert state["dock"]["maximized"] and not state["layout"]["editor"], (state["dock"], state["layout"])
+            assert state["dock"]["maximized"] and not state["layout"]["resources"], (state["dock"], state["layout"])
+            assert state["layout"]["editor"], state["layout"]
+        elif expected == "sides":
+            widths = json.loads(session.call("widths"))
+            assert not widths["tree"] and not widths["tools"], widths
+            assert state["layout"]["overview"] == widths["window"], (state["layout"], widths)
         else:
             layout = state["layout"]
-            assert abs(layout["resources"] - layout["preview"]) <= 12, layout
+            assert abs(layout["resources"] - state["dock"]["height"]) <= 12, (layout, state["dock"])
             shot("16-restored-shared")
     assert session.first.read_text() == original
 
@@ -425,33 +443,36 @@ def pointer(session, shot):
 
     widths = lambda: json.loads(session.call("widths"))
     before = widths()
-    # Structure, representation and implementation start at 20, 43 and 37 % of the window.
-    for name, share in (("tree", 0.2), ("representation", 0.43), ("implementation", 0.37)):
+    # Structure, work and tools start at 20, 52 and 28 % of the window.
+    for name, share in (("tree", 0.2), ("work", 0.52), ("tools", 0.28)):
         assert abs(before[name] / before["window"] - share) <= 0.03, before
     layout = session.state()["layout"]
     fits(layout)
-    assert layout["frameWidth"] >= before["representation"] - 4, (before, layout)
     assert 0 <= layout["controlsTop"] - layout["slideBottom"] <= 8, layout
-    assert layout["controlsTop"] < layout["resourcesTop"], layout
+    assert layout["editorAt"][1] < layout["previewAt"][1], layout
+    assert layout["resourcesAt"][1] < layout["dockAt"][1], layout
+    assert layout["editorAt"][0] < layout["resourcesAt"][0], layout
     bar(session, click)
-    # The column splitters, then the one of the dock and the one of the representation column.
-    session.call("dragSplitter", "0", "60", "0")
+    # The column splitters, then those inside the two columns.
+    session.call("dragSplitter", "structureSplitter", "60", "0")
     time.sleep(0.3)
     assert abs(widths()["tree"] - before["tree"] - 60) <= 6, (before, widths())
     state = session.state()
-    order = session.call("dragSplitter", "4", "0", "-80")
+    session.call("dragSplitter", "toolsColumnSplitter", "0", "-80")
     time.sleep(0.3)
     moved = session.state()
-    assert abs(moved["dock"]["height"] - state["dock"]["height"] - 80) <= 8, (state["dock"], moved["dock"], order)
+    assert abs(moved["dock"]["height"] - state["dock"]["height"] - 80) <= 8, (state["dock"], moved["dock"])
     before = widths()
-    session.call("dragSplitter", "3", "-60", "0")
+    session.call("dragSplitter", "toolsSplitter", "-60", "0")
     time.sleep(0.3)
-    assert widths()["implementation"] - before["implementation"] >= 50, (before, widths())
+    assert abs(widths()["tools"] - before["tools"] - 60) <= 6, (before, widths())
     assert abs(widths()["tree"] - before["tree"]) <= 1, (before, widths())
     state = session.state()
-    session.call("dragSplitter", "1", "0", "-50")
+    session.call("dragSplitter", "workSplitter", "0", "-50")
     time.sleep(0.3)
-    assert session.state()["layout"]["resources"] - state["layout"]["resources"] >= 40, session.state()["layout"]
+    moved = session.state()["layout"]
+    assert moved["preview"] - state["layout"]["preview"] >= 40, moved
+    fits(moved)
 
     # The divider of Resources, then its tree and its viewer.
     look = lambda: json.loads(session.call("resources"))
@@ -464,7 +485,7 @@ def pointer(session, shot):
         return look()
 
     before = look()
-    session.call("dragSplitter", "2", "30", "0")
+    session.call("dragSplitter", "resourceDivider", "30", "0")
     seen(lambda r: abs(r["tree"] - before["tree"] - 30) <= 6 and r["split"] > before["split"], "divider")
     click("pixel.png")
     seen(lambda r: r["shown"] and r["details"].startswith("64 × 36 · PNG · "), "image and its metadata")
@@ -520,15 +541,41 @@ def pointer(session, shot):
     click("Resources")
     click("Slide")
     when(lambda s: s["layout"]["resources"] > 60 and s["layout"]["preview"] > 60, "both unfolded")
+    click("Fold the editor")
+    state = when(lambda s: s["layout"]["editor"] < 60, "editor folded")
+    fits(state["layout"])
+    click("Unfold the editor")
+    when(lambda s: s["layout"]["editor"] > 60, "editor unfolded")
+    # Each pane takes its column for a while, then gives the same layout back.
+    before = session.wait(lambda s: True, "layout")["layout"]
+    for pane, hidden in (("editor", "preview"), ("preview", "editor"), ("resources", "dock"), ("dock", "resources")):
+        session.call("maximizePane", pane)
+        time.sleep(0.3)
+        layout = session.state()["layout"]
+        if hidden != "dock":
+            assert not layout[hidden], (pane, layout)
+        if pane == "preview":
+            fits(layout)
+        session.call("maximizePane", pane)
+        time.sleep(0.3)
+        assert session.state()["layout"] == before, (pane, before, session.state()["layout"])
 
     # Dock header: fold, unfold by a tab, maximise, log.
     click("Fold (Ctrl+`)")
     when(lambda s: not s["dock"]["open"], "folded by its button")
     click("Assistant 1")
     when(lambda s: s["dock"]["open"] and s["dock"]["kind"] == "assistant", "unfolded by a tab")
-    click("Expand")
+    for name, hidden in (("maximizeEditor", "preview"), ("maximizePreview", "editor"), ("maximizeResources", None)):
+        click(name)
+        time.sleep(0.3)
+        layout = session.state()["layout"]
+        assert not hidden or not layout[hidden], (name, layout)
+        click(name)
+        time.sleep(0.3)
+        assert session.state()["layout"]["editor"] and session.state()["layout"]["preview"], name
+    click("maximizeDock")
     when(lambda s: s["dock"]["maximized"], "maximised by its button")
-    click("Collapse")
+    click("maximizeDock")
     when(lambda s: not s["dock"]["maximized"], "restored by its button")
     click("Render log")
     when(lambda s: s["dock"]["kind"] == "log", "log tab")
@@ -588,11 +635,11 @@ def dock(session, shot):
     session.call("toggleDock")
     state = session.wait(lambda s: not s["dock"]["open"], "folded")
     assert state["dock"]["height"] == state["dock"]["header"], state["dock"]
-    assert state["layout"]["editor"] > 400, state["layout"]
+    assert state["layout"]["resources"] > 400, state["layout"]
     session.call("toggleDock")
     session.call("maximizeDock", "true")
     state = session.wait(lambda s: s["dock"]["maximized"], "maximised")
-    assert not state["layout"]["editor"] and state["dock"]["height"] > 600, (state["dock"], state["layout"])
+    assert not state["layout"]["resources"] and state["dock"]["height"] > 600, (state["dock"], state["layout"])
     session.call("showTerminal", "0")
     state = session.wait(lambda s: s["dock"]["pid"] == first["pid"], "same shell")
     assert alive(first["pid"]) and alive(second["pid"])
@@ -608,21 +655,21 @@ def dock(session, shot):
     # The preview takes the room it is given.
     state = session.state()
     fits(state["layout"])
-    session.call("set", "resourcesOpen", "false")
+    session.call("maximizePane", "preview")
     taller = session.wait(lambda s: s["layout"]["preview"] > state["layout"]["preview"], "taller preview")
     fits(taller["layout"])
     assert taller["layout"]["above"] > 20, taller["layout"]
     assert abs(taller["layout"]["above"] - taller["layout"]["below"]) <= 2, taller["layout"]
     shot("17-centred")
-    session.call("set", "resourcesOpen", "true")
-    session.call("set", "implementationShare", "0.55")
+    session.call("maximizePane", "preview")
+    session.call("set", "toolsShare", "0.4")
     time.sleep(0.3)
     fits(session.state()["layout"])
 
     # Columns as narrow as in a tiled window: the dock and the preview stay usable.
-    for name, structure, editor in (("9-narrow", "0.3", "0.3"), ("10-narrowest", "0.5", "0.2")):
+    for name, structure, tools_share in (("9-narrow", "0.3", "0.3"), ("10-narrowest", "0.5", "0.4")):
         session.call("set", "structureShare", structure)
-        session.call("set", "implementationShare", editor)
+        session.call("set", "toolsShare", tools_share)
         session.call("showAssistant", "1")
         time.sleep(0.5)
         status = json.loads(session.call("status"))
@@ -631,7 +678,7 @@ def dock(session, shot):
         assert status["parts"][-1][1] <= status["width"] + 0.5, status
         shot(name)
     session.call("set", "structureShare", "0.2")
-    session.call("set", "implementationShare", "0.37")
+    session.call("set", "toolsShare", "0.28")
 
     # Closing a session leaves the others.
     session.call("closeAssistant", "3")
@@ -1149,6 +1196,8 @@ def margin_scenario(session, shots=None):
     session.wait(lambda s: s["render"] == "ok", "first render")
     session.call("select", "Alpha", "single")
     session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    # The structures pointed at must be in view: the editor takes its whole column.
+    session.call("maximizePane", "editor")
     session.call("focusEditor")
     session.call("edit", 0, 1000, json.dumps(source))
     session.wait(lambda s: not s["dirty"] and not s["inFlight"], "saved")
@@ -2065,6 +2114,9 @@ def columns_scenario(session):
     original = session.first.read_text()
     edit_rows = session.state()["rows"]
 
+    # The sides folded, the Overview takes the whole window.
+    session.call("set", "structureOpen", "false")
+    session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
     until(lambda s, c: len(c["views"]) == 5, "one column per document")
     board = columns()
@@ -2117,6 +2169,7 @@ def columns_scenario(session):
 
     # Edit shows the single tree again, folds as they were.
     session.call("set", "overview", "false")
+    session.call("set", "structureOpen", "true")
     state = session.wait(lambda s: len(s["rows"]) < 30, "tree again")
     assert [row[1] for row in state["rows"] if row[0] == "document"] == [row[1] for row in edit_rows if row[0] == "document"]
     assert "Slide 00" not in titles(state), "folded documents are folded again"

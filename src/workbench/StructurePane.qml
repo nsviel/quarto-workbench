@@ -26,7 +26,7 @@ Item {
     property point pointer: Qt.point(0, 0)      // in the pane
     readonly property bool dragging: dragIds.length > 0
 
-    readonly property bool columnar: app.overview
+    property bool columnar: false
     // In Overview, where each document starts among the rows and how many follow its own.
     readonly property var columns: {
         const result = [];
@@ -181,7 +181,7 @@ Item {
             index += step;
         if (index < 0 || index >= rows.length)
             return;
-        app.select(rows[index], extend ? "range" : "single");
+        app.select(rows[index], extend ? "range" : "single", rows);
         showRow(index);
     }
 
@@ -212,7 +212,7 @@ Item {
         else if (control && event.key === Qt.Key_G)
             root.app.group();
         else if (event.key === Qt.Key_F2)
-            root.app.rename();
+            root.editName();
         else
             event.accepted = false;
     }
@@ -291,13 +291,15 @@ Item {
             where: row.kind === "document" ? "after" : where});
     }
 
-    onVisibleChanged: if (visible) reveal()
-    onThumbWidthChanged: Qt.callLater(rebuild)
-    onColumnarChanged: {
+    // The Overview is only kept up to date while it is shown.
+    onVisibleChanged: {
         renaming = null;
-        rebuild();
-        reveal();
+        if (visible) {
+            rebuild();
+            reveal();
+        }
     }
+    onThumbWidthChanged: Qt.callLater(rebuild)
 
     Timer {
         interval: 30
@@ -352,7 +354,7 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 0
             height: Shared.Config.tabHeight
-            title: "Structure"
+            title: root.columnar ? "Overview" : "Structure"
             glyph: ""
             actions: [
                 Shared.PopupActionButton {
@@ -458,7 +460,7 @@ Item {
             {text: "Move down", glyph: "󰁅", shortcut: "Alt+↓", run: () => root.app.shift(1)},
             {separator: true},
             {text: "Group into a block", glyph: "󰉗", shortcut: "Ctrl+G", run: () => root.app.group()},
-            {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.app.rename()},
+            {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.editName()},
             {text: "Remove block markers", glyph: "󰉖", run: () => root.app.ungroup()},
             {text: root.app.selectionCommented ? "Show slide" : "Hide slide",
                 glyph: root.app.selectionCommented ? "󰈈" : "󰈉", run: () => root.app.toggleHidden()},

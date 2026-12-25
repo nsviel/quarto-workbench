@@ -90,7 +90,7 @@ Item {
             onPressed: mouse => {
                 list.forceActiveFocus();
                 if (!header.selected || mouse.button === Qt.LeftButton)
-                    root.app.select(root.headRow, "single");
+                    root.app.select(root.headRow, "single", root.pane.rows);
                 if (mouse.button === Qt.RightButton)
                     root.pane.openMenu(this, mouse.x, mouse.y);
             }
@@ -309,22 +309,22 @@ Item {
             const selected = root.pane.isSelected(row);
             if (mouse.button === Qt.RightButton) {
                 if (!selected)
-                    root.app.select(row, "single");
+                    root.app.select(row, "single", root.pane.rows);
                 root.pane.openMenu(mouseArea, mouse.x, mouse.y);
             } else if (onFold(row, mouse.x)) {
                 root.app.toggle(row);
                 pressedRow = null;
             } else if (mouse.modifiers & Qt.ControlModifier) {
-                root.app.select(row, "toggle");
+                root.app.select(row, "toggle", root.pane.rows);
             } else if (mouse.modifiers & Qt.ShiftModifier) {
-                root.app.select(row, "range");
+                root.app.select(row, "range", root.pane.rows);
             } else if (selected) {
                 // Pressing inside a selection may start dragging all of it.
                 deferred = true;
                 // A click on the name of the only selected row renames it.
                 onName = root.app.selection.length === 1 && overName(row, mouse.x);
             } else {
-                root.app.select(row, "single");
+                root.app.select(row, "single", root.pane.rows);
             }
         }
         onPositionChanged: mouse => {
@@ -344,7 +344,7 @@ Item {
             if (root.pane.dragging)
                 root.pane.drop(mouse.modifiers & Qt.ControlModifier);
             else if (deferred && pressedRow) {
-                root.app.select(pressedRow, "single");
+                root.app.select(pressedRow, "single", root.pane.rows);
                 if (onName)
                     root.pane.editName();
             }

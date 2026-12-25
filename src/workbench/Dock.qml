@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../core/ui" as Shared
 
-// Assistants, terminals and the render log under the editor. Sessions are only hidden when another
+// Assistants, terminals and the render log under Resources. Sessions are only hidden when another
 // tab is shown or the dock is folded: conversations and processes go on.
 Item {
     id: root
@@ -52,7 +52,7 @@ Item {
             assistant = key;
         else if (kind === "terminal" && key)
             terminals.select(key);
-        app.dockOpen = true;
+        app.showDock();
         ensure();
         Qt.callLater(focusActive);
     }
@@ -219,9 +219,10 @@ Item {
             }
 
             Shared.ExpandButton {
+                objectName: "maximizeDock"
                 expanded: root.app.dockMaximized
                 hoverColor: Shared.Config.surfaceHover
-                onClicked: root.app.maximizeDock(!root.app.dockMaximized)
+                onClicked: root.app.maximizePane("dock")
             }
 
             Shared.PopupActionButton {

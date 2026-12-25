@@ -34,55 +34,65 @@ mosaïque, se redimensionne et se maximise. Une seule instance est ouverte.
 
 ## Disposition
 
-De gauche à droite, du plus abstrait au plus concret : **structure**,
-**représentation**, **implémentation**. Les colonnes occupent d'abord 20, 43 et
-37 % de la fenêtre ; les séparateurs les ajustent, dans la limite de largeurs
-minimales en petite fenêtre.
+Trois colonnes, qui occupent d'abord 20, 52 et 28 % de la fenêtre :
+
+| Colonne | Contenu |
+|---|---|
+| gauche, navigation | **Structure** |
+| centre, travail | l'éditeur, et sous lui **Slide** ; ou **Overview** à leur place |
+| droite, outils | **Resources**, et sous elle le dock (assistant, terminal, journal) |
+
+Les deux colonnes latérales se redimensionnent par leur séparateur et se replient
+chacune par son bouton de la barre d'outils (**Structure**, **Tools**) ; le centre
+prend la place, avec des largeurs minimales en petite fenêtre. Dans les colonnes
+centrale et droite, le séparateur horizontal se déplace, et chacun des quatre
+panneaux se replie jusqu'à son en-tête ou prend toute sa colonne le temps voulu
+(bouton d'agrandissement, qui rend ensuite la disposition précédente). Aucun
+panneau n'est recréé : sessions, conversations, processus et défilements restent.
 
 - **Structure** : sous son en-tête, arborescence du cours avec vignettes, sur toute la hauteur,
   sélection simple ou multiple, opérations structurelles. Le bouton à droite de
   l'en-tête replie d'un coup les couvertures, sections et blocs de tous les
   documents, puis les déplie ; les documents gardent leur état.
-- **Représentation** : **Slide** en haut, l'image et sa barre centrées
-  dans la hauteur du panneau ; **Resources** (`content/`) en dessous.
-- **Implémentation** : la source QMD de la seule sélection, avec les numéros de
-  ligne du fichier, et sous elle le dock. L'en-tête de l'éditeur porte annuler,
-  rétablir et recompiler.
+- **Éditeur** : la source QMD de la seule sélection, avec les numéros de ligne du
+  fichier. Son en-tête porte annuler, rétablir, recompiler, chercher, agrandir et
+  replier.
+- **Slide** : l'image au format natif de la diapo, dans le plus grand cadre
+  possible, et sa barre, centrées dans la hauteur du panneau.
 
 À gauche de la barre d'outils, le bouton du dossier ouvert le nomme par ses deux
 derniers niveaux (`CM1 / fr`), son chemin complet en infobulle ; suit le document
 actif, en teinte secondaire. À droite, **Code: skip/run** puis, après un
-séparateur, quatre icônes avec infobulle :
+séparateur, les icônes avec infobulle :
 
-- **Structure** affiche ou masque la structure ; sa place revient à la
-  représentation.
+- **Structure** et **Tools** affichent ou masquent la colonne de gauche et celle
+  de droite.
 
-Puis, après un séparateur, les deux dispositions, l'active sur un fond, et la
+Puis, après un séparateur, les deux modes du centre, l'actif sur un fond, et la
 présentation :
 
-- **Overview** (`Ctrl+Shift+O`) ne garde que la structure, en **une colonne par
-  document** sous son nom ; **Structure** y est désactivé. Passer dans l'éditeur
-  ou une erreur de compilation le quitte. Chaque colonne défile seule ; quand
+- **Overview** (`Ctrl+Shift+O`) remplace l'éditeur et la diapo par **une colonne par
+  document** sous son nom ; les colonnes latérales restent. Passer dans l'éditeur
+  le quitte. Chaque colonne défile seule ; quand
   elles ne tiennent pas toutes (420 px au moins chacune), la barre horizontale,
   la molette horizontale ou `Maj`+molette parcourent l'ensemble. Les documents y
   sont toujours dépliés, sans toucher aux plis du mode Edit. Sélection, menu,
   renommage, clavier et glisser-déposer sont ceux de l'arbre ; l'en-tête d'une
   colonne tient la ligne du document (le sélectionner, son menu, y déposer pour
   ajouter à la fin), et un glisser près d'un bord fait défiler.
-- **Edit** rend la disposition d'édition telle qu'elle était : colonnes,
-  largeurs, dock.
+- **Edit** rend l'éditeur et la diapo tels qu'ils étaient.
 - **Present** ouvre la présentation courante à sa première diapo, en plein écran
   dans Chromium (voir [Présenter](#présenter)).
 
-Un clic sur l'en-tête replie Slide ou Resources, l'autre prenant la
-place. Tant que leur séparateur n'a pas été déplacé, l'image prend la largeur de
-la colonne et Resources le reste (au moins 30 % de la hauteur) ; ensuite la part
-choisie est gardée et l'image prend le plus grand cadre au format de la diapo.
+Un clic sur l'en-tête replie Slide ou Resources, l'autre panneau de la colonne
+prenant la place. Tant que leurs séparateurs n'ont pas été déplacés, la diapo
+prend la largeur du centre (au plus la moitié de la hauteur) et le dock 60 % de la
+colonne de droite ; ensuite les parts choisies sont gardées.
 
 ### Surfaces
 
 Les régions se distinguent par leur luminosité, sans ombre ni décor : fond,
-panneaux (structure, représentation), éditeur et dock, puis en-têtes. Les
+panneaux (structure, diapo, ressources), éditeur et dock, puis en-têtes. Les
 séparateurs déplaçables sont un peu plus clairs que les autres. Les valeurs sont
 des tokens de `core/ui/Config.qml`, activés par `Config.layered` que seule cette
 fenêtre met à vrai : la barre ne change pas. La couleur reste réservée à la
@@ -147,17 +157,17 @@ des documents.
 Ses onglets sont les conversations d'assistant, les terminaux et le **Render
 log**. `+` crée un assistant ou un terminal (zsh dans le dossier du document) ;
 `×` ou un clic du milieu ferme une session, et un terminal se renomme dans son
-onglet. Le dock se redimensionne par son séparateur, se maximise dans la colonne
-d'implémentation et se replie jusqu'à son seul en-tête. Changer d'onglet, replier ou
-maximiser ne ferme rien : conversations, texte non envoyé et processus
+onglet. Le dock se redimensionne par son séparateur, prend toute la colonne de droite et
+se replie jusqu'à son seul en-tête. Changer d'onglet, replier ou
+agrandir ne ferme rien : conversations, texte non envoyé et processus
 continuent. Une erreur de compilation amène le Render log au premier plan.
 
 ### Ce qui est mémorisé
 
 Dans `$XDG_STATE_HOME/quarto-workbench/quickshell/workbench/` : dossier de travail,
-document et sélection, branches ouvertes, parts des colonnes, affichage de la structure, part
-des ressources et de leur arborescence, panneaux repliés, hauteur, repli et
-maximisation du dock, type de l'onglet actif.
+document et sélection, branches ouvertes, mode Overview, largeurs et repli des
+colonnes latérales, parts, repli et agrandissement des panneaux, part de
+l'arborescence des ressources, type de l'onglet actif.
 
 Les conversations et les processus ne survivent pas à la fermeture de la
 fenêtre. À la réouverture, un onglet actif de type terminal relance un shell, et
@@ -720,7 +730,7 @@ modification externe, erreur de compilation et restauration de session. La
 barre sous la diapo (états, navigation, largeur étroite), la
 disposition (proportions initiales, commandes sous l'image,
 mémorisation), le dock
-et la colonne de représentation (dont, dans Resources, séparateur, aperçus PNG, SVG, GIF,
+et les colonnes (repli, agrandissement, séparateurs, et dans Resources, séparateur, aperçus PNG, SVG, GIF,
 PDF et CSV, glisser vers l'éditeur, menu, renommage et corbeille) sont aussi pilotés à la souris (séparateurs, en-têtes,
 onglets, menu `+`, fermeture), avec deux shells réels si `--plugins` contient
 `QMLTermWidget`, chemin donné par `quickshell_plugin_imports`. La frappe dans le

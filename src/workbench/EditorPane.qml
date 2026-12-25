@@ -16,6 +16,9 @@ Item {
     required property var app
     property string doc: ""
     property int startLine: 0
+    property bool open: true            // folded, only its header is left
+    readonly property real headerHeight: toolbar.height
+    onOpenChanged: if (!open) search.visible = false
     property string base: ""
     property bool loading: false
     property bool inFlight: false
@@ -933,6 +936,7 @@ Item {
         spacing: Shared.Config.compactSpacing
 
         Item {
+            id: toolbar
             Layout.fillWidth: true
             implicitHeight: Shared.Config.tabHeight
             Rectangle {
@@ -951,8 +955,8 @@ Item {
                 Caption {
                     objectName: "slideName"
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(0, Math.min(implicitWidth, lines.x - Shared.Config.controlSpacing
-                        - (rename.visible ? rename.width + parent.spacing : 0)))
+                    width: Math.max(0, Math.min(implicitWidth, Math.min(lines.x, actions.x)
+                        - Shared.Config.controlSpacing - (rename.visible ? rename.width + parent.spacing : 0)))
                     text: nameField.subject?.text ?? ""
                     color: nameField.subject?.untitled ? Shared.Config.textSecondary : Shared.Config.textPrimary
                     font.bold: true
@@ -1008,6 +1012,8 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Shared.Config.compactSpacing
                 Caption {
+                    // In a narrow column only a problem is told.
+                    visible: toolbar.width >= 420 || !!root.conflict || root.saveFailed && root.dirty
                     text: root.conflict ? "Conflict" : root.saveFailed && root.dirty ? "Not saved" : root.dirty || root.inFlight ? "Saving…" : root.doc ? "Saved" : ""
                     color: root.conflict || root.saveFailed && root.dirty ? Shared.Config.danger : Shared.Config.textMuted
                 }
@@ -1039,6 +1045,7 @@ Item {
                     quiet: true
                     glyph: "󰍉"
                     tooltip: "Find and replace (Ctrl+F)"
+                    enabled: root.open
                     onClicked: root.openSearch()
                 }
                 Shared.PopupActionButton {
@@ -1049,6 +1056,20 @@ Item {
                     tooltip: root.allFolded ? "Unfold all code" : "Fold all code"
                     enabled: root.foldables.length > 0
                     onClicked: folds.all(root.foldables, !root.allFolded)
+                }
+                Shared.ExpandButton {
+                    objectName: "maximizeEditor"
+                    compact: true
+                    expanded: root.app.workMaximized === "upper"
+                    onClicked: root.app.maximizePane("editor")
+                }
+                Shared.PopupActionButton {
+                    objectName: "foldEditor"
+                    compact: true
+                    quiet: true
+                    glyph: root.open ? "\udb80\udd40" : "\udb80\udd43"
+                    tooltip: root.open ? "Fold the editor" : "Unfold the editor"
+                    onClicked: root.app.foldPane("editor")
                 }
             }
         }
@@ -1084,7 +1105,7 @@ Item {
         }
 
         Rectangle {
-            visible: root.conflict !== null
+            visible: root.open && root.conflict !== null
             Layout.fillWidth: true
             implicitHeight: notice.implicitHeight + 12
             color: Shared.Config.dangerSurface
@@ -1112,6 +1133,7 @@ Item {
         }
 
         Item {
+            visible: root.open
             Layout.fillWidth: true
             Layout.fillHeight: true
 
