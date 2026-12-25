@@ -679,6 +679,9 @@ would add an empty slide.
   recovery copy is kept under
   `$XDG_STATE_HOME/quarto-workbench/quickshell/workbench/recovery/`, and the
   editor accepts no more input until the reload.
+- An emptied selection leaves no line to find its place by: what is typed there
+  is only written into the file as it was left. After an outside change it is
+  kept as a conflict.
 - A write to several files succeeds entirely or is undone. Resources are created
   first, then the file that gains text: if the machine stops between two writes, a
   transfer leaves the slides twice, never nowhere. There is no resume journal.

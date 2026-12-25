@@ -930,6 +930,18 @@ class Saving(unittest.TestCase):
         recovery = next(values["recovery"] for kind, values in self.events if kind == "conflict")
         self.assertEqual(Path(recovery).read_text(), "## A\n\nmine\n")
 
+    def test_an_emptied_selection_is_not_written_back_into_a_changed_file(self):
+        self.workbench.command_source(str(self.path), 4, 7)
+        self.assertIn("saved", self.edit(4, "## B\n\ntwo\n", ""))
+        # Nothing is left to find the place by: untouched, the file takes the typing there.
+        self.assertIn("saved", self.edit(4, "", "## B2\n"))
+        self.assertIn("saved", self.edit(4, "## B2\n", ""))
+        self.path.write_text("## New\n\nn\n\n" + self.path.read_text())
+        changed = self.path.read_text()
+        self.events.clear()
+        self.assertIn("conflict", self.edit(4, "", "typed\n"))
+        self.assertEqual(self.path.read_text(), changed)
+
 
 class Clipboard(unittest.TestCase):
     """Cut, copy and paste through the backend: one step each, nothing written before the paste."""

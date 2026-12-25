@@ -362,6 +362,7 @@ class Workbench:
         self.highlighter = syntax.Highlighter(emit)
         self.course = None
         self.files = {}             # path -> [stat signature, text]
+        self.seen = {}              # path -> revision the editor's lines were last taken from
         self.execute = False
         self.current = None
         self.wide = False          # the scope of the resources last listed
@@ -479,6 +480,8 @@ class Workbench:
                 self.publish_clipboard()
             if old in self.files:
                 self.files[new] = self.files.pop(old)
+            if old in self.seen:
+                self.seen[new] = self.seen.pop(old)
         self.current = current
         shown = [item["path"] for item in listing]
         removed = [path for path in previous if path not in shown and path not in renamed]
@@ -570,6 +573,7 @@ class Workbench:
         start = max(0, min(int(start), len(document.lines)))
         end = max(start, min(int(end), len(document.lines)))
         text = document.source(start, end).replace("\r\n", "\n")
+        self.seen[doc] = document.revision
         gaps = [{**gap, "line": gap["line"] - start} for gap in qmd.gaps(document, start, end)]
         emit("source", doc=doc, start=start, end=end, text=text, rev=document.revision, token=token,
              gaps=gaps)
@@ -635,6 +639,9 @@ class Workbench:
         if text and not text.endswith("\n"):
             text += "\n"
         found = self.replaced(document, start, base, text)
+        # No line to find the place by: only the file the lines were taken from can receive them.
+        if not base and self.seen.get(doc) != document.revision:
+            found = None
         if found is None:
             text = text if keep is None else keep
             copy = project.recover(STATE / "recovery", Path(doc), text)
@@ -644,6 +651,7 @@ class Workbench:
         self.history.apply({doc: (document.text, updated)}, "snippet" if snippet else "typing",
                            merge="" if snippet else f"{doc}:{start}")
         self.refresh(doc)
+        self.seen[doc] = self.document(doc).revision
         return start
 
     def replaced(self, document, start, base, text):
@@ -689,6 +697,7 @@ class Workbench:
         path.parent.mkdir(parents=True, exist_ok=True)
         project.write(path, self.whole(doc, start, base, text))
         self.refresh(doc)
+        self.seen[doc] = self.document(doc).revision
         emit("restored", doc=doc, token=token, text=text if not text or text.endswith("\n") else text + "\n")
         self.watcher.mark()
         self.changed(doc)
