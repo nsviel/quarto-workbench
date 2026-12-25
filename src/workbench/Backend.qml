@@ -14,7 +14,9 @@ Item {
     property var thumbs: ({})
     property var positions: ({})
     property var totals: ({})
-    property var renderStatus: ({state: "idle", log: ""})
+    property string current: ""             // the active document
+    property var renders: ({})              // document -> state and log of its last render
+    readonly property var renderStatus: renders[current] ?? ({state: "idle", log: ""})
     property var resources: ({items: [], root: ""})
     property var completions: ({classes: [], shortcodes: []})
     property bool canUndo: false
@@ -63,6 +65,7 @@ Item {
             trees = {};
             thumbs = {};
             positions = {};
+            renders = {};
             resources = {root: "", items: []};
             documents = event.documents;
             courseOpened();
@@ -82,7 +85,7 @@ Item {
             break;
         case "render":
             // A running render keeps the last log until it has its own result.
-            renderStatus = Object.assign({log: renderStatus.log}, event);
+            patch("renders", event.doc, Object.assign({log: renders[event.doc]?.log ?? ""}, event));
             message(event);
             break;
         case "resources":

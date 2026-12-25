@@ -32,6 +32,29 @@ suspendus tant qu'il est affiché.
 La fenêtre est une fenêtre ordinaire, distincte de la barre : elle se place en
 mosaïque, se redimensionne et se maximise. Une seule instance est ouverte.
 
+## Projet et présentations
+
+Le dossier ouvert est le **projet**. Une **présentation** est l'ensemble des
+documents qui ont la même racine Quarto : le dossier du `_quarto.yml` le plus
+proche, sinon celui du document. Un projet en contient une ou plusieurs (par
+exemple un dossier `CM` et ses cours), sans manifeste ni fichier ajouté. Ouvrir
+une présentation seule reste possible.
+
+La présentation active est celle du document actif, dans les deux modes. Dès
+qu'il y en a plusieurs, un sélecteur à côté du dossier la nomme et permet d'en
+changer ; choisir une diapo d'une autre dans **Structure** ou **Overview** la
+change aussi. Ces deux vues continuent de montrer tout le projet.
+
+| Propre à chaque présentation | Commun à la fenêtre |
+|---|---|
+| dernier document et diapo, réglage **Code: skip/run**, ressources, classes et shortcodes proposés, rendu et son journal | historique d'annulation, onglets d'assistant et de terminal, onglet **Errors**, disposition |
+
+Changer de présentation enregistre d'abord la saisie en cours ; rien n'est changé
+tant que l'enregistrement échoue ou qu'un conflit n'est pas réglé. Un terminal déjà ouvert garde son dossier ;
+un nouveau démarre dans celui du document actif. **Ctrl+Z** pouvant atteindre une
+présentation qui n'est plus affichée, un message le signale, comme à
+l'application d'une proposition de l'assistant ailleurs qu'à l'écran.
+
 ## Disposition
 
 Trois colonnes, qui occupent d'abord 20, 52 et 28 % de la fenêtre :
@@ -62,8 +85,9 @@ panneau n'est recréé : sessions, conversations, processus et défilements rest
   possible, et sa barre, centrées dans la hauteur du panneau.
 
 À gauche de la barre d'outils, le bouton du dossier ouvert le nomme par ses deux
-derniers niveaux (`CM1 / fr`), son chemin complet en infobulle ; suit le document
-actif, en teinte secondaire. Au centre de la fenêtre, quelle que soit la largeur
+derniers niveaux (`CM1 / fr`), son chemin complet en infobulle ; suivent le
+sélecteur de [présentation](#projet-et-présentations), s'il y en a plusieurs, et
+le document actif, en teinte secondaire (omis quand il porte le même nom). Au centre de la fenêtre, quelle que soit la largeur
 des deux côtés, le sélecteur des deux modes, l'actif sur un fond coloré :
 
 - **Overview** (`Ctrl+Shift+O`) remplace l'éditeur et la diapo par **une colonne par
@@ -193,7 +217,8 @@ jusqu'à ce que la liste soit vidée, même après un enregistrement réussi.
 ### Ce qui est mémorisé
 
 Dans `$XDG_STATE_HOME/quarto-workbench/quickshell/workbench/` : dossier de travail,
-document et sélection, branches ouvertes, mode Overview, largeurs et repli des
+document et sélection, pour chaque présentation le document et la diapo quittés et
+le réglage **Code**, branches ouvertes, mode Overview, largeurs et repli des
 colonnes latérales, parts, repli et agrandissement des panneaux, part de
 l'arborescence des ressources, type de l'onglet actif, onglet et hauteur des
 diagnostics.

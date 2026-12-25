@@ -361,9 +361,11 @@ class Workbench:
         if len(documents) > DOCUMENT_LIMIT:
             raise qmd.EditError("Too many .qmd files in this folder. Choose a course folder.")
         self.course, self.files = directory, {}
+        roots = {path: project.project_root(path) for path in documents}
         emit("course", path=str(directory), name=directory.name,
-             documents=[{"path": str(path), "label": project.label(directory, path),
-                         "root": str(project.project_root(path))} for path in documents])
+             documents=[{"path": str(path), "label": project.label(directory, path), "root": str(roots[path]),
+                         "presentation": project.presentation_label(directory, roots[path])}
+                        for path in documents])
         for path in documents:
             try:
                 self.refresh(path)
@@ -606,7 +608,10 @@ class Workbench:
             for sheet in list(root.glob(pattern))[:200]:
                 classes.update(re.findall(r"(?m)^\s*(?:\.reveal\s+)?(?:[\w.-]*\s+)?\.([A-Za-z][\w-]+)\s*(?=[,{:])",
                                           sheet.read_text(errors="replace")))
+        # Only what this presentation uses: the others have their own extensions.
         for path, (_, text) in self.files.items():
+            if project.project_root(Path(path)) != root:
+                continue
             shortcodes.update(re.findall(r"\{\{<\s*([\w-]+)", text))
             if path == doc:
                 for group in re.findall(r"\{([^{}<\n]*)\}", text):
@@ -627,10 +632,10 @@ class Workbench:
             url += f"#/{horizontal}" + (f"/{vertical}" if vertical else "")
         self.chromium(url, "live")
 
-    def command_present(self, doc):
+    def command_present(self, doc, execute=False):
         self.watch()
         self.document(doc)
-        self.current = doc
+        self.current, self.execute = doc, bool(execute)
         self.renderer.present(Path(doc), self.files[doc][1], self.execute)
 
     def show_presentation(self, page):

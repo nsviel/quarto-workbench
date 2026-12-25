@@ -54,6 +54,16 @@ def label(course, document):
     return " · ".join(parts)
 
 
+def presentation_label(course, root):
+    """How a presentation, the documents sharing a Quarto root, is named in its project."""
+    if root == course or not root.is_relative_to(course):
+        return root.name
+    parts = list(root.relative_to(course).parts)
+    if len(parts) > 1 and parts[0] == "CM":
+        parts = parts[1:]
+    return " · ".join(parts)
+
+
 def project_root(document):
     """Folder of the nearest _quarto.yml, else the folder of the document."""
     for directory in document.parents:

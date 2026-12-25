@@ -337,6 +337,10 @@ class Editing(unittest.TestCase):
         self.assertIn("## B\r\nlast\r\n\r\n## A", text)
 
 
+def events_of(events, wanted):
+    return [values for kind, values in events if kind == wanted]
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -384,6 +388,27 @@ class Files(unittest.TestCase):
         (self.root / "archive/old.qmd").write_text("## old\n")
         labels = [project.label(self.root, path) for path in project.documents(self.root)]
         self.assertEqual(labels, ["CM2", "CM10"])
+
+    def test_a_project_tells_its_presentations_apart(self):
+        first = self.lecture("CM1", "## a\n\n::: {.one}\nx\n:::\n")
+        second = self.lecture("CM2", "## {{< two >}}\n")
+        (first.parent / "extra.qmd").write_text("## b\n")
+        events = []
+        with mock.patch.object(backend, "emit", lambda kind, **values: events.append((kind, values))), \
+                mock.patch.object(backend, "load_index", return_value={}):
+            workbench = backend.Workbench()
+            workbench.command_open(str(self.root))
+            opened = dict(events)["course"]["documents"]
+            self.assertEqual([(item["presentation"], Path(item["root"]).name) for item in opened],
+                             [("CM1", "CM1"), ("CM1", "CM1"), ("CM2", "CM2")])
+            workbench.command_completions(str(first))
+            self.assertNotIn("two", events[-1][1]["shortcodes"])
+            workbench.command_completions(str(second))
+            self.assertIn("two", events[-1][1]["shortcodes"])
+            # One presentation opened alone keeps its own name.
+            workbench.command_open(str(second.parent))
+            self.assertEqual([item["presentation"] for item in events_of(events, "course")[-1]["documents"]],
+                             ["CM2"])
 
     def test_dependencies_are_copied_without_overwriting(self):
         source = self.lecture(

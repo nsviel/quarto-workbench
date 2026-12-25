@@ -225,6 +225,36 @@ ShellRoot {
             });
         }
 
+        function presentations(): string {
+            const backend = pane("StructurePane").backend;
+            const button = named(window.contentItem, "presentationButton");
+            return JSON.stringify({shown: button.visible, name: window.presentationLabel,
+                all: window.presentations.map(item => item.label), code: window.executeCode,
+                log: backend.renderStatus.log, resources: backend.resources.root, classes: backend.completions.classes,
+                notice: named(window.contentItem, "notice").text, overview: window.overview,
+                columns: named(window.contentItem, "overview").columns.length});
+        }
+        // The entry of the presentation menu, not a row of the tree bearing the same name.
+        function choosePresentation(label: string): bool {
+            const entry = item => {
+                if (item.visible && item.text === label && item.hasOwnProperty("shortcut"))
+                    return item;
+                for (const child of item.children) {
+                    const found = entry(child);
+                    if (found)
+                        return found;
+                }
+                return null;
+            };
+            const found = entry(mouse.Window.window.contentItem);
+            if (found)
+                mouse.mouseClick(found);
+            return !!found;
+        }
+
+        // The window closed as by the user: what it remembers is written on the way out.
+        function close(): void { window.visible = false; }
+
         function openFolder(path: string): void {
             window.openFolder(path);
         }
@@ -688,7 +718,7 @@ ShellRoot {
         }
         // A log as q2 would give it, and a failure as the application would record it.
         function fakeLog(state: string, log: string): void {
-            pane("StructurePane").backend.renderStatus = {state, log: JSON.parse(log)};
+            pane("StructurePane").backend.patch("renders", window.doc, {state, log: JSON.parse(log)});
         }
         function report(message: string, severity: string): void { window.report(message, severity); }
         function closeAssistant(key: int): void { pane("Dock").closeAssistant(key); }

@@ -2357,6 +2357,214 @@ def diagnostics_scenario(session):
     assert session.first.read_text() == original
 
 
+def presentations_scenario(session):
+    """A project of independent lectures, then one of them opened alone."""
+    first, second = session.first.parent, session.second.parent
+    for folder, name in ((first, "only-one"), (second, "only-two")):
+        (folder / "style").mkdir()
+        (folder / "style/own.scss").write_text(f".{name} {{ color: red; }}\n")
+    (second / "content/second.csv").write_text("c\n")
+    original = session.first.read_text()
+
+    def view():
+        return json.loads(session.call("presentations"))
+
+    def until(condition, what):
+        end = time.monotonic() + 20
+        while not condition(view()):
+            assert time.monotonic() < end, (what, view())
+            time.sleep(0.2)
+        return view()
+
+    def choose(label):
+        assert session.call("click", "Presentation").strip() == "true", "selector"
+        time.sleep(0.4)
+        assert session.call("choosePresentation", label).strip() == "true", label
+
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    state = until(lambda v: v["resources"] == str(first / "content") and "only-one" in v["classes"], "first")
+    assert state["shown"] and state["name"] == "CM1" and state["all"] == ["CM1", "CM2"], state
+    assert "only-two" not in state["classes"], state
+    session.call("select", "Gamma", "single")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "a slide of the first")
+    terminal = bool(session.env.get("QML_IMPORT_PATH"))
+    if terminal:
+        session.call("newTerminal")
+        time.sleep(2)
+
+    # Typing not yet written is saved before the other presentation is shown.
+    session.call("type", "typed ")
+    choose("CM2")
+    session.wait(lambda s: s["doc"] == str(session.second) and s["editor"].startswith("## Delta"), "second")
+    assert "typed ## Gamma" in session.first.read_text(), session.first.read_text()
+    session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 1, "render of the second")
+    state = until(lambda v: v["resources"] == str(second / "content") and "only-two" in v["classes"], "its own")
+    assert "only-one" not in state["classes"] and state["name"] == "CM2" and not state["code"], state
+
+    # An undo reaching the presentation left behind says so.
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original, "undo from the second")
+    until(lambda v: v["notice"] == "Undone in CM1.", "said")
+
+    if terminal:
+        # A terminal opened in the first presentation stays there.
+        where = session.directory / "pwd"
+        session.call("shellText", f"pwd > {where}\n")
+        end = time.monotonic() + 10
+        while not where.is_file() or not where.read_text():
+            assert time.monotonic() < end, "terminal"
+            time.sleep(0.2)
+        assert where.read_text().strip() == str(first), where.read_text()
+
+    # Code is allowed for one presentation only.
+    assert session.call("click", "Code: skip").strip() == "true"
+    until(lambda v: v["code"], "allowed")
+    choose("CM1")
+    session.wait(lambda s: s["doc"] == str(session.first) and s["editor"].startswith("## Gamma"),
+                 "back where it was left")
+    assert not view()["code"], view()
+
+    # Both modes share the presentation; Overview still shows every document.
+    assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
+    state = until(lambda v: v["overview"], "overview")
+    assert state["name"] == "CM1" and state["columns"] == 2, state
+    choose("CM2")
+    session.wait(lambda s: s["doc"] == str(session.second), "chosen in Overview")
+    assert session.call("click", "Edit").strip() == "true"
+    session.wait(lambda s: s["editor"].startswith("## Delta"), "same in the editor")
+    assert view()["code"], view()
+
+    # Where each was left outlives the window.
+    time.sleep(1.5)
+    session.restart()
+    session.wait(lambda s: s["doc"] == str(session.second) and s["render"] == "ok", "resumed")
+    assert view()["code"], view()
+    choose("CM1")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "resumed in the other")
+
+    # A presentation opened alone: nothing to choose, the same slide.
+    session.call("openFolder", first)
+    session.wait(lambda s: s["course"] == str(first) and s["editor"].startswith("## Gamma"), "alone")
+    state = view()
+    assert not state["shown"] and state["all"] == ["CM1"] and not state["code"], state
+
+
+def interrupted_presentations_scenario(session):
+    """A presentation left while its save fails, or while it renders; then what a restart brings back."""
+    first, second = session.first.parent, session.second.parent
+    session.second.write_text("---\nformat: revealjs\n---\n\n## Delta\n\nd\n\n## Epsilon\n\ne\n\n## Zeta\n\nz\n")
+    original = session.first.read_text()
+
+    # q2 as installed, but waiting while a file says so, for a render of the text holding SLOW.
+    hold, held = session.directory / "hold", session.directory / "held"
+    tools = session.directory / "bin"
+    tools.mkdir()
+    (tools / "q2").write_text(f"""#!/bin/sh
+if [ "$1" = render ] && grep -q SLOW "$2"; then
+    touch "{held}"
+    while [ -e "{hold}" ]; do sleep 0.1; done
+fi
+exec "{shutil.which('q2')}" "$@"
+""")
+    (tools / "q2").chmod(0o755)
+    session.env["PATH"] = f"{tools}{os.pathsep}{session.env['PATH']}"
+    session.restart()
+
+    def view():
+        return json.loads(session.call("presentations"))
+
+    def until(condition, what):
+        end = time.monotonic() + 30
+        while not condition():
+            assert time.monotonic() < end, (what, view(), session.state()["problems"])
+            time.sleep(0.2)
+
+    def choose(label):
+        assert session.call("click", "Presentation").strip() == "true", "selector"
+        time.sleep(0.4)
+        assert session.call("choosePresentation", label).strip() == "true", label
+
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok", "first render")
+    session.call("select", "Gamma", "single")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "a slide of the first")
+
+    # The folder refuses writes: neither the selector nor a row of another presentation leaves it.
+    first.chmod(0o500)
+    try:
+        for leave in ("selector", "row"):
+            session.call("type", f"{leave} ")
+            if leave == "selector":
+                choose("CM2")
+            else:
+                session.call("select", "CM2", "single")
+            state = session.wait(lambda s: any(p[1].startswith("Not saved") for p in s["problems"])
+                                 and not s["inFlight"], f"failed save by the {leave}")
+            time.sleep(1)
+            state = session.state()
+            assert state["doc"] == str(session.first) and f"{leave} " in state["editor"], state["editor"]
+            assert view()["name"] == "CM1" and session.first.read_text() == original, view()
+    finally:
+        first.chmod(0o700)
+    choose("CM2")
+    session.wait(lambda s: s["doc"] == str(session.second), "left once saved")
+    assert "selector row " in session.first.read_text() or "row selector " in session.first.read_text(), \
+        session.first.read_text()
+    session.wait(lambda s: s["render"] == "ok" and s["editor"].startswith("## Delta"), "second")
+
+    # A render of the first still running while the second is shown: each keeps its own result.
+    for outcome in ("ok", "error"):
+        hold.touch()
+        held.unlink(missing_ok=True)
+        broken = "---\nformat: [revealjs\n---\n\n## SLOW\n"
+        session.first.write_text(original + "\n## SLOW\n" if outcome == "ok" else broken)
+        time.sleep(2.5)
+        choose("CM1")
+        until(held.exists, "render of the first under way")
+        session.wait(lambda s: s["render"] == "running", "running")
+        choose("CM2")
+        session.wait(lambda s: s["doc"] == str(session.second), "gone before the result")
+        before = session.state()
+        assert before["render"] == "ok", before["render"]
+        hold.unlink()
+        if outcome == "ok":
+            session.wait(lambda s: s["render"] == "ok", "second rendered after")
+        else:
+            session.wait(lambda s: any("Render failed (CM1" in p[1] for p in s["problems"]), "failure of the first")
+            session.wait(lambda s: s["render"] == "ok", "second unaffected")
+        time.sleep(1)
+        state = session.state()
+        log = view()["log"]
+        assert state["render"] == "ok" and state["diagnostics"]["log"][0] == 0, state["diagnostics"]
+        assert str(second) in log and str(first) not in log, log
+        print(outcome, "log of the second:", log)
+        assert state["thumbs"] == 3 and titles(state).count("SLOW") <= 1, state["thumbs"]
+    session.first.write_text(original)
+    time.sleep(2.5)
+
+    # The last presentation and slide come back, after a close and after a kill.
+    session.call("select", "Zeta", "single")
+    session.wait(lambda s: s["editor"].startswith("## Zeta"), "a later slide")
+    session.call("close")
+    session.process.wait(10)
+    session.start()
+    session.wait(lambda s: s["doc"] == str(session.second) and s["editor"].startswith("## Zeta"), "after closing")
+    assert view()["name"] == "CM2", view()
+    choose("CM1")
+    session.wait(lambda s: s["doc"] == str(session.first), "the first again")
+    session.call("select", "Second", "single")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Second -->"), "a block")
+    time.sleep(1.5)
+    session.restart()
+    state = session.wait(lambda s: s["doc"] == str(session.first)
+                         and s["editor"].startswith("<!-- BLOC: Second -->"), "the block after a kill")
+    choose("CM2")
+    session.wait(lambda s: s["editor"].startswith("## Zeta"), "the other one kept")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("screenshots", nargs="?", type=Path)
@@ -2378,7 +2586,8 @@ def main():
             if warnings:
                 print("\n".join(sorted(set(warnings))[:30]))
     # Each in a fresh window.
-    for extra in [diagnostics_scenario, interruptions_scenario, resources_scenario, columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario, room_scenario, selection_scenario, margin_scenario, snippets_scenario] + ([syntax_scenario, colors_scenario, folding_scenario] if arguments.plugins else []):
+    for extra in [diagnostics_scenario, interruptions_scenario, resources_scenario, columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario, room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario,
+                  interrupted_presentations_scenario] + ([syntax_scenario, colors_scenario, folding_scenario] if arguments.plugins else []):
         with tempfile.TemporaryDirectory(prefix="qwb-", ignore_cleanup_errors=True) as directory:
             session = Session(Path(directory), arguments.plugins)
             try:
