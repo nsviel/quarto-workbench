@@ -292,8 +292,10 @@ ShellRoot {
                     const number = named(item, "rowNumber"), label = named(item, "rowLabel");
                     const highlight = named(item, "rowHighlight"), area = named(item, "groupArea");
                     found.push({title: item.row.title, kind: item.row.kind, height: item.height,
+                        label: label.text,
                         number: number.visible ? number.text : "",
-                        below: !number.visible || number.y >= label.y + (label.height + label.contentHeight) / 2 - 1
+                        beside: number.visible && item.height < 40 && number.x >= label.x + label.width,
+                        below: !number.visible || item.height < 40 || number.y >= label.y + (label.height + label.contentHeight) / 2 - 1
                             && number.y + number.height <= item.height,
                         area: area ? [area.topLeftRadius, area.bottomLeftRadius] : null,
                         radius: highlight.radius, inset: highlight.x > 0 && highlight.width < item.width,

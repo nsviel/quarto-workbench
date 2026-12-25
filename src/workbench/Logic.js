@@ -53,6 +53,21 @@ function label(node) {
     return node.title || node.excerpt || "Untitled";
 }
 
+// The title the source gives a slide or a section, "" without one: nothing is made up from content.
+function authored(node) {
+    return node.name || (node.quiz && node.title ? "Quiz · " + node.title : node.title);
+}
+
+// The place of each slide of a presentation in its source, by id: the title slide first when there is
+// one, hidden slides counted, a quiz once. Nothing of a render takes part.
+function numbers(data) {
+    const result = data.hasTitle ? {title: 1} : {};
+    let number = data.hasTitle ? 1 : 0;
+    for (const slide of slidesOf(data.tree))
+        result[slide.id] = ++number;
+    return result;
+}
+
 // What a presentation is called: the title it gives itself, else where it lies.
 function title(presentation, trees) {
     return presentation ? trees[presentation.path]?.title || presentation.label : "";
@@ -74,6 +89,7 @@ function flatten(course, documents, trees, expanded) {
             node: data ? data.tree : null});
         if (!open || !data)
             return;
+        const start = rows.length;
         // A slide rendering to several ones unfolds into them. They are views of it: they carry its
         // id, so that whatever is done to one is done to the whole.
         const addParts = (row, expandedByDefault) => {
@@ -130,6 +146,12 @@ function flatten(course, documents, trees, expanded) {
                     guides: [!last, !coverLast], last: true, expandable: false, open: false}, cover));
         }
         visit(rest, document.path, 2, [!last]);
+        // A part is a view of its slide, which alone is numbered.
+        const numbered = numbers(data);
+        for (let i = start; i < rows.length; ++i) {
+            if (rows[i].slide && rows[i].kind !== "part")
+                rows[i].number = numbered[rows[i].slide.id ?? "title"];
+        }
     });
     enclose(rows);
     return rows;

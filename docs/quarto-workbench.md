@@ -176,8 +176,12 @@ drop, undo and transfers between presentations are the same in all.
 
 - In **Structure**, the headers of sections and blocks stay compact, without a
   thumbnail.
-- There and in the tree of Editor, the number of a slide in the deck, the one
-  under the preview, is under its title; a slide the deck does not hold has none.
+- There and in the tree of Editor, only titles written in the source show, as a
+  heading or a `title:` comment; a slide without one can still be named (`F2`).
+  Each slide is numbered by its place in the source, under its title, or in its
+  place: the title slide and the slide of a section count, as do hidden ones, and
+  a quiz counts once. The number follows edits without a render; the one under
+  the preview is that of the deck, and may differ.
   An open block stands on a lighter ground with what it shows.
 - In **Blocks**, `▶` (or a double click, or `←` `→`) opens a block, a section or
   the cover on its content; loose slides in a row are gathered as `N slides`,

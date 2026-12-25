@@ -31,6 +31,13 @@ Item {
         return thumbWidth > 0 && !!row?.slide && row.kind !== "document" && !(pane.columnar && row.kind === "section");
     }
 
+    // What a row writes as its title. The structure shows authored titles alone; the label made up
+    // for the others stays what the row is known by.
+    function shownTitle(row) {
+        return !pane.planning && ["slide", "section"].includes(row?.kind) && row.node ? Logic.authored(row.node)
+            : row?.title ?? "";
+    }
+
     // The row of the pane at this height of the tree, or -1.
     function indexAt(y) {
         if (y < headerHeight)
@@ -259,7 +266,7 @@ Item {
                 width: Math.max(0, Math.min(implicitWidth,
                     line.width - x - (line.illustrated ? root.thumbWidth + 34 : 8)
                         - (total.visible ? total.implicitWidth + 24 : 0)))
-                text: line.row?.title ?? ""
+                text: root.shownTitle(line.row)
                 color: ["block", "cover"].includes(line.row?.kind) ? Shared.Config.structureBlock
                     : line.row?.untitled || line.row?.kind === "part" ? Shared.Config.textSecondary : Shared.Config.textPrimary
                 font.bold: ["course", "document", "block", "cover", "section"].includes(line.row?.kind)
@@ -268,15 +275,17 @@ Item {
                 opacity: line.cut ? 0.45 : 1
             }
 
-            // The place of the slide in the presentation, as under the preview.
+            // The place of the slide in the source: under the title, in its place without one, beside it
+            // where the row has a single line.
             Shared.Caption {
+                id: number
                 objectName: "rowNumber"
-                readonly property var position: line.illustrated && !root.pane.planning && line.row.kind !== "section"
-                    ? root.pane.backend.positions[line.row.doc]?.[line.row.slide.hash] : undefined
-                visible: position !== undefined && root.pane.renamingIndex !== line.at
-                x: name.x
-                y: Math.round(line.height / 2) + 9
-                text: position === undefined ? "" : position + (line.row.kind === "part" ? line.row.part : 0)
+                visible: !root.pane.planning && line.row?.number !== undefined
+                    && root.pane.renamingIndex !== line.at
+                x: !line.illustrated && name.text !== "" ? name.x + name.width + 8 : name.x
+                y: line.illustrated && name.text !== "" ? Math.round(line.height / 2) + 9
+                    : Math.round((line.height - height) / 2)
+                text: line.row?.number ?? ""
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
                 opacity: line.cut ? 0.45 : 1
@@ -311,7 +320,7 @@ Item {
             // The line joining a title to its thumbnail.
             Rectangle {
                 visible: line.illustrated
-                anchors.left: name.right
+                anchors.left: name.text !== "" ? name.right : number.right
                 anchors.leftMargin: 8
                 anchors.right: total.visible ? total.left : preview.left
                 anchors.rightMargin: 4
@@ -406,7 +415,10 @@ Item {
         function overName(row, x) {
             const left = 4 + root.depthOf(row) * root.pane.indent + 17;
             metrics.font.bold = ["block", "section"].includes(row.kind);
-            return root.pane.renamable(row) && x >= left && x <= left + metrics.advanceWidth(row.title);
+            // Without a title, its number stands where one would be clicked.
+            const shown = root.shownTitle(row);
+            return root.pane.renamable(row) && x >= left
+                && x <= left + (shown ? metrics.advanceWidth(shown) : 24);
         }
 
         Timer {
