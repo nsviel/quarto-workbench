@@ -1356,7 +1356,7 @@ FloatingWindow {
         Rectangle {
             width: parent.width
             height: columns.y - Shared.Config.borderWidth
-            color: Shared.Config.surfaceHeader
+            color: Shared.Config.surfaceTopBar
         }
 
         ColumnLayout {

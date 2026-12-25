@@ -82,6 +82,11 @@ Singleton {
     // From the window up: panels, then the areas one writes in, then their headers.
     readonly property color surfacePanel: layered ? "#1A1A1A" : surface
     readonly property color surfaceWork: layered ? "#0F0F0F" : surface
+    // Under a tree of the structure, and the areas of its open blocks, recessed in it.
+    readonly property color surfaceStructure: layered ? "#171717" : surface
+    readonly property color surfaceStructureBlock: layered ? "#121212" : rowAlternate
+    // The bar of the window, over the headers of the panes.
+    readonly property color surfaceTopBar: layered ? "#232527" : surfaceHeader
     // Around the slide shown.
     readonly property color surfaceViewport: layered ? "#000000" : surfaceRaised
     readonly property color surfaceHeader: layered ? "#1E2022" : surfaceRaised

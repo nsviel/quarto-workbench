@@ -193,7 +193,7 @@ Item {
                     y: area.top ? 1 : 0
                     width: line.width - x - 4
                     height: line.height - y - (area.bottom ? 1 : 0)
-                    color: Shared.Config.rowAlternate
+                    color: Shared.Config.surfaceStructureBlock
                     topLeftRadius: area.top ? round : 0
                     topRightRadius: area.top ? round : 0
                     bottomLeftRadius: area.bottom ? round : 0
