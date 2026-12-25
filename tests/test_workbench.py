@@ -9,6 +9,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -774,6 +775,45 @@ class Presenting(unittest.TestCase):
         self.renderer.present(Path("/c.qmd"), "a", False)
         self.renderer.request(Path("/d.qmd"), "d", False)
         self.assertEqual((self.states(), self.renderer.presenting), (["waiting", "failed"], None))
+
+
+class Watched(unittest.TestCase):
+    """The command of a render: its result, and nothing left of it when it takes too long."""
+
+    def test_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            found = render.watched(["sh", "-c", "pwd; echo lost >&2; exit 3"], directory, 10)
+            self.assertEqual((found.returncode, found.stdout.strip(), found.stderr),
+                             (3, os.path.realpath(directory), "lost\n"))
+
+    def test_too_long_ends_what_it_had_started(self):
+        with tempfile.TemporaryDirectory() as directory:
+            child = Path(directory) / "child"
+            with self.assertRaises(subprocess.TimeoutExpired):
+                render.watched(["sh", "-c", 'sleep 60 & echo $! > child; wait'], directory, 0.5)
+            stat = Path(f"/proc/{child.read_text().strip()}/stat")
+            # Killed; it may still wait to be collected.
+            self.assertTrue(not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z")
+
+
+class PreviewImages(unittest.TestCase):
+    """The window loads an image a while after being told of it: the next ones must not remove it."""
+
+    def test_the_images_just_announced_stay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            renderer = backend.Renderer()
+            page = Path(directory) / "deck.html"
+            renderer.decks["a.qmd"] = {"page": str(page), "indexes": {"s": [0]}, "positions": [(0, 0, 0)]}
+            renderer.deck = mock.Mock(page=page)
+            renderer.deck.capture.side_effect = lambda index, target, fragment: target.write_bytes(b"x")
+            announced = []
+            with mock.patch.object(backend, "CACHE", Path(directory)), \
+                    mock.patch.object(backend, "emit", lambda kind, **values: announced.append(values["path"])):
+                for _ in range(backend.PREVIEWS_KEPT * 3):
+                    renderer.preview("a.qmd", "s", 0, -1)
+                    recent = announced[-backend.PREVIEWS_KEPT:]
+                    self.assertTrue(all(Path(path).is_file() for path in recent), recent)
+            self.assertEqual(len(list((Path(directory) / "preview").iterdir())), backend.PREVIEWS_KEPT)
 
 
 class SyntaxProjection(unittest.TestCase):

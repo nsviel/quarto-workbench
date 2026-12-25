@@ -28,6 +28,7 @@ import syntax
 CACHE = dotfiles_paths.cache_dir()
 STATE = dotfiles_paths.state_dir() / "quickshell/workbench"
 
+PREVIEWS_KEPT = 8
 output_lock = threading.Lock()
 
 
@@ -258,7 +259,8 @@ class Renderer(threading.Thread):
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         count = entry["positions"][index][2]
         shown = count if fragment < 0 else min(fragment, count)
-        for old in directory.glob("*"):
+        # The window loads each image after hearing of it: the latest ones stay until it has.
+        for old in sorted(directory.glob("*"), key=lambda item: item.stat().st_mtime_ns)[:1 - PREVIEWS_KEPT]:
             old.unlink(missing_ok=True)
         self.revision += 1
         target = directory / f"{os.getpid()}-{self.revision}.{render.image_format()[1]}"
@@ -698,9 +700,11 @@ def main():
                 traceback.print_exc()
     finally:
         workbench.renderer.submit("stop")
-        workbench.renderer.join(10)
         workbench.highlighter.shutdown()
-        workbench.highlighter.join(10)
+        # Idle workers close what they hold well within this. A busy one may be waiting on q2 or
+        # Chromium for minutes; leaving ends both: Chromium at the end of its pipe, q2 by its watch.
+        workbench.renderer.join(1)
+        workbench.highlighter.join(1)
 
 
 if __name__ == "__main__":

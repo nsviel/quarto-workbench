@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import select
 import shutil
+import signal
 import subprocess
 import time
 import unicodedata
@@ -72,6 +73,33 @@ def executable_cells(text):
     return bool(re.search(r"(?m)^\s*(?:`{3,}|~{3,})\s*\{[A-Za-z]", text))
 
 
+# Runs the command beside a watch on standard input, in a process group of their own: when the other
+# end of that pipe closes, however the backend ended (it may be killed), the group is killed with all
+# the command had started.
+WATCHED = ('exec 3<&0; "$@" </dev/null 3<&- & job=$!; '
+           '{ read -r _; kill -KILL 0; } <&3 >/dev/null 2>&1 3<&- & watch=$!; '
+           'wait $job; status=$?; kill $watch 2>/dev/null; exit $status')
+
+
+def watched(arguments, cwd, timeout):
+    """`subprocess.run`, for a command that must not outlive this process."""
+    read, write = os.pipe()     # not inheritable: only this process holds the writing end
+    try:
+        process = subprocess.Popen(["sh", "-c", WATCHED, "sh", *arguments], cwd=cwd, stdin=read,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   errors="replace", start_new_session=True)
+        try:
+            output, errors = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+    finally:
+        os.close(read)
+        os.close(write)
+    return subprocess.CompletedProcess(arguments, process.returncode, output, errors)
+
+
 def q2_render(document, mirrors, execute=False, on_start=lambda: None):
     """Return (html path, log). Raise RenderError with the log on failure."""
     command = shutil.which("q2") or str(Path.home() / ".local/bin/q2")
@@ -105,8 +133,7 @@ def q2_render(document, mirrors, execute=False, on_start=lambda: None):
         arguments.append("--no-execute")
     on_start()
     try:
-        process = subprocess.run(arguments, cwd=target, capture_output=True, text=True,
-                                 errors="replace", timeout=600 if execute else 120)
+        process = watched(arguments, target, 600 if execute else 120)
     except subprocess.TimeoutExpired:
         raise RenderError("The render took too long and was stopped.")
     log = (process.stdout + process.stderr).replace(str(target), str(root)).strip()
