@@ -1,0 +1,19 @@
+# System packages the Workbench needs, one per line. Read by ./install and by whoever prepares a machine for it.
+quickshell
+qt6-base
+qt6-declarative
+qt6-wayland
+qt6-imageformats
+qt6-webengine
+chromium
+python
+bubblewrap
+poppler
+python-xlrd
+ttf-jetbrains-mono-nerd
+gcc
+make
+cmake
+ninja
+git
+pkgconf

@@ -8,9 +8,9 @@ config_dir=$(xdg_base XDG_CONFIG_HOME .config)/quarto-workbench
 state_dir=$(xdg_base XDG_STATE_HOME .local/state)/quarto-workbench
 cache_dir=$(xdg_base XDG_CACHE_HOME .cache)/quarto-workbench
 data_home=$(xdg_base XDG_DATA_HOME .local/share)
-plugins_dir=$data_home/quarto-workbench/plugins
+app_dir=$data_home/quarto-workbench
+plugins_dir=$app_dir/plugins
 quickshell_binary=/usr/bin/quickshell
-q2_version=2.0.54
 
 find_q2() {
     command -v q2 2>/dev/null || { [[ -x $HOME/.local/bin/q2 ]] && printf '%s\n' "$HOME/.local/bin/q2"; }

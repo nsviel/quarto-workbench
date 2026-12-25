@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Installs Quarto Workbench for the current account, from this checkout. Arch Linux only.
-# Never uses sudo: missing system packages are listed with the command to run.
-# Usage: ./install. Running it again does nothing that is already done.
+# Installs Quarto Workbench for the current account. Arch Linux only.
+# Never uses sudo: missing system packages are listed with the command to run. q2 is not installed here.
+# Usage: ./install [--check]
+#   ./install          copies the application under $XDG_DATA_HOME/quarto-workbench and switches `current` to it;
+#                      the sources can then be removed. Running it again does nothing that is already done.
+#   ./install --check  read only: succeeds when this version is the installed one and is complete.
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)
 source "$repo/bin/common.sh"
-q2_sha256=97ebb5b7f8179c57c16f1c0d3f8ee6df62b2f50d028744e21579c42de09db034
-q2_url=https://github.com/quarto-dev/q2/releases/download/v$q2_version/q2-$q2_version-linux_amd64.tar.gz
-
-packages=(quickshell qt6-base qt6-declarative qt6-wayland qt6-imageformats qt6-webengine chromium
-    python bubblewrap poppler python-xlrd ttf-jetbrains-mono-nerd
-    gcc make cmake ninja git pkgconf curl)
+# What an installation is made of: the application runs from this copy alone.
+shipped=(install packages.arch LICENSE shell.qml bin share src plugins)
+mapfile -t packages < <(grep -Ev '^[[:blank:]]*(#|$)' "$repo/packages.arch")
 # The window works without them; one action each does not.
 optional=(hyprpicker:'colour pipette' kitty:'Open in terminal' wl-clipboard:'file clipboard'
     xdg-utils:'open a resource' glib2:'trash and open in Files operations' libnotify:'launcher messages')
@@ -20,7 +20,7 @@ die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 scratch=()
 trap 'for path in "${scratch[@]}"; do rm -rf -- "$path"; done' EXIT
 
-(( $# == 0 )) || die 'Usage: ./install'
+(( $# == 0 )) || [[ $# == 1 && $1 == --check ]] || die 'Usage: ./install [--check]'
 (( EUID != 0 )) || die 'run it as your own account, not as root.'
 command -v pacman >/dev/null || die 'only Arch Linux is supported.'
 
@@ -34,29 +34,43 @@ check_packages() {
     done
 }
 
-install_q2() {
-    local found version work
-    if found=$(find_q2); then
-        version=$("$found" --version 2>/dev/null) || version=unreadable
-        if [[ $version == *" $q2_version" ]]; then
-            say "q2 $q2_version: $found"
-        else
-            say "Warning: $found is '$version', not the qualified $q2_version. It is kept as it is."
-        fi
-        return
-    fi
-    [[ $(uname -m) == x86_64 ]] || die 'q2 is only pinned for x86_64.'
-    work=$(mktemp -d); scratch+=("$work")
-    say "Downloading q2 $q2_version"
-    curl --fail --location --silent --show-error --output "$work/q2.tar.gz" "$q2_url"
-    printf '%s  %s\n' "$q2_sha256" "$work/q2.tar.gz" | sha256sum --check --quiet ||
-        die 'the q2 archive does not match its pinned SHA-256.'
-    mkdir "$work/content"
-    tar -xzf "$work/q2.tar.gz" -C "$work/content" q2
-    mkdir -p -- "$HOME/.local/bin"
-    [[ ! -e $HOME/.local/bin/q2 && ! -L $HOME/.local/bin/q2 ]] || die "$HOME/.local/bin/q2 exists and cannot run."
-    install -m 755 -- "$work/content/q2" "$HOME/.local/bin/q2"
-    say "q2 $q2_version installed in $HOME/.local/bin/q2"
+# The content of the shipped files: the name of an installed version.
+release_identity() (
+    set -o pipefail
+    cd -- "$repo" && find "${shipped[@]}" -type f ! -path '*/__pycache__/*' -print0 | LC_ALL=C sort -z |
+        xargs -0 -r sha256sum | sha256sum | cut -c1-20
+)
+
+# Copies the sources next to the installed versions; `current` does not move yet.
+stage_release() {
+    local identity staging
+    identity=$(release_identity) || die 'the sources cannot be read.'
+    release=$app_dir/releases/$identity
+    [[ ! -d $release ]] || return 0
+    ( umask 077 && mkdir -p -- "$app_dir/releases" )
+    staging=$(mktemp -d "$app_dir/releases/.staging.XXXXXXXX"); scratch+=("$staging")
+    ( cd -- "$repo" && tar -cf - --exclude=__pycache__ -- "${shipped[@]}" ) | tar -C "$staging" -xf -
+    mv -T -- "$staging" "$release"
+}
+
+# One rename: the previous version stays in use until the new one is complete. One earlier version is kept.
+activate_release() {
+    local previous old
+    previous=$(readlink -f -- "$app_dir/current" 2>/dev/null) || previous=
+    [[ $previous != "$release" ]] || return 0
+    ln -sfnT -- "releases/${release##*/}" "$app_dir/current.new"
+    mv -fT -- "$app_dir/current.new" "$app_dir/current"
+    for old in "$app_dir"/releases/*; do
+        [[ $old == "$release" || $old == "$previous" ]] || rm -rf -- "${old:?}"
+    done
+}
+
+check_installed() {
+    local current
+    current=$(readlink -f -- "$app_dir/current") && [[ ${current##*/} == "$(release_identity)" ]] &&
+        [[ $(readlink -- "$HOME/.local/bin/quarto-workbench") == "$app_dir/current/bin/quarto-workbench" ]] &&
+        [[ -e $data_home/applications/quarto-workbench.desktop ]] &&
+        plugins_current >/dev/null
 }
 
 # Start a minimal shell that loads both plugins, offscreen, in a private runtime.
@@ -144,18 +158,32 @@ migrate_data() {
     fi
 }
 
+check_link() {
+    [[ ! -e $1 || -L $1 ]] || die "$1 exists and is not a link: it is left as it is."
+}
+
 link() {
     local target=$1 link=$2
-    if [[ -e $link && ! -L $link ]]; then die "$link exists and is not a link: it is left as it is."; fi
     [[ $(readlink -- "$link" 2>/dev/null) != "$target" ]] || return 0
     mkdir -p -- "${link%/*}"
     ln -sfnT -- "$target" "$link"
 }
 
+launcher=$HOME/.local/bin/quarto-workbench
+entry=$data_home/applications/quarto-workbench.desktop
+if (( $# )); then
+    check_installed || exit 1
+    exit 0
+fi
 check_packages
-install_q2
+check_link "$launcher"
+check_link "$entry"
+find_q2 >/dev/null || say 'Warning: q2 is not installed. The Workbench needs it: https://github.com/quarto-dev/q2/releases'
+stage_release
+repo=$release   # the plugins are built from the installed sources
 install_plugins
 migrate_data
-link "$repo/bin/quarto-workbench" "$HOME/.local/bin/quarto-workbench"
-link "$repo/share/quarto-workbench.desktop" "$data_home/applications/quarto-workbench.desktop"
+activate_release
+link "$app_dir/current/bin/quarto-workbench" "$launcher"
+link "$app_dir/current/share/quarto-workbench.desktop" "$entry"
 say 'Installed. Start with: quarto-workbench [course folder]'

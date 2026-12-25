@@ -482,30 +482,31 @@ donne une réponse sans proposition.
 ## Installation
 
 ```sh
-./install
+./install          # ou current/install, depuis une version déjà installée
+./install --check  # lecture seule
 ```
 
 Arch Linux uniquement, sous le compte utilisateur, jamais avec `sudo`. Le script :
 
-1. vérifie les paquets système et, s'il en manque, affiche la commande
+1. vérifie les paquets système de [`packages.arch`](../packages.arch) et, s'il en manque, affiche la commande
    `sudo pacman -S --needed …` puis s'arrête ;
-2. réutilise `q2` s'il est présent (`PATH` ou `~/.local/bin`), sans le remplacer,
-   et avertit si sa version n'est pas la 2.0.54 ; sinon il télécharge cette
-   release officielle, vérifie son SHA-256 et la place dans `~/.local/bin` ;
-3. compile les deux plugins natifs (coloration, `QMLTermWidget` patché) et
-   vérifie que Quickshell les charge. Le premier passage télécharge les sources
-   épinglées de qmltermwidget ;
+2. copie l'application dans `$XDG_DATA_HOME/quarto-workbench/releases/<empreinte>` ;
+3. compile depuis cette copie les deux plugins natifs (coloration, `QMLTermWidget` patché) et vérifie que
+   Quickshell les charge. Le premier passage télécharge les sources épinglées de qmltermwidget ;
 4. copie les données de l'ancien Workbench des dotfiles (voir ci-dessous) ;
-5. lie `~/.local/bin/quarto-workbench` et l'entrée du lanceur d'applications.
+5. bascule le lien `current` vers cette copie et lie `~/.local/bin/quarto-workbench` et l'entrée du lanceur.
 
-L'application est exécutée depuis ce dépôt : après un déplacement, relancer
-`./install`. Après une mise à jour de Qt ou de Quickshell, ou une modification
-de `plugins/`, le relancer aussi : tant que ce n'est pas fait, le lanceur
-prévient et la fenêtre s'ouvre sans couleurs, repli ni terminal. La
-compatibilité de Quickshell avec Qt (reconstruction du paquet) n'est pas gérée
-ici.
+L'environnement installé ne dépend pas des sources : elles peuvent être déplacées ou supprimées. Un échec avant
+l'étape 5 laisse la version précédente en service, et une version antérieure est conservée.
 
-`q2`, `claude`, `codex`, Zed et `kitty` restent des programmes du compte.
+`q2` (Quarto 2) n'est pas installé par Workbench : c'est un programme du poste, que les dotfiles ou sa
+[release officielle](https://github.com/quarto-dev/q2/releases) fournissent. Workbench a été qualifié avec la 2.0.54.
+
+Après une mise à jour de Qt ou de Quickshell, `./install --check` échoue : relancer
+`$XDG_DATA_HOME/quarto-workbench/current/install` recompile les plugins. La compatibilité de Quickshell avec Qt
+(reconstruction du paquet) n'est pas gérée ici.
+
+`claude`, `codex`, Zed et `kitty` restent des programmes du compte.
 
 ### Emplacements
 
@@ -514,7 +515,7 @@ ici.
 | Réglages de l'assistant | `$XDG_CONFIG_HOME/quarto-workbench/ai/settings.json` |
 | État, récupération, choix du fournisseur, favoris | `$XDG_STATE_HOME/quarto-workbench/` |
 | Rendus, vignettes, profils Chromium, journal de compilation | `$XDG_CACHE_HOME/quarto-workbench/` |
-| Plugins compilés | `$XDG_DATA_HOME/quarto-workbench/plugins/` |
+| Application installée, plugins compilés | `$XDG_DATA_HOME/quarto-workbench/{releases,current,plugins}` |
 
 Les connexions Claude et Codex (`~/.claude`, `~/.codex`) sont celles du compte.
 
@@ -765,3 +766,17 @@ neuve n'a pas été essayée. Les cours réels n'ont pas été rejoués.
 - Saisie dans les terminaux et dans le nom d'un onglet.
 - Connexion des assistants et une question réelle à chacun.
 - Pipette, **Present**, **Open in terminal**, **Open in Zed**.
+
+## Publier une version
+
+Une release GitHub stable (ni brouillon ni préversion) est la seule chose que les machines consomment : les dotfiles
+installent la dernière publiée. Elle porte l’archive `quarto-workbench.tar.gz` produite par `scripts/package.sh` depuis le commit
+publié, à attacher sous ce nom exact.
+
+```sh
+scripts/package.sh
+gh release create vX.Y.Z dist/quarto-workbench.tar.gz --title vX.Y.Z    # ou par l’interface web de GitHub
+```
+
+Contrat de l’archive : un dossier `quarto-workbench/` contenant `install` (copie tout sous `$XDG_DATA_HOME/quarto-workbench/` et bascule
+`current`, sans dépendre des sources), `install --check` (lecture seule) et, au besoin, `packages.arch`.

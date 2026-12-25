@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installation into an empty account: first run, second run, migration, refusals.
-# Needs the system packages and network (qmltermwidget sources, q2), or for offline runs:
-#   QWB_TEST_DOWNLOADS=<dir with qmltermwidget-*.tar.gz>  and  q2 on PATH.
+# Needs the system packages and network (qmltermwidget sources), or for offline runs:
+#   QWB_TEST_DOWNLOADS=<dir with qmltermwidget-*.tar.gz>
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 tmp=$(mktemp -d /tmp/qwb-install.XXXXXX)
@@ -38,8 +38,11 @@ cmp "$old/files.json" "$new/files.json" && cmp "$old/ai-provider" "$new/ai-provi
     fail 'preferences not copied'
 [[ $(cd "$tmp" && find state/dotfiles config/dotfiles -type f -print0 | sort -z | xargs -0 sha256sum) == "$before" ]] ||
     fail 'the original data changed'
-[[ $(readlink "$HOME/.local/bin/quarto-workbench") == "$repo/bin/quarto-workbench" ]] || fail 'launcher link'
-[[ -L $XDG_DATA_HOME/applications/quarto-workbench.desktop ]] || fail 'desktop entry'
+app=$XDG_DATA_HOME/quarto-workbench
+[[ $(readlink "$HOME/.local/bin/quarto-workbench") == "$app/current/bin/quarto-workbench" ]] || fail 'launcher link'
+[[ -e $XDG_DATA_HOME/applications/quarto-workbench.desktop ]] || fail 'desktop entry'
+"$app/current/install" --check || fail 'check after install'
+[[ -z $(find "$app/current/" -lname "$repo/*") ]] || fail 'installed copy links into the sources'
 
 # A second run changes nothing, and never overwrites data that has moved on.
 printf '{"course":"/newer"}' > "$new/workbench/state.json"
@@ -53,14 +56,23 @@ grep -q 'Plugins: up to date' "$tmp/log" || fail 'plugins rebuilt'
 printf 'later' > "$old/workbench/recovery/later.qmd"
 run && cmp "$old/workbench/recovery/later.qmd" "$new/workbench/recovery/later.qmd" || fail 'later recovery copy'
 
-# Outdated sources: built again; a build that fails leaves the previous one in place.
+# Independent of the sources: installed from a copy that is then removed; repaired from the installed version.
 work=$tmp/repo
 cp -a -- "$repo" "$work"
-"$work/install" > "$tmp/log" 2>&1 || fail 'install from a moved checkout'
-good=$(ls "$XDG_DATA_HOME/quarto-workbench/plugins")
+printf '\n# relocated\n' >> "$work/share/quarto-workbench.desktop"
+"$work/install" > "$tmp/log" 2>&1 || fail 'install from another directory'
+rm -rf -- "${work:?}"
+"$app/current/install" --check || fail 'check without the sources'
+"$app/current/install" > "$tmp/log" 2>&1 || fail 'reinstall from the installed version'
+
+# A build that fails leaves the installed version in use.
+cp -a -- "$repo" "$work"
+good=$(readlink "$app/current")
+plugins=$(ls "$app/plugins")
 printf '\n#error broken\n' >> "$work/plugins/workbench/qmdhighlighter.cpp"
 if "$work/install" > "$tmp/log" 2>&1; then fail 'a broken plugin installed'; fi
-[[ $(ls "$XDG_DATA_HOME/quarto-workbench/plugins") == "$good" ]] || fail 'failed build left traces'
+[[ $(readlink "$app/current") == "$good" && $(ls "$app/plugins") == "$plugins" ]] || fail 'failed build changed the installation'
+"$app/current/install" --check || fail 'previous version no longer complete'
 
 # A foreign file in the way is left alone.
 rm -- "$HOME/.local/bin/quarto-workbench"
