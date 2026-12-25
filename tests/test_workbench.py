@@ -102,6 +102,10 @@ def slide(document, title):
     return next(node.id for node in document.slides() if node.title == title)
 
 
+def section(document, title):
+    return next(node.id for node in document.root.walk() if node.kind == "section" and node.title == title)
+
+
 class Parsing(unittest.TestCase):
     def test_slides_blocks_and_course_constructions(self):
         document = qmd.parse(DECK)
@@ -207,6 +211,33 @@ class Editing(unittest.TestCase):
         self.assertEqual(len(qmd.parse("## A\n\n<!--\n## Old\n-->\nstill A\n").slides()), 1)
         with self.assertRaisesRegex(qmd.EditError, "empty slide"):
             qmd.toggle_hidden(document, [slide(document, "A")])
+
+    def test_hiding_keeps_the_level_of_a_section(self):
+        source = "## Top\n\n# One\n\n## a\n\n# Two\n\n## b\n\n## c\n"
+        document = qmd.parse(source)
+        two = section(document, "Two")
+        text, selection = qmd.toggle_hidden(document, [two])
+        hidden = qmd.parse(text)
+        # Commented out as a whole, it is still a section, at its level and under its id.
+        self.assertEqual(shape(hidden.root), shape(document.root))
+        self.assertEqual(selection, [two])
+        self.assertTrue(all(node.opening is not None for node in hidden.nodes()[two].children))
+        self.assertEqual(qmd.toggle_hidden(hidden, [two])[0], source)
+        # The title alone would hand its slides to the section before; so would showing one of them.
+        with self.assertRaisesRegex(qmd.EditError, "whole section"):
+            qmd.toggle_hidden(document, [slide(document, "Two")])
+        with self.assertRaisesRegex(qmd.EditError, "whole section"):
+            qmd.toggle_hidden(hidden, [slide(hidden, "b")])
+        # A title with nothing under it can go alone.
+        empty = qmd.parse("# One\n\n## a\n\n# Two\n\n# Three\n")
+        self.assertIsNotNone(section(qmd.parse(qmd.toggle_hidden(empty, [slide(empty, "Two")])[0]), "Two"))
+        # Commented by hand above shown slides, a title is no section: the deck has none there.
+        by_hand = qmd.parse("# One\n\n## a\n\n<!--\n# Two\n-->\n\n## b\n")
+        self.assertEqual(shape(by_hand.root), {"document": [{"One": ["One", "a", "Two", "b"]}]})
+
+    def test_hidden_attribute_of_a_section_title_hides_the_section(self):
+        document = qmd.parse('# A {visibility="hidden"}\n\n## a\n\n# B\n\n## b\n')
+        self.assertEqual([node.hidden for node in document.slides()], [True, True, False, False])
 
     def test_expand_selection_levels(self):
         source = ("## Intro\n\n<!-- BLOC: B -->\n\n## T\n\nDu **gras [lien](u.html)** é😀 [mot]{.green}.\nSuite.\n\n"

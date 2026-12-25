@@ -2648,6 +2648,23 @@ def structure_scenario(session):
     deck.write_text(STRUCTURED)
     session.wait(lambda s: "kept with" in deck.read_text() and s["tree"]["children"][1]["start"] == 7, "as before")
 
+    # The last slide of a section goes down past the block that follows it.
+    pick("Beta")
+    key(DOWN, ALT)
+    text = written(lambda text: text.index("<!-- /BLOC -->") < text.index("## Beta") < text.index("# Part three"),
+                   "past the block")
+    assert outline(text) == outline(STRUCTURED), text
+    undone()
+
+    # A section hidden from its row stays a section.
+    pick("Part one")
+    session.call("pressRow", "Deck", "Part one", "true")
+    assert session.call("click", "Hide section").strip() == "true", "menu entry"
+    text = written(lambda text: "<!--\n# Part one" in text, "hidden")
+    session.wait(lambda s: s["tree"]["children"][1]["kind"] == "section"
+                 and len(s["tree"]["children"][1]["children"]) == 3, "still a section")
+    undone()
+
     # The menu offers what fits the selection.
     def menu():
         return [entry for entry in json.loads(session.call("menuEntries")) if entry != "-"]

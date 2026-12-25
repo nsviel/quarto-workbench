@@ -321,7 +321,7 @@ Item {
                 renamable(one) && {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.editName()},
                 one?.kind === "block"
                     && {text: "Remove block markers", glyph: "󰉖", run: () => app.ungroup()},
-                {text: app.selectionCommented ? "Show slide" : "Hide slide",
+                {text: (app.selectionCommented ? "Show " : "Hide ") + (one?.kind === "section" ? "section" : "slide"),
                     glyph: app.selectionCommented ? "󰈈" : "󰈉", run: () => app.toggleHidden()}
             ] : [], many ? [
                 {text: "Delete", glyph: "󰩹", shortcut: "Del", danger: true, run: () => app.operate("delete", {})}

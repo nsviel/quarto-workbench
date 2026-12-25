@@ -471,7 +471,7 @@ of several follows its slides when the file changes outside the application.
 | Paste | `Ctrl+V` | after the selection; at the end when the column header is selected |
 | Paste inside | menu | at the end of the selected block or section |
 | Duplicate | `Ctrl+D` | after the selection |
-| Move | drag, `Alt+↑` `Alt+↓` | |
+| Move | drag, `Alt+↑` `Alt+↓` | one step: past a block as a whole, into the next section under its title |
 | Delete | `Delete` | |
 | Rename | `F2` | one slide, section or block |
 
@@ -558,6 +558,12 @@ No existing course is modified without renaming.
 By right click in the structure, **Hide slide** puts the whole slide in a comment,
 and **Show slide** restores it (on a selection, a block or a section: all their
 slides). A hidden slide stays in the tree, in italics, and is no longer rendered.
+
+A section hidden as a whole (**Hide section**) stays a section of the tree. Its
+title cannot be hidden alone, nor one of its slides shown without it: Q2 ignores
+the comment, so the slides left would join the section before, and the operation
+is refused. `{visibility="hidden"}` written on a level-1 heading hides the whole
+section, as Q2 renders it.
 
 ```markdown
 <!--

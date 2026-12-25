@@ -825,15 +825,16 @@ FloatingWindow {
         // A slide leaving its section downwards goes under the title of the next one: after that
         // section, or after its own, is where it would join it at the end or not move at all.
         let next = found?.neighbour;
-        if (found && direction > 0 && !next && found.parent.kind === "section") {
-            const around = Logic.find(data.tree, Logic.ancestors(data.tree, found.parent.id).pop());
-            next = around.children[around.children.findIndex(node => node.id === found.parent.id) + 1];
+        for (let last = found?.parent; direction > 0 && !next && last?.kind === "section";) {
+            const around = Logic.find(data.tree, Logic.ancestors(data.tree, last.id).pop());
+            next = around.children[around.children.findIndex(node => node.id === last.id) + 1];
+            last = around;
         }
         const slides = Logic.outermost(data.tree, selection).every(node => node.kind === "slide");
         if (next?.kind === "section" && direction > 0 && slides)
             operate("move", {target: next.children[0].id, where: "after"});
-        else if (found?.neighbour)
-            operate("move", {target: found.neighbour.id, where: direction < 0 ? "before" : "after"});
+        else if (next)
+            operate("move", {target: next.id, where: direction < 0 ? "before" : "after"});
         else if (found && found.parent.kind !== "document")
             operate("move", {target: found.parent.id, where: direction < 0 ? "before" : "after"});
     }

@@ -378,6 +378,20 @@ def parts_of(lines, slide, spans):
         for number, (start, end) in enumerate(answers, 1)]
 
 
+def hidden_section(lines, kinds, boundaries, position, level):
+    """Whether a commented-out title still opens a section: nothing shown would belong to it.
+
+    q2 ignores blocks, and the comment: a slide shown before the next title of this level or above
+    would be in the section before, which is then what the structure has to say.
+    """
+    for _, kind, data in boundaries[position + 1:]:
+        if kind != "slide" or len(data) > 3:
+            continue
+        marker, heading, line = data
+        return marker == "heading" and heading[0] <= level
+    return True
+
+
 def parse(text, slide_level=None, default_level=2):
     lines = split_lines(text)
     body = front_matter_end(lines)
@@ -466,12 +480,16 @@ def parse(text, slide_level=None, default_level=2):
                 title, attributes = split_attributes(heading[1])
             slide = Node("slide", start, end, plain_title(title), level, attributes, marker)
             slide.opening = opening[0] if opening else None
-            slide.hidden = bool(opening) or 'visibility="hidden"' in attributes
+            # q2 gives the attribute of a section title to the whole section.
+            slide.hidden = bool(opening) or 'visibility="hidden"' in attributes or any(
+                item.kind == "section" and item.level < (level or slide_level)
+                and 'visibility="hidden"' in item.children[0].attributes for item in stack)
             slide.line = line
             slide.quiz = any(QUIZ.match(lines[i]) for i in range(start, end) if i not in coded)
             slide.name_line, slide.name = title_comment(lines, slide)
             slide.parts = parts_of(lines, slide, spans)
-            if marker == "heading" and level < slide_level and not opening:
+            if marker == "heading" and level < slide_level \
+                    and (not opening or hidden_section(lines, kinds, boundaries, position, level)):
                 while stack[-1].kind == "section" and stack[-1].level >= level:
                     stack.pop().end = start
                 section = Node("section", start, title=slide.title, level=level, name=slide.name)
@@ -941,10 +959,12 @@ def toggle_hidden(document, ids):
     if len(result.slides()) != len(document.slides()) or \
             any((item.opening is None) != show for item in result.slides() if item.id in changed):
         raise EditError("This slide cannot be commented out safely; the document was left as is.")
+    if section_paths(document, document.slides()) != section_paths(result, result.slides()):
+        raise EditError("Show the whole section: its title is hidden, this slide would join the section "
+                        "before." if show else "Hiding this section title alone would move its slides into "
+                        "the section before. Hide the whole section instead.")
     if not show:
         refuse_leading_comment(document, text)
-    if any(node.kind != "block" for node in nodes):
-        return text, [slide.id for slide in slides]
     return text, [node.id for node in nodes]
 
 
