@@ -144,7 +144,7 @@ FocusScope {
         inputEnabled: root.inputEnabled
         // Changing the painted item's fill invalidates the whole texture when the view returns.
         // updateImage() alone marks only the terminal cells that changed while it was detached.
-        fillColor: root.viewport ? "#000000" : "transparent"
+        fillColor: root.viewport ? "#0f0f0f" : "transparent"
         // Kitty's 9 pt at 96 DPI, before scaling by the Qt window's DPR.
         font: Qt.font({
             family: "JetBrainsMono Nerd Font",

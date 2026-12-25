@@ -129,6 +129,11 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
 
+        Rectangle {
+            anchors.fill: parent
+            color: Shared.Config.surfaceViewport
+        }
+
         Item {
             id: space
             y: Math.max(0, Math.floor((height - frame.height) / 2))
@@ -143,7 +148,7 @@ ColumnLayout {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.floor(Math.max(0, Math.min(space.width, space.height * ratio)))
                 height: Math.floor(width / ratio)
-                color: Shared.Config.surfaceRaised
+                color: Shared.Config.surfaceViewport
                 border.color: Shared.Config.border
                 Image {
                     id: picture

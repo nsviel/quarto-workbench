@@ -119,7 +119,7 @@ Item {
         z: -1
         objectName: "structureGround"
         anchors.fill: parent
-        color: root.structural ? Shared.Config.surfaceStructure : Shared.Config.surfacePanel
+        color: Shared.Config.surfacePanel
     }
 
     // --- Views ----------------------------------------------------------------------------------

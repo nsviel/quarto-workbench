@@ -4,10 +4,12 @@ Description=Quarto Workbench
 Opacity=1
 
 [Background]
-Color=0,0,0
+# surfaceWork of the theme.
+Color=15,15,15
 
 [BackgroundIntense]
-Color=0,0,0
+# surfaceWork of the theme.
+Color=15,15,15
 
 [Foreground]
 Color=234,234,234

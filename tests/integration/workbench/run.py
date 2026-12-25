@@ -4357,7 +4357,7 @@ def sheet_scenario(session):
         assert found["A1"]["area"] == [0, 0] and found["A2"]["area"][1] > 0, (found["A1"], found["A2"])
         assert found["Lead"]["area"] is None and found["Between"]["area"] is None, found
         # A block is recessed in a lighter panel, its rows without the line to their thumbnail.
-        assert found["A1"]["grounds"] == ["#202020", "#141414"], found["A1"]
+        assert found["A1"]["grounds"] == ["#1a1a1a", "#141414"], found["A1"]
         assert [found[title]["joined"] for title in ("Lead", "A1", "A2", "B1", "Last")] \
             == [True, False, False, False, True], (overview_, found)
 

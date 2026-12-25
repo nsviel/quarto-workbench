@@ -73,20 +73,20 @@ Singleton {
     // A window made of several work areas (Quarto Workbench) sets this: surfaces told apart by their
     // lightness, neutral texts and a desaturated blue. The bar keeps the other value of each token.
     property bool layered: false
-    readonly property color surface: layered ? "#0c0c0c" : "#0b0b0b"
+    readonly property color surface: layered ? "#1A1A1A" : "#0b0b0b"
     readonly property bool surfaceShadowEnabled: false
     readonly property real surfaceShadowRange: 18
     readonly property real surfaceShadowOpacity: 0.22
     readonly property color surfaceShadowColor: "#000000"
     readonly property color surfaceRaised: "#1b1b1b"
     // From the window up: panels, then the areas one writes in, then their headers.
-    readonly property color surfacePanel: layered ? "#121212" : surface
-    readonly property color surfaceWork: layered ? "#161616" : surface
-    // Under a tree of the structure, lighter than the areas of its open blocks, recessed in it.
-    readonly property color surfaceStructure: layered ? "#202020" : surface
-    readonly property color surfaceHeader: surfaceRaised
+    readonly property color surfacePanel: layered ? "#1A1A1A" : surface
+    readonly property color surfaceWork: layered ? "#0F0F0F" : surface
+    // Around the slide shown.
+    readonly property color surfaceViewport: layered ? "#000000" : surfaceRaised
+    readonly property color surfaceHeader: layered ? "#1E2022" : surfaceRaised
     // A separator that can be dragged.
-    readonly property color splitter: layered ? "#3a3a3a" : border
+    readonly property color splitter: layered ? "#303537" : border
     // The page under a drawing made for a light background.
     readonly property color paper: "#ffffff"
     // QMD source, with the colours of the Bulle theme of Zed (tests/test_workbench.py compares them).
@@ -101,7 +101,7 @@ Singleton {
     readonly property color surfaceHover: layered ? "#262626" : "#242424"
     readonly property color surfaceControl: "#292929"
     readonly property color secondaryTabSelection: surfaceControl
-    readonly property color border: layered ? "#2b2b2b" : "#333333"
+    readonly property color border: layered ? "#303537" : "#333333"
     readonly property color buttonBackground: "#181e27"
     readonly property color buttonHover: "#303844"
     readonly property color buttonDangerHover: "#723b42"
@@ -113,7 +113,7 @@ Singleton {
     readonly property color textDim: layered ? "#6e6e6e" : "#666666"
     readonly property color textDisabled: "#555555"
     readonly property color accent: layered ? "#7ca7cf" : "#5da9e9"
-    readonly property color accentSurface: layered ? "#253c50" : "#365f86"
+    readonly property color accentSurface: layered ? "#254155" : "#365f86"
     readonly property color success: "#4CAF50"
     readonly property color archive: "#CEAD6D"
     readonly property color pdf: "#CF3738"
