@@ -54,11 +54,31 @@ the extension that defines the project type. Not listed:
 - names starting with `_` or `.`, files or folders;
 - what `project.render` leaves out (`q2` refuses to render it);
 - a document without a format of its own that another one includes
-  (`{{< include >}}`): a fragment;
+  (`{{< include >}}`, at any depth): a fragment;
+- a document without a format of its own named `README` or `CHANGELOG`, or in a
+  `doc` or `docs` folder of its context: documentation;
 - documents of another format, or of none.
 
-The list is made when the folder is opened: open it again after adding a
-document or changing what it is.
+### Live changes
+
+The list follows the files while the folder is open: documents created, renamed,
+moved or removed, and changes of front matter, `_quarto.yml` or `_metadata.yml`.
+The folders are watched with inotify and the project is listed again only after
+such an event, 0.3 s after the last of a burst (2 s at most).
+
+- A renamed or moved presentation keeps what belongs to it: selected slide,
+  **Code** setting, folds, scroll, thumbnails, undo steps. A move that could not
+  be observed, into a folder created an instant before, is recognised by the
+  text being exactly the same.
+- When the active one is removed and everything typed is saved, the next
+  presentation of the list takes its place, and a message says so.
+- When it is removed **with unsaved typing**, it stays shown. A banner gives the
+  recovery copy, which follows what is typed, and offers **Write the file
+  again**, **Copy my text** and **Close without it**. Nothing is written meanwhile
+  and the presentation cannot be left. A file that comes back takes the typing.
+- The open document stays listed while its file exists, even when it stops being
+  a presentation (its front matter half typed, or changed to another format). It
+  leaves the list once another one is chosen.
 
 **Names.** A presentation is called by its `title`, else its `pagetitle`, and its
 path in the project is shown with it, so that `CM1/fr.qmd` and `CM2/fr.qmd` stay
@@ -151,13 +171,17 @@ thumbnails: they stay in **Structure**.
   covers, sections and blocks fold in both modes together.
 - Selection, menu, renaming, keyboard and drag and drop are those of the tree,
   moves and copies between presentations included; a drag near an edge scrolls.
-  Double click or `Enter` goes to the editor.
+- A double click on a slide, on its title or its thumbnail, or `Enter`, opens the
+  editor on that slide, with the keyboard. A single click on the title of the
+  selected slide renames it, once no second click has followed.
 
 On the left, **Project** lists the presentations, by title and path, with their
 slide counts. Choosing one makes it active, where it was
 left, and brings its column into view; `↑` `↓` go from one to the next.
 
-Selection, folds and scroll positions are kept when switching between modes.
+Selection, folds and scroll positions are kept when switching between modes, so
+Overview is found again as it was left. When columns appear or go, each keeps its
+scroll and the one at the left edge stays there.
 
 ### Surfaces
 
@@ -811,13 +835,18 @@ unfold everything 41 → 37 ms, typing 16 → 20 ms, typing in a folded file
   stay in `$XDG_CACHE_HOME/quarto-workbench/render` until it is emptied.
 - Presentations are not searched in folders named `archive`, `dist`, `_output`,
   `_site`, `venv` or `node_modules`, nor through symbolic links to folders.
+- Changes are not observed inside `_extensions/`, in a file included from outside
+  the searched folders, or behind a symbolic link; nor beyond 4,096 folders, or
+  when the system has no inotify watch left (a message says so). Open the folder
+  again.
 - A shared folder linked from outside the context (a theme, `_extensions/`,
   images) is not copied for rendering: move it inside, or put the `_quarto.yml`
   above both.
 - Only `_quarto.yml` marks a context, not `_quarto.yaml`.
-- A `.qmd` kept as documentation (in `docs/`, say) under a project whose format
-  is `revealjs`, with no format of its own, is listed as a presentation:
-  declare its format, or leave it out with `project.render`.
+- Under a project whose format is `revealjs`, a `.qmd` that is neither included
+  nor recognised as documentation, and declares no format, is listed: declare its
+  format, or leave it out with `project.render`. Conversely a deck kept in `docs/`
+  must declare its format to be listed.
 - Included fragments are not listed or edited in Workbench, and are not expanded
   in **Structure**: slide headings in a fragment show in the deck only, with the
   "could not be matched" warning. A change to a fragment alone does not trigger a
@@ -880,7 +909,9 @@ once what it changed is laid out, so the next one may click on it.
 | Real project | `--project <folder>` | A copy without render caches: every presentation renders, both modes, narrow window, restart, files unchanged |
 
 `central` covers a centralized project: detection, shared context, resources,
-renders and failures per presentation, transfers and restoration.
+renders and failures per presentation, transfers and restoration. `discovery`
+covers the changes made under an open window, and the way from Overview to a
+slide and back.
 
 Profiles and selections add up: `--profile full --project <folder>`, and the
 project then counts as one more scenario in the total. The folder given is only

@@ -27,6 +27,9 @@ Item {
     property var unanswered: null       // the same, when the backend stopped before answering
     property var afterSave: []
     property var conflict: null
+    // {recovery} while the file of the document is gone and the buffer is not in it: nothing is
+    // saved, the recovery copy follows the typing.
+    property var gone: null
     property int token: 0
     property int syntaxToken: 0
     property string syntaxSent: ""
@@ -455,6 +458,7 @@ Item {
             startLine = start;
             loading = true;
             conflict = null;
+            gone = null;
             pendingCaret = caretLine === undefined ? null : caretLine;
             backend.send("source", {doc: path, start, end, token: ++token});
         }, "show");
@@ -465,6 +469,7 @@ Item {
             folds.stash();
             folds.reset();
             doc = "";
+            gone = null;
             loading = true;
             gaps = [];
             field.text = "";
@@ -483,10 +488,10 @@ Item {
             action();
             return;
         }
-        if (conflict) {
+        if (conflict || gone) {
             // The view follows when the conflict is settled; anything else would apply too late.
             if (key !== "show")
-                app.report("Not done: settle the conflict shown in the editor first.", "warning");
+                app.report("Not done: settle what the editor shows first.", "warning");
             return;
         }
         afterSave = afterSave.filter(item => !key || item.key !== key).concat([{key, action}]);
@@ -495,6 +500,10 @@ Item {
 
     function flush() {
         saveTimer.stop();
+        if (gone) {
+            hold("orphan");
+            return;
+        }
         if (!dirty || inFlight || conflict)
             return;
         const text = current();
@@ -510,6 +519,50 @@ Item {
             request.before = beforeSnippet;
         backend.send("edit", request);
         beforeSnippet = null;
+    }
+
+    function hold(command) {
+        backend.send(command, {doc, start: startLine, base, text: current(), token});
+    }
+
+    // The file of the document is gone while the buffer holds what it never had.
+    function orphan() {
+        saveTimer.stop();
+        afterSave = [];
+        conflict = null;
+        gone = {recovery: ""};
+        hold("orphan");
+    }
+
+    // The file is there again, or its typing is given up.
+    function found() {
+        if (!gone)
+            return;
+        gone = null;
+        saveFailed = false;
+        flush();
+    }
+
+    // Give the buffer up: nothing of it is written any more.
+    function discard() {
+        saveTimer.stop();
+        gone = null;
+        saveFailed = false;
+        base = current();
+        afterSave = [];
+        conflict = null;
+    }
+
+    // The document was renamed: the buffer is that of the file at its new path.
+    function retarget(from, to) {
+        if (doc !== from)
+            return;
+        doc = to;
+        saveFailed = false;
+        requestSyntax();
+        requestStructures();
+        if (dirty && !inFlight)
+            flush();
     }
 
     function runPending() {
@@ -572,6 +625,18 @@ Item {
                 Qt.callLater(() => { if (dirty) flush(); else runPending(); });
             else if (dirty)
                 saveTimer.restart();
+        } else if (event.type === "orphaned" && event.token === token && gone) {
+            gone = {recovery: event.recovery};
+        } else if (event.type === "restored" && event.token === token && gone) {
+            gone = null;
+            saveFailed = false;
+            base = event.text;
+            if (dirty)
+                saveTimer.restart();
+        } else if (event.type === "unsaved" && event.token === token && event.doc !== doc) {
+            // Sent to the path the document just left.
+            inFlight = false;
+            Qt.callLater(flush);
         } else if (event.type === "unsaved" && event.token === token) {
             inFlight = false;
             afterSave = [];
@@ -1013,9 +1078,9 @@ Item {
                 spacing: Shared.Config.compactSpacing
                 Shared.Caption {
                     // In a narrow column only a problem is told.
-                    visible: toolbar.width >= 420 || !!root.conflict || root.saveFailed && root.dirty
-                    text: root.conflict ? "Conflict" : root.saveFailed && root.dirty ? "Not saved" : root.dirty || root.inFlight ? "Saving…" : root.doc ? "Saved" : ""
-                    color: root.conflict || root.saveFailed && root.dirty ? Shared.Config.danger : Shared.Config.textMuted
+                    visible: toolbar.width >= 420 || !!root.conflict || !!root.gone || root.saveFailed && root.dirty
+                    text: root.conflict ? "Conflict" : root.gone ? "File removed" : root.saveFailed && root.dirty ? "Not saved" : root.dirty || root.inFlight ? "Saving…" : root.doc ? "Saved" : ""
+                    color: root.conflict || root.gone || root.saveFailed && root.dirty ? Shared.Config.danger : Shared.Config.textMuted
                 }
                 Shared.PopupActionButton {
                     compact: true
@@ -1129,6 +1194,47 @@ Item {
                     }
                 }
                 Shared.PopupActionButton { compact: true; text: "Load the file"; onClicked: root.reload() }
+            }
+        }
+
+        Rectangle {
+            objectName: "goneNotice"
+            visible: root.open && root.gone !== null
+            Layout.fillWidth: true
+            implicitHeight: lost.implicitHeight + 12
+            color: Shared.Config.dangerSurface
+            ColumnLayout {
+                id: lost
+                anchors.fill: parent
+                anchors.margins: 6
+                Shared.Caption {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: "This file was removed or moved. Your typing is in no file of the project; a copy is in "
+                        + (root.gone?.recovery || "…")
+                }
+                RowLayout {
+                    Layout.alignment: Qt.AlignRight
+                    Shared.PopupActionButton {
+                        compact: true
+                        text: "Copy my text"
+                        onClicked: {
+                            clipboard.text = root.current();
+                            clipboard.selectAll();
+                            clipboard.copy();
+                        }
+                    }
+                    Shared.PopupActionButton {
+                        compact: true
+                        text: "Write the file again"
+                        onClicked: root.hold("restore")
+                    }
+                    Shared.PopupActionButton {
+                        compact: true
+                        text: "Close without it"
+                        onClicked: root.app.abandon()
+                    }
+                }
             }
         }
 
@@ -1318,7 +1424,7 @@ Item {
                         if (root.structural && !root.acting && text !== root.selectionText)
                             root.structural = false;
                         snippetSession.textChanged();
-                        if (root.saveFailed)
+                        if (root.saveFailed || root.gone)
                             saveTimer.restart();
                         Qt.callLater(root.updateGutter);
                         if (!root.loading)

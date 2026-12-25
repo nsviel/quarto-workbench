@@ -59,7 +59,10 @@ FloatingWindow {
     property var visits: ({})
 
     // The opened folder is the project. A presentation is a document: the active one is `doc`.
-    readonly property var presentations: backend.presentations
+    // The active presentation is listed as long as it holds typing, its file gone or not.
+    property var orphan: null
+    readonly property var presentations: orphan ? backend.presentations.concat([orphan])
+        : backend.presentations
     readonly property bool executeCode: runs[doc] === true
 
     // Content of the selected slide, to find it again when lines move under it.
@@ -196,6 +199,91 @@ FloatingWindow {
         revealSelection();
     }
 
+    // --- Presentations created, renamed or removed -----------------------------------------------
+
+    // The paths of a map from presentation to anything, or of keys under them, renamed.
+    function rekeyed(map, renamed) {
+        const next = {};
+        for (const key in map) {
+            const old = Object.keys(renamed).find(path => key === path || key.startsWith(path + "/"));
+            next[old ? renamed[old] + key.slice(old.length) : key] = map[key];
+        }
+        return next;
+    }
+
+    function relisted(renamed, previous) {
+        const listed = path => backend.presentations.some(item => item.path === path);
+        expanded = rekeyed(expanded, renamed);
+        runs = rekeyed(runs, renamed);
+        visits = rekeyed(visits, renamed);
+        tree.renamed(renamed);
+        board.renamed(renamed);
+        for (const old in renamed)
+            forget("render:" + old);
+        if (pendingSelect && renamed[pendingSelect.doc])
+            pendingSelect = Object.assign({}, pendingSelect, {doc: renamed[pendingSelect.doc]});
+        if (doc && renamed[doc]) {
+            const old = doc;
+            editor.retarget(old, renamed[old]);
+            doc = renamed[old];
+            resources.refresh();
+            backend.send("completions", {doc});
+            notify("Renamed: now " + documentPath(doc) + ".");
+        }
+        if (doc && listed(doc)) {
+            if (orphan) {
+                orphan = null;
+                editor.found();
+            }
+        } else if (doc && !orphan) {
+            const entry = previous.find(item => item.path === doc);
+            if (editor.dirty || editor.inFlight || editor.conflict) {
+                orphan = entry ?? null;
+                editor.orphan();
+                report("Removed or moved while it had unsaved typing: " + (entry?.relative ?? doc), "warning");
+            } else {
+                leave(previous);
+            }
+        }
+        if (!doc && backend.presentations.length)
+            take(backend.presentations[0].path);
+        rebuildStructure();
+    }
+
+    // Show a presentation where it was left, once it has been read.
+    function take(path) {
+        expanded = Object.assign({}, expanded, {[path]: true});
+        const visit = visitOf(path);
+        if (backend.trees[path])
+            resume(path, visit.id, visit.hash);
+        else
+            pendingSelect = visit;
+    }
+
+    // The active presentation is gone and nothing of it is unsaved: the next one takes its place.
+    function leave(previous) {
+        const at = previous.findIndex(item => item.path === doc);
+        const near = previous.slice(at + 1).concat(previous.slice(0, Math.max(0, at)).reverse());
+        const next = near.find(item => backend.presentations.some(other => other.path === item.path));
+        const gone = previous[at]?.relative ?? doc;
+        orphan = null;
+        editor.clear();
+        doc = "";
+        selection = [];
+        primary = "";
+        if (next)
+            take(next.path);
+        notify("Removed: " + gone + (next ? ". Now showing " + next.relative + "." : "."));
+    }
+
+    // Typing held for a file that is gone is given up, its recovery copy remaining.
+    function abandon() {
+        const previous = presentations;
+        editor.discard();
+        leave(previous);
+        rebuildStructure();
+    }
+
     function pickFolder() {
         if (folderPicker.active)
             return;
@@ -230,6 +318,7 @@ FloatingWindow {
         onCourseOpened: {
             const resume = window.saved.course === course.path
                 && presentations.some(item => item.path === window.saved.doc);
+            window.orphan = null;
             window.doc = "";
             window.selection = [];
             window.primary = "";
@@ -251,6 +340,7 @@ FloatingWindow {
             }
         }
         onTreeUpdated: path => window.treeChanged(path)
+        onRelisted: (renamed, previous) => window.relisted(renamed, previous)
         onLost: {
             window.report(backend.crash, "error");
             editor.lost();
@@ -865,8 +955,6 @@ FloatingWindow {
         } else if (event.type === "imported") {
             if (event.doc === doc)
                 resources.reveal(event.paths);
-        } else if (event.type === "removed") {
-            report("A document was removed: " + documentLabel(event.doc), "warning");
         } else if (event.type === "render") {
             const key = "render:" + event.doc;
             if (event.state === "error") {

@@ -27,6 +27,8 @@ Item {
     signal ready()
     signal courseOpened()
     signal treeUpdated(string doc)
+    // The presentations of the project changed: `renamed` maps old paths to new ones.
+    signal relisted(var renamed, var previous)
     signal message(var event)
     signal lost()                   // the worker stopped
     signal restarted()              // another one took its place, knowing nothing
@@ -38,6 +40,19 @@ Item {
 
     function patch(name, key, value) {
         root[name] = Object.assign({}, root[name], {[key]: value});
+    }
+
+    // What is kept for a presentation goes with it to its new path.
+    function follow(renamed) {
+        for (const name of ["trees", "thumbs", "positions", "totals", "renders"]) {
+            const next = Object.assign({}, root[name]);
+            for (const old in renamed) {
+                if (next[old] !== undefined)
+                    next[renamed[old]] = next[old];
+                delete next[old];
+            }
+            root[name] = next;
+        }
     }
 
     // Until the next render, or while the document does not compile, an edited slide keeps showing
@@ -70,6 +85,13 @@ Item {
             presentations = event.documents;
             courseOpened();
             break;
+        case "presentations": {
+            const previous = presentations;
+            follow(event.renamed);
+            presentations = event.documents;
+            relisted(event.renamed, previous);
+            break;
+        }
         case "tree":
             keepThumbs(event.doc, event.tree);
             patch("trees", event.doc, {rev: event.rev, tree: event.tree, lineCount: event.lineCount,

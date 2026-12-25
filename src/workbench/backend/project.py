@@ -28,11 +28,14 @@ def media_kind(path):
     return next((kind for kind, suffixes in MEDIA.items() if suffix in suffixes), "file")
 
 
-def documents(course, limit=None):
+def documents(course, limit=None, folders=None):
+    """The .qmd files of a folder; `folders`, when given, receives those searched."""
     found = []
     for directory, names, files in os.walk(course):
         # Quarto renders nothing under a name starting with "_" or ".".
         names[:] = sorted(name for name in names if name not in EXCLUDED and not name.startswith((".", "_")))
+        if folders is not None:
+            folders.append(directory)
         found += [Path(directory) / name for name in sorted(files)
                   if name.endswith(".qmd") and not name.startswith((".", "_"))]
         if limit and len(found) > limit:
@@ -64,6 +67,17 @@ def project_root(document):
         if (directory / ".git").exists() or directory == Path.home():
             break
     return document.parent
+
+
+def above(folder):
+    """The folders that may hold the configuration of a project opened below them."""
+    found = []
+    for directory in folder.parents:
+        if (folder / ".git").exists() or folder == Path.home():
+            break
+        found.append(directory)
+        folder = directory
+    return found
 
 
 def context_folders(document):
@@ -198,26 +212,38 @@ def rendered_by(render, relative):
     return not wanted or any(matches(glob) for glob in wanted)
 
 
-INCLUDE = re.compile(r"\{\{<\s*include\s+(?:\"([^\"]+)\"|([^\s\">]+))")
+INCLUDE = re.compile(r"(?<!\{)\{\{<\s*include\s+(?:\"([^\"]+)\"|([^\s\">]+))")
 
 
 def presentations(documents):
     """The documents that are presentations; the others are fragments or plain documents.
 
     The format a document declares decides. Without one it takes that of its folders, then of its
-    project, unless another document includes it: it is then a fragment of that one.
+    project, unless it is a fragment, included by another, or documentation.
     """
     settings = functools.cache(context)
     texts, included = {}, set()
+
+    def includes(document, text):
+        """Note what `document` includes, and what that includes in turn."""
+        for quoted, bare in INCLUDE.findall(text):
+            name = quoted or bare
+            base = project_root(document) if name.startswith("/") else document.parent
+            target = (base / name.lstrip("/")).resolve()
+            if target not in included:
+                included.add(target)
+                # A fragment may be named so as not to be listed: it is read all the same.
+                try:
+                    includes(target, read(target))
+                except (OSError, UnicodeError):
+                    pass
+
     for document in documents:
         try:
             texts[document] = read(document)
         except (OSError, UnicodeError):
             continue
-        for quoted, bare in INCLUDE.findall(texts[document]):
-            name = quoted or bare
-            base = project_root(document) if name.startswith("/") else document.parent
-            included.add((base / name.lstrip("/")).resolve())
+        includes(document, texts[document])
 
     def presents(document):
         if document not in texts:
@@ -228,7 +254,7 @@ def presentations(documents):
             return False
         name = first_format(front_matter(texts[document]))
         if name is None:
-            if document.resolve() in included:
+            if document.resolve() in included or documentation(document.relative_to(root)):
                 return False
             for folder in context_folders(document):
                 name = first_format(lines_of(folder / "_metadata.yml"))
@@ -239,6 +265,12 @@ def presentations(documents):
         return name is not None and is_slides(name)
 
     return [document for document in documents if presents(document)]
+
+
+def documentation(relative):
+    """Whether this is by its place or name a text about the project rather than one of its decks."""
+    return relative.stem.upper() in ("README", "CHANGELOG") or \
+        any(part in ("doc", "docs") for part in relative.parts[:-1])
 
 
 # --- Files ---------------------------------------------------------------------------------------
@@ -347,6 +379,12 @@ class History:
         entry["merge"] = ""
         target.append(entry)
         return entry
+
+    def rename(self, old, new):
+        """A file that moved keeps its steps."""
+        for entry in self.done + self.undone:
+            if old in entry["changes"]:
+                entry["changes"][new] = entry["changes"].pop(old)
 
     def forget(self, path):
         self.done = [entry for entry in self.done if path not in entry["changes"]]

@@ -25,6 +25,7 @@ import qmd
 import render
 import selection
 import syntax
+import watch
 
 CACHE = app_paths.cache_dir()
 STATE = app_paths.state_dir() / "quickshell/workbench"
@@ -306,6 +307,9 @@ class Workbench:
         self.execute = False
         self.current = None
         self.wide = False          # the scope of the resources last listed
+        self.watcher = watch.Watcher(project.EXCLUDED)
+        self.listed = []            # what the window was told the presentations are
+        self.detached = None        # the open document, listed though no longer a presentation
 
     # --- Documents -------------------------------------------------------------------------------
 
@@ -332,6 +336,101 @@ class Workbench:
              lineCount=len(document.lines), hasTitle=bool(
                  qmd.front_matter_value(document.lines, document.body, "title")))
 
+    # --- Presentations ---------------------------------------------------------------------------
+
+    def observe(self):
+        folders = []
+        project.documents(self.course, DOCUMENT_LIMIT, folders)
+        if not self.watcher.watch(folders, project.above(self.course)):
+            emit("notice", message="Some folders cannot be watched: open the folder again to see "
+                                   "what changes in them.")
+
+    def listing(self, documents):
+        labels = [project.label(self.course, path) for path in documents]
+        relative = [path.relative_to(self.course).as_posix() for path in documents]
+        # Two layouts may read alike: the path then tells them apart.
+        return [{"path": str(path), "relative": name, "label": label if labels.count(label) == 1 else name}
+                for path, label, name in zip(documents, labels, relative)]
+
+    def load(self, path):
+        try:
+            self.refresh(path)
+            cached = load_index(path)
+            if cached:
+                emit("thumbs", doc=str(path), thumbs=cached)
+        except (OSError, UnicodeError) as error:
+            emit("error", message=f"{Path(path).name}: {error}")
+
+    def renamed(self, previous, documents, moves):
+        """old -> new path of the presentations that moved."""
+        found, gone = {}, [old for old in previous if not os.path.exists(old)]
+        for old in gone:
+            new = watch.moved(old, moves)
+            if new != old and os.path.isfile(new):
+                found[old] = new
+        # Not every move is seen, into a folder made an instant before for one: a new file holding
+        # exactly what a vanished one held is that one, when no other could be.
+        new = {str(path) for path in documents} - set(previous) - set(found.values())
+        for old in gone:
+            if old in found or old not in self.files:
+                continue
+            same = []
+            for path in new:
+                try:
+                    if project.read(path) == self.files[old][1]:
+                        same.append(path)
+                except (OSError, UnicodeError):
+                    pass
+            if len(same) == 1 and [self.files[other][1] for other in gone if other in self.files].count(
+                    self.files[old][1]) == 1:
+                found[old] = same[0]
+        return found
+
+    def rescan(self, moves):
+        """List the presentations again after a change in the project, and say what became of them."""
+        if not self.course:
+            return
+        self.observe()      # first, so that what appears in a new folder is not missed
+        documents = project.documents(self.course, DOCUMENT_LIMIT)
+        if len(documents) > DOCUMENT_LIMIT:
+            emit("error", message="Too many .qmd files in this folder: its list is no longer updated.")
+            return
+        shown = [str(path) for path in project.presentations(documents)]
+        previous = [item["path"] for item in self.listed]
+        renamed = self.renamed(previous, documents, moves)
+        # The open document stays while its file is there: typing in it may be what makes it, for a
+        # moment or for good, something else than a presentation.
+        current = renamed.get(self.current, self.current)
+        detached = None
+        if self.current in previous and current not in shown and current in map(str, documents):
+            shown.append(current)
+            detached = current
+        listing = self.listing([path for path in documents if str(path) in shown])
+        if detached and detached != self.detached:
+            emit("notice", message=f"{Path(detached).name} no longer renders as a presentation; "
+                                   "it stays listed while it is open.")
+        self.detached = detached
+        if listing == self.listed and not renamed:
+            return
+        self.listed = listing
+        for old, new in renamed.items():
+            self.history.rename(old, new)
+            if old in self.files:
+                self.files[new] = self.files.pop(old)
+        self.current = current
+        shown = [item["path"] for item in listing]
+        removed = [path for path in previous if path not in shown and path not in renamed]
+        for path in removed:
+            # That of the open document is kept: its unsaved typing may have to be written back.
+            if path != self.current:
+                self.files.pop(path, None)
+        emit("presentations", documents=listing, renamed=renamed, removed=removed)
+        for path in shown:
+            if path not in previous:
+                self.load(path)
+        if current in renamed.values():
+            self.request_render(current)
+
     def watch(self):
         for path, (signature, text) in list(self.files.items()):
             current = self.signature(path)
@@ -340,7 +439,6 @@ class Workbench:
             if current is None:
                 # Kept: an editor may be replacing it, and it is read again when it is back.
                 self.files[path][0] = None
-                emit("removed", doc=path)
                 continue
             try:
                 updated = project.read(path)
@@ -366,25 +464,19 @@ class Workbench:
         if len(documents) > DOCUMENT_LIMIT:
             raise qmd.EditError("Too many .qmd files in this folder. Choose a course folder.")
         self.course, self.files = directory, {}
-        documents = project.presentations(documents)
-        labels = [project.label(directory, path) for path in documents]
-        relative = [path.relative_to(directory).as_posix() for path in documents]
-        emit("course", path=str(directory), name=directory.name,
-             documents=[{"path": str(path), "relative": name,
-                         # Two layouts may read alike: the path then tells them apart.
-                         "label": label if labels.count(label) == 1 else name}
-                        for path, label, name in zip(documents, labels, relative)])
+        self.current = self.detached = None
+        self.watcher.take()
+        self.observe()
+        documents = project.presentations(project.documents(directory, DOCUMENT_LIMIT))
+        self.listed = self.listing(documents)
+        emit("course", path=str(directory), name=directory.name, documents=self.listed)
         for path in documents:
-            try:
-                self.refresh(path)
-                cached = load_index(path)
-                if cached:
-                    emit("thumbs", doc=str(path), thumbs=cached)
-            except (OSError, UnicodeError) as error:
-                emit("error", message=f"{path.name}: {error}")
+            self.load(path)
 
     def command_render(self, doc, execute=False, priority=()):
         self.document(doc)
+        if self.detached not in (None, doc):
+            self.watcher.mark()     # left: it goes from the list
         self.current, self.execute = doc, bool(execute)
         self.renderer.priority = list(priority)
         self.request_render(doc)
@@ -465,6 +557,22 @@ class Workbench:
     def write(self, doc, start, base, text, token, snippet=False, keep=None):
         """Save `text` over `base`; return its first line, or None on a conflict."""
         document = self.document(doc)
+        if text and not text.endswith("\n"):
+            text += "\n"
+        found = self.replaced(document, start, base, text)
+        if found is None:
+            text = text if keep is None else keep
+            copy = project.recover(STATE / "recovery", Path(doc), text)
+            emit("conflict", doc=doc, token=token, recovery=str(copy), text=text)
+            return None
+        start, updated = found
+        self.history.apply({doc: (document.text, updated)}, "snippet" if snippet else "typing",
+                           merge="" if snippet else f"{doc}:{start}")
+        self.refresh(doc)
+        return start
+
+    def replaced(self, document, start, base, text):
+        """(first line, new text of the file) with `text` over `base`, None where `base` is not."""
         newline = qmd.newline_of(document.text)
         if base and not base.endswith("\n"):
             base += "\n"
@@ -481,18 +589,34 @@ class Workbench:
             matches = [index for index in range(len(lines) - count + 1)
                        if wanted and lines[index:index + count] == wanted]
             if len(matches) != 1:
-                text = text if keep is None else keep
-                copy = project.recover(STATE / "recovery", Path(doc), text)
-                emit("conflict", doc=doc, token=token, recovery=str(copy), text=text)
                 return None
             start = matches[0]
         updated = document.source(0, start) + new + document.source(start + count, len(document.lines))
         if not document.text.endswith(("\n", "\r")) and start + count >= len(document.lines):
             updated = updated.removesuffix(newline)
-        self.history.apply({doc: (document.text, updated)}, "snippet" if snippet else "typing",
-                           merge="" if snippet else f"{doc}:{start}")
+        return start, updated
+
+    # --- A document whose file is gone -----------------------------------------------------------
+
+    def whole(self, doc, start, base, text):
+        """The last text known of the file with the typing in it, or the typing alone."""
+        found = self.replaced(self.document(doc), start, base, text)
+        return found[1] if found else text
+
+    def command_orphan(self, doc, start, base, text, token=0):
+        copy = project.recover(STATE / "recovery", Path(doc), self.whole(doc, start, base, text))
+        emit("orphaned", doc=doc, token=token, recovery=str(copy))
+
+    def command_restore(self, doc, start, base, text, token=0):
+        path = Path(doc)
+        if path.exists():
+            raise qmd.EditError("The file is there again; nothing was written.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        project.write(path, self.whole(doc, start, base, text))
         self.refresh(doc)
-        return start
+        emit("restored", doc=doc, token=token, text=text if not text or text.endswith("\n") else text + "\n")
+        self.watcher.mark()
+        self.changed(doc)
 
     def changed(self, *docs):
         if self.current in docs:
@@ -701,7 +825,11 @@ def main():
     buffer = b""
     try:
         while True:
-            if select.select([sys.stdin.fileno()], [], [], 1.0)[0]:
+            watched = [sys.stdin.fileno()] + [workbench.watcher.fileno()] * (workbench.watcher.fileno() >= 0)
+            ready = select.select(watched, [], [], workbench.watcher.timeout(1.0))[0]
+            if workbench.watcher.fileno() in ready:
+                workbench.watcher.read()
+            if sys.stdin.fileno() in ready:
                 data = os.read(sys.stdin.fileno(), 1 << 16)
                 if not data:
                     break
@@ -711,6 +839,9 @@ def main():
                     workbench.handle(line)
             try:
                 workbench.watch()
+                moves = workbench.watcher.take()
+                if moves is not None:
+                    workbench.rescan(moves)
             except Exception:
                 traceback.print_exc()
     finally:

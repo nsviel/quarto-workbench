@@ -18,6 +18,8 @@ Rectangle {
 
     color: Shared.Config.surfacePanel
 
+    onEntriesChanged: list.fit()
+
     // ↑ and ↓ go from one presentation to the next.
     function step(direction) {
         const next = entries[entries.findIndex(entry => entry.path === app.doc) + direction];
@@ -48,8 +50,17 @@ Rectangle {
         anchors.fill: parent
         anchors.topMargin: header.height
         clip: true
-        // A count, so that the scroll outlives a change of the entries.
-        model: root.entries.length
+        // A count, so that the scroll outlives a change of the entries; a changed count would still
+        // start the list over, so it is put back where it was.
+        function fit() {
+            if (model === root.entries.length)
+                return;
+            const at = contentY - originY;
+            model = root.entries.length;
+            forceLayout();
+            contentY = originY + Math.max(0, Math.min(at, contentHeight - height));
+        }
+        Component.onCompleted: fit()
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         Keys.onUpPressed: root.step(-1)

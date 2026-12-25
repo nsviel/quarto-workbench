@@ -2703,7 +2703,8 @@ exec "{shutil.which('q2')}" "$@"
     session.wait(lambda s: s["doc"] == str(session.second), "left once saved")
     assert "selector row " in session.first.read_text() or "row selector " in session.first.read_text(), \
         session.first.read_text()
-    session.wait(lambda s: s["render"] == "ok" and s["editor"].startswith("## Delta"), "second")
+    # All its thumbnails first: the renders held below would leave them unfinished.
+    session.wait(lambda s: s["render"] == "ok" and s["editor"].startswith("## Delta") and s["thumbs"] == 3, "second")
 
     def parsed(text):
         """The structure of the first has taken up, or dropped, a change made outside."""
@@ -3118,10 +3119,249 @@ def central_scenario(session):
     session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), "undone")
 
 
+def discovery_scenario(session):
+    """Presentations created, renamed and removed under an open window; and from Overview to a slide."""
+    course = session.course
+    cm = course / "CM"
+    slides = lambda count: "---\nformat: revealjs\n---\n" + "".join(f"\n## Slide {n:02}\n\ntext\n"
+                                                                   for n in range(count))
+
+    def view():
+        return json.loads(session.call("presentations"))
+
+    def editor():
+        return json.loads(session.call("workState"))
+
+    def columns():
+        return json.loads(session.call("columns"))
+
+    def column(path):
+        return next((item for item in columns()["views"] if item["detail"] == path), None)
+
+    def listed(*paths, what=""):
+        session.until(lambda: view()["paths"] == list(paths), what or paths, 20, view)
+
+    def write(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    first, second = "CM/CM1/index.qmd", "CM/CM2/index.qmd"
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", course)
+    session.wait(lambda s: s["render"] == "ok", "course open")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "a slide")
+    original = session.first.read_text()
+
+    def kept(doc, slide, what):
+        state = session.state()
+        assert state["doc"] == str(doc) and state["editor"].startswith("## " + slide), (what, state["doc"],
+                                                                                       state["editor"])
+
+    # A new presentation in a new folder is listed at once; what is not one never is.
+    write(cm / "CM3/index.qmd", slides(3))
+    listed(first, second, "CM/CM3/index.qmd", what="created")
+    kept(session.first, "Alpha", "a creation")
+    book = cm / "Book"
+    write(book / "_quarto.yml", "format: revealjs\n")
+    write(book / "a.qmd", "## Sigma\n\n{{< include parts/one.qmd >}}\n")
+    write(book / "parts/one.qmd", "## One\n\n{{< include two.qmd >}}\n")
+    write(book / "parts/two.qmd", "## Two\n")
+    write(book / "README.qmd", "## About\n\n```\n{{{< include x.qmd >}}}\n```\n")
+    write(book / "docs/notes.qmd", "## Notes\n")
+    write(book / "docs/talk.qmd", "---\nformat: revealjs\n---\n\n## Said\n")
+    every = ["CM/Book/a.qmd", "CM/Book/docs/talk.qmd", first, second, "CM/CM3/index.qmd"]
+    listed(*every, what="only the decks of a new project")
+    # The render list of the project is followed as it changes.
+    write(book / "_quarto.yml", "project:\n  render: [a.qmd]\nformat: revealjs\n")
+    listed("CM/Book/a.qmd", first, second, "CM/CM3/index.qmd", what="render list")
+    write(book / "_quarto.yml", "format: html\n")
+    listed("CM/Book/docs/talk.qmd", first, second, "CM/CM3/index.qmd", what="another format")
+    shutil.rmtree(book)
+    listed(first, second, "CM/CM3/index.qmd", what="a folder removed")
+    kept(session.first, "Alpha", "changes elsewhere")
+
+    # A save that replaces the file is no removal.
+    beside = session.second.with_name("index.qmd~")
+    session.second.rename(beside)
+    write(session.second, beside.read_text())
+    beside.unlink()
+    session.quiet(1)
+    listed(first, second, "CM/CM3/index.qmd", what="replaced")
+
+    # Another presentation renamed: it is found where it was left, under its new name.
+    choose(session, "CM3")
+    session.wait(lambda s: s["editor"].startswith("## Slide 00"), "the third")
+    session.call("select", "Slide 01", "single")
+    session.wait(lambda s: s["editor"].startswith("## Slide 01"), "left on its second slide")
+    choose(session, "CM1")
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "back")
+    (cm / "CM3").rename(cm / "CM4")
+    listed(first, second, "CM/CM4/index.qmd", what="renamed elsewhere")
+    kept(session.first, "Alpha", "a rename elsewhere")
+    choose(session, "CM4")
+    session.wait(lambda s: s["editor"].startswith("## Slide 01"), "its slide kept")
+    shutil.rmtree(cm / "CM4")
+    listed(first, second, what="removed")
+    session.wait(lambda s: s["doc"] == str(session.second) and s["editor"].startswith("## Delta")
+                 and "Removed: CM/CM4/index.qmd" in s["notice"], "the neighbour takes its place")
+    choose(session, "CM1")
+    session.wait(lambda s: s["doc"] == str(session.first) and s["editor"], "the first")
+
+    # The active one renamed, with its folder: the same slide, setting and history.
+    session.call("select", "Alpha", "single")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "a slide")
+    session.call("type", "typed ")
+    session.wait(lambda s: not s["dirty"] and not s["inFlight"] and "typed ## Alpha" in session.first.read_text(), "saved")
+    assert session.call("click", "Code: skip").strip() == "true"
+    assert session.call("click", "Fold all").strip() == "true"
+    session.wait(lambda s: "Welcome" not in titles(s), "folded")
+    moved = cm / "CM9/index.qmd"
+    session.first.parent.rename(moved.parent)
+    listed(second, "CM/CM9/index.qmd", what="the active one renamed")
+    session.wait(lambda s: s["doc"] == str(moved) and "typed ## Alpha" in s["editor"] and s["render"] == "ok",
+                 "followed", 60)
+    assert view()["code"] and view()["name"] == "CM9", view()
+    assert "Welcome" not in titles(session.state()), "folded still"
+    assert session.call("click", "Unfold all").strip() == "true"
+    session.call("undo", "false")
+    session.wait(lambda s: moved.read_text() == original, "undo after the rename")
+
+    # Renamed while typing is unsaved: it goes to the new name.
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "shown")
+    session.call("type", "late ")
+    session.first.parent.mkdir()
+    moved.rename(session.first)
+    moved.parent.rename(cm / "old")
+    session.wait(lambda s: s["doc"] == str(session.first) and not s["dirty"] and not s["inFlight"]
+                 and "late ## Alpha" in session.first.read_text(), "typing follows")
+    assert not moved.exists() and editor()["gone"] is None, editor()
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == original and s["editor"].startswith("## Alpha"), "undone")
+
+    # Removed while typing is unsaved: nothing is lost, and the file can be written again.
+    session.call("type", "kept ")
+    session.first.unlink()
+    session.until(lambda: editor()["gone"], "held")
+    state = session.state()
+    assert state["doc"] == str(session.first) and "kept ## Alpha" in state["editor"], state["editor"]
+    copy = Path(editor()["gone"])
+    assert copy.read_text() == original.replace("## Alpha", "kept ## Alpha"), copy.read_text()
+    session.call("type", "more ")
+    session.until(lambda: any("more " in item.read_text() for item in copy.parent.iterdir()), "copy follows")
+    choose(session, "CM2")
+    session.quiet(0.5)
+    assert session.state()["doc"] == str(session.first), "left while its typing is nowhere"
+    assert not session.first.exists()
+    assert session.call("click", "Write the file again").strip() == "true"
+    session.wait(lambda s: session.first.is_file() and "more " in session.first.read_text()
+                 and "kept " in session.first.read_text() and not s["dirty"] and editor()["gone"] is None, "written")
+    listed(first, second, what="back")
+
+    # Or given up, the copy remaining.
+    session.wait(lambda s: s["render"] == "ok", "rendered")
+    text = session.first.read_text()
+    session.call("select", "Gamma", "single")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "a slide")
+    session.call("type", "lost ")
+    session.first.unlink()
+    session.until(lambda: editor()["gone"], "held")
+    assert session.call("click", "Close without it").strip() == "true"
+    session.wait(lambda s: s["doc"] == str(session.second) and s["editor"].startswith("## Delta"), "closed")
+    listed(second, what="gone")
+    assert not session.first.exists() and editor()["gone"] is None
+    write(session.first, original)
+    listed(first, second, what="restored outside")
+
+    # The open document stays while it is no presentation for a while, and goes once left.
+    choose(session, "CM1")
+    session.wait(lambda s: s["doc"] == str(session.first) and s["editor"], "the first")
+    write(session.first, original.replace("format: revealjs", "format: html"))
+    session.wait(lambda s: "no longer renders" in s["notice"], "said")
+    assert view()["paths"] == [first, second] and session.state()["doc"] == str(session.first), view()
+    choose(session, "CM2")
+    listed(second, what="left")
+    write(session.first, original)
+    listed(first, second, what="a presentation again")
+
+    # Overview: columns follow, each keeping its place.
+    write(cm / "CM3/index.qmd", slides(40))
+    write(cm / "CM4/index.qmd", slides(2))
+    write(cm / "CM5/index.qmd", slides(2))
+    paths = [first, second, "CM/CM3/index.qmd", "CM/CM4/index.qmd", "CM/CM5/index.qmd"]
+    listed(*paths, what="five")
+    session.call("set", "toolsOpen", "false")
+    session.call("set", "overview", "true")
+    session.until(lambda: len(columns()["views"]) == 5, "five columns")
+    session.settle()
+    session.call("wheel", "CM3", 0, -600)
+    session.call("wheel", "CM2", -300, 0)
+    session.until(lambda: column("CM/CM3/index.qmd")["y"] > 0 and columns()["board"] > 0, "scrolled")
+    before = session.stable(columns)
+    scrolled = next(item for item in before["views"] if item["detail"] == "CM/CM3/index.qmd")
+    width = before["views"][1]["x"]
+    left = before["views"][int(before["board"] // width)]["detail"]
+    write(cm / "CM0/index.qmd", slides(1))
+    listed("CM/CM0/index.qmd", *paths, what="one more before")
+    session.until(lambda: len(columns()["views"]) == 6, "six columns")
+    session.until(lambda: [item[0] for item in json.loads(session.call("project"))]
+                  == ["CM0", "CM1", "CM2", "CM3", "CM4", "CM5"], "project panel", 10)
+    after = session.stable(columns)
+    assert column("CM/CM3/index.qmd")["y"] == scrolled["y"], after
+    now = after["views"][int(after["board"] // after["views"][1]["x"])]["detail"]
+    assert now == left, (left, now, after["board"])
+    (cm / "CM3").rename(cm / "CM6")
+    listed("CM/CM0/index.qmd", first, second, "CM/CM4/index.qmd", "CM/CM5/index.qmd", "CM/CM6/index.qmd",
+           what="renamed in Overview")
+    session.until(lambda: column("CM/CM6/index.qmd") is not None, "its column")
+    session.stable(columns)
+    assert column("CM/CM6/index.qmd")["y"] == scrolled["y"], columns()
+
+    # A double click opens the editor on that slide, from any column; Overview is found as it was.
+    for document, path, slide, on_name in (("CM1", first, "Gamma", False), ("CM2", second, "Delta", True),
+                                           ("CM2", second, "Delta", True)):
+        session.stable(columns)
+        session.call("doubleRow", path, slide, str(on_name).lower())
+        session.wait(lambda s: s["doc"] == str(course / path) and s["editor"].startswith("## " + slide)
+                     and not editor()["overview"], f"{slide} in the editor")
+        state = editor()
+        assert state["focused"] and not state["renaming"], state
+        kept_columns = None
+        assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
+        session.settle()
+        kept_columns = session.stable(columns)
+        assert session.call("click", "Edit").strip() == "true"
+        session.settle()
+        assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
+        session.settle()
+        assert session.stable(columns) == kept_columns, (kept_columns, columns())
+        session.quiet(0.6)      # past the double click interval: no renaming comes late
+        assert not editor()["renaming"], editor()
+    # A single click on the name of the selected slide still renames it, once no second one follows.
+    session.call("pressRow", first, "Alpha", "false")
+    session.wait(lambda s: s["editor"].startswith("## Alpha"), "selected")
+    session.quiet(0.6)
+    session.call("clickRowName", first, "Alpha")
+    session.until(lambda: editor()["renaming"], "renaming", 10)
+    assert editor()["overview"], editor()
+
+    # A folder that holds no presentation yet takes up the first one written in it.
+    session.call("key", 0x01000000)     # Qt.Key_Escape
+    session.call("set", "overview", "false")
+    empty = session.directory / "courses/Empty"
+    empty.mkdir()
+    session.call("openFolder", empty)
+    session.wait(lambda s: s["course"] == str(empty) and not s["doc"], "empty folder")
+    write(empty / "talk.qmd", slides(2))
+    session.wait(lambda s: s["doc"] == str(empty / "talk.qmd") and s["editor"].startswith("## Slide 00")
+                 and s["render"] == "ok", "first presentation", 60)
+
+
 SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function in (
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
-    room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario, central_scenario,
+    room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
     interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding", "signin")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.

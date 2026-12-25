@@ -25,6 +25,7 @@ import qmd
 import selection  # noqa: E402
 import render  # noqa: E402
 import syntax  # noqa: E402
+import watch  # noqa: E402
 
 DECK = """---
 pagetitle: Deck
@@ -900,6 +901,105 @@ class Mirror(unittest.TestCase):
         render.sync(*render.lone_inventory(document), self.target, outputs={"talk.html"})
         self.assertTrue((self.target / "talk.html").is_file())
         self.assertFalse((self.target / "gone.css").exists())
+
+
+class Live(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "deck").mkdir()
+        self.watcher = watch.Watcher(project.EXCLUDED)
+        self.addCleanup(os.close, self.watcher.fileno())
+        self.assertTrue(self.watcher.watch([self.root, self.root / "deck"]))
+
+    def seen(self):
+        """The moves of what happened since, None when nothing calls for another look."""
+        self.watcher.read()
+        time.sleep(watch.QUIET + 0.05)
+        return self.watcher.take()
+
+    def test_only_what_may_change_the_list_is_looked_at(self):
+        for name in ("image.png", ".index.qmd.tmp", "notes.txt"):
+            (self.root / "deck" / name).write_text("x")
+        (self.root / "dist").mkdir()
+        self.assertIsNone(self.seen())
+        for name in ("a.qmd", "_quarto.yml", "_metadata.yml"):
+            (self.root / "deck" / name).write_text("x")
+            self.assertEqual(self.seen(), [], name)
+        (self.root / "new").mkdir()
+        self.assertEqual(self.seen(), [])
+
+    def test_moves_are_followed_and_a_replaced_file_is_not_one(self):
+        source = self.root / "deck/a.qmd"
+        source.write_text("x")
+        self.seen()
+        os.rename(self.root / "deck", self.root / "renamed")
+        moves = self.seen()
+        self.assertEqual(watch.moved(str(source), moves), str(self.root / "renamed/a.qmd"))
+        self.assertEqual(watch.moved(str(self.root / "deckled.qmd"), moves), str(self.root / "deckled.qmd"))
+        # The watch of a renamed folder goes by its new name.
+        self.watcher.watch([self.root, self.root / "renamed"])
+        os.rename(self.root / "renamed/a.qmd", self.root / "renamed/b.qmd")
+        self.assertEqual(self.seen(), [(str(self.root / "renamed/a.qmd"), str(self.root / "renamed/b.qmd"))])
+        (self.root / "renamed/.b.tmp").write_text("y")
+        os.replace(self.root / "renamed/.b.tmp", self.root / "renamed/b.qmd")
+        self.assertEqual(self.seen(), [])
+
+    def test_the_backend_says_what_became_of_each_presentation(self):
+        events = []
+        (self.root / "deck/a.qmd").write_text("---\nformat: revealjs\n---\n\n## A\n")
+        (self.root / "deck/b.qmd").write_text("---\nformat: revealjs\n---\n\n## B\n")
+        workbench = backend.Workbench()
+        with mock.patch.object(backend, "emit", lambda kind, **values: events.append((kind, values))), \
+                mock.patch.object(backend, "STATE", self.root / "state"):
+            workbench.command_open(str(self.root))
+            a, b = (str(self.root / f"deck/{name}.qmd") for name in "ab")
+            events.clear()
+            workbench.rescan([])
+            self.assertEqual(events, [])
+            # Moved without a rename being seen: told by its text.
+            text = Path(a).read_text()
+            c = str(self.root / "c.qmd")
+            Path(c).write_text(text)
+            os.unlink(a)
+            os.unlink(b)
+            workbench.rescan([])
+            listed = dict(events)["presentations"]
+            self.assertEqual((listed["renamed"], listed["removed"]), ({a: c}, [b]))
+            # Typing whose file is gone is kept whole, and written back where asked.
+            workbench.current = c
+            os.unlink(c)
+            workbench.command_orphan(c, 4, "## A\n", "## Changed\n", token=1)
+            copy = Path(dict(events)["orphaned"]["recovery"])
+            self.assertEqual(copy.read_text(), text.replace("## A", "## Changed"))
+            workbench.command_restore(c, 4, "## A\n", "## Changed\n", token=1)
+            self.assertEqual(Path(c).read_text(), text.replace("## A", "## Changed"))
+            with self.assertRaisesRegex(qmd.EditError, "there again"):
+                workbench.command_restore(c, 4, "## Changed\n", "## Other\n")
+
+    def test_a_renamed_file_keeps_its_undo_steps(self):
+        old, new = self.root / "a.qmd", self.root / "b.qmd"
+        old.write_text("one\n")
+        history = project.History()
+        history.apply({str(old): ("one\n", "two\n")}, "typing")
+        os.rename(old, new)
+        history.rename(str(old), str(new))
+        history.step()
+        self.assertEqual(new.read_text(), "one\n")
+
+    def test_fragments_and_documentation_are_no_presentations(self):
+        (self.root / "_quarto.yml").write_text("format: revealjs\n")
+        files = {"a.qmd": "## A\n\n{{< include _x.qmd >}}\n\n```\n{{{< include b.qmd >}}}\n```\n",
+                 "_x.qmd": "{{< include part.qmd >}}\n", "part.qmd": "## P\n", "b.qmd": "## B\n",
+                 "README.qmd": "## R\n", "docs/notes.qmd": "## N\n",
+                 "docs/talk.qmd": "---\nformat: revealjs\n---\n"}
+        for name, text in files.items():
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text(text)
+        found = project.presentations(project.documents(self.root))
+        self.assertEqual([path.relative_to(self.root).as_posix() for path in found],
+                         ["a.qmd", "b.qmd", "docs/talk.qmd"])
 
 
 class Alignment(unittest.TestCase):

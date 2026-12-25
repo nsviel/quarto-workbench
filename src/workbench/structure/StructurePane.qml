@@ -45,6 +45,8 @@ Item {
     // What the tree showed last, and how far each presentation was scrolled in it.
     property string shownDoc: ""
     property var scrolls: ({})
+    // New path -> old, of the presentations renamed since the rows were built.
+    property var moves: ({})
     // The selection when the pane was last hidden: unchanged, its scroll is left as it is.
     property string seen: ""
 
@@ -124,6 +126,20 @@ Item {
             showRow(view.head);
     }
 
+    function renamed(map) {
+        const next = Object.assign({}, moves);
+        for (const old in map) {
+            next[map[old]] = next[old] ?? old;
+            if (scrolls[old] !== undefined)
+                scrolls[map[old]] = scrolls[old];
+            if (shownDoc === old)
+                shownDoc = map[old];
+            if (renaming?.doc === old)
+                renaming = null;
+        }
+        moves = next;
+    }
+
     function rebuild() {
         const course = backend.course;
         const trees = backend.trees;
@@ -131,12 +147,24 @@ Item {
             const before = {};
             for (const view of views())
                 before[view.headRow?.doc] = view.position();
+            // The column at the left edge stays there, whatever comes or goes before it.
+            const left = columns.length ? Math.min(columns.length - 1, Math.floor(board.contentX / columnWidth)) : -1;
+            const anchor = left < 0 ? "" : rows[columns[left].head]?.doc ?? "";
+            const offset = board.contentX - Math.max(0, left) * columnWidth;
             const contentX = board.contentX;
             rows = Logic.overview(course, app.presentations, trees, app.expanded);
             branches = Logic.branches(course, app.presentations, trees);
-            for (const view of views())
-                view.restore(before[view.headRow?.doc] ?? 0);
-            board.contentX = Math.max(0, Math.min(contentX, board.contentWidth - board.width));
+            for (const view of views()) {
+                const path = view.headRow?.doc;
+                view.restore(before[moves[path] ?? path] ?? 0);
+            }
+            const now = columns.findIndex(column => {
+                const path = rows[column.head].doc;
+                return (moves[path] ?? path) === anchor;
+            });
+            board.contentX = Math.max(0, Math.min(now < 0 ? contentX : now * columnWidth + offset,
+                board.contentWidth - board.width));
+            moves = {};
             return;
         }
         scrolls[shownDoc] = single.position();
@@ -399,7 +427,8 @@ Item {
         anchors.topMargin: header.height
         visible: !root.columnar
         pane: root
-        count: root.rows.length
+        // Empty in Overview: hidden, its name field would still take the keyboard from the column's.
+        count: root.columnar ? 0 : root.rows.length
         thumbWidth: root.thumbWidth
     }
 

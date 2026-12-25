@@ -629,6 +629,29 @@ ShellRoot {
             mouse.mouseClick(window.contentItem, at.x, at.y, right ? Qt.RightButton : Qt.LeftButton);
         }
 
+        // A double click in Overview, on the title or on the thumbnail of a row.
+        function doubleRow(document: string, title: string, onName: bool): void {
+            const tree = named(window.contentItem, "overview");
+            const at = rowPoint(document, title, 0.5);
+            const column = tree.mapToItem(window.contentItem, 0, 0);
+            const point = onName ? at.x - 60 : at.x + 40;
+            mouse.mouseDoubleClickSequence(window.contentItem, point, at.y);
+        }
+
+        // One click on the title of a row in Overview.
+        function clickRowName(document: string, title: string): void {
+            const at = rowPoint(document, title, 0.5);
+            mouse.mouseClick(window.contentItem, at.x - 60, at.y);
+        }
+
+        // What the editor shows of a file that is gone, and which pane is up.
+        function workState(): string {
+            const editor = pane("EditorPane");
+            return JSON.stringify({gone: editor.gone ? editor.gone.recovery : null, overview: window.overview,
+                renaming: named(window.contentItem, "overview").renaming !== null,
+                focused: keyboardIn("EditorPane")});
+        }
+
         // A drag by the pointer itself, held by the column it starts in.
         function pointerDrag(document: string, title: string, to: string, target: string, ratio: real): void {
             const from = rowPoint(document, title, 0.5);

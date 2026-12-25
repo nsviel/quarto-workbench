@@ -326,6 +326,12 @@ Item {
             return root.pane.renamable(row) && x >= left && x <= left + metrics.advanceWidth(row.title);
         }
 
+        Timer {
+            id: rename
+            interval: Qt.styleHints.mouseDoubleClickInterval
+            onTriggered: root.pane.editName()
+        }
+
         FontMetrics {
             id: metrics
             font.family: Shared.Config.fontFamily
@@ -380,7 +386,9 @@ Item {
                 root.pane.drop(mouse.modifiers & Qt.ControlModifier);
             else if (deferred && pressedRow) {
                 root.app.select(pressedRow, "single", root.pane.rows);
-                if (onName)
+                if (onName && root.pane.columnar)
+                    rename.restart();       // unless this click is the first of two
+                else if (onName)
                     root.pane.editName();
             }
             pressedRow = null;
@@ -390,8 +398,13 @@ Item {
         onWheel: wheel => root.wheel(wheel)
         onDoubleClicked: mouse => {
             const row = rowAt(mouse.y);
-            if (mouse.button !== Qt.LeftButton || !row || onFold(row, mouse.x) || overName(row, mouse.x))
+            // In the tree a double click on a name is left to the renaming its first click began; in
+            // Overview it opens the slide, and that renaming is called off.
+            if (mouse.button !== Qt.LeftButton || !row || onFold(row, mouse.x)
+                    || !root.pane.columnar && overName(row, mouse.x))
                 return;
+            rename.stop();
+            deferred = false;
             // A slide is opened by its arrow: a double click on it goes to its source, as on any slide.
             if (row.expandable && row.kind !== "slide")
                 root.app.toggle(row);
