@@ -4840,7 +4840,10 @@ def scale_scenario(session):
     print(f"scale: timeline, 20 jumps and 5 scales in {elapsed:.1f} s, longest interface gap "
           f"{float(session.call('longestGap')):.0f} ms, {cells} cells alive of 800", flush=True)
     assert cells < 200, ("cells out of sight were made", cells)
-    session.call("set", "timelineTime", "true")
+    for timed_axis in (False, True):
+        session.call("set", "timelineTime", str(timed_axis).lower())
+        pool = json.loads(session.call("timelinePoolReuse"))
+        assert 0 < pool["before"] < pool["after"] and pool["retained"] == pool["before"], pool
     session.call("scrollBoard", 0, 0.6)
     timed = json.loads(session.call("timelineState"))
     assert timed["timed"] and timed["scrollX"] > 0 and timed["tracks"][0]["total"] == 24000, timed

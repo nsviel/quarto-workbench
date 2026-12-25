@@ -103,7 +103,7 @@ FloatingWindow {
     property var pendingSelect: null
     property var pendingSource: null
     property var closing: false
-    onDisplayedChanged: if (overview) Qt.callLater(rebuildStructure)
+    onDisplayedChanged: if (overview) Qt.callLater(board.rebuild)
     onOverviewChanged: {
         // A structure going out of sight hands the keyboard to the one taking its place: no key
         // acts from a tree that is not seen. Looked at once the change is done, the editor having
@@ -550,7 +550,9 @@ FloatingWindow {
         primary = main;
         lead = main;
         followed = slideOf(main)?.hash ?? "";
-        rebuildStructure();
+        // Selection is painted by the views. Only a document switch changes the tree rows.
+        if (changedDocument)
+            tree.rebuild();
         if (showSource !== false)
             // The caret goes to the part asked for, after the line that opens it.
             showSelection(currentPart < 0 ? undefined

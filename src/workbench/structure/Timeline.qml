@@ -58,31 +58,47 @@ Item {
         return [left, unresolved, plan.issues.length ? "⚠" : ""].filter(Boolean).join(" · ");
     }
 
-    readonly property var plans: tracks.map(track => Logic.timePlan(pane.backend.trees[track.doc]?.tree,
-        resizeDraft?.doc === track.doc ? resizeDraft : null))
-    // Coordinates here are source places in Slides and minutes in Time. Span lookup and visible
-    // ranges share the same boundaries, including the zero-time marks for hidden or unplanned rows.
-    readonly property var axes: tracks.map((track, number) => {
-        const plan = plans[number];
+    readonly property var plans: {
+        const trees = pane.backend.trees;
+        return tracks.map(track => Logic.timePlan(trees[track.doc]?.tree));
+    }
+    readonly property int draftTrack: resizeDraft ? tracks.findIndex(track => track.doc === resizeDraft.doc) : -1
+    readonly property var draftPlan: draftTrack < 0 ? null
+        : Logic.timePlan(pane.backend.trees[tracks[draftTrack].doc]?.tree, resizeDraft)
+
+    function planOf(number) {
+        return number === draftTrack ? draftPlan : plans[number];
+    }
+
+    // Timed positions are independent of zoom, the viewport and which axis is selected.
+    function timeAxis(track, plan, rows) {
         const edges = [0];
         const drawn = [];
-        const starts = [];
         let seconds = 0;
         for (let i = 0; i < track.cells.length; ++i) {
-            const row = pane.rows[track.cells[i]];
-            const duration = plan?.slides[row?.slide?.id]?.seconds ?? 0;
-            const from = timed ? seconds / 60 : i;
-            starts.push(seconds);
-            seconds += duration;
-            const to = timed ? seconds / 60 : i + 1;
+            const from = seconds / 60;
+            seconds += plan.slides[rows[track.cells[i]]?.slide?.id]?.seconds ?? 0;
+            const to = seconds / 60;
             edges.push(to);
-            const previous = drawn[drawn.length - 1];
-            if (from !== to || previous?.from !== from)
+            if (from !== to || drawn[drawn.length - 1]?.from !== from)
                 drawn.push({spot: i, from, to});
         }
-        return {edges, drawn, starts};
-    })
-    readonly property real longest: axes.reduce((most, axis) => Math.max(most, axis.edges[axis.edges.length - 1]), 0)
+        return {edges, drawn};
+    }
+
+    readonly property var timeAxes: {
+        const rows = pane.rows;
+        return tracks.map((track, number) => timeAxis(track, plans[number], rows));
+    }
+    readonly property var draftAxis: draftTrack < 0 ? null
+        : timeAxis(tracks[draftTrack], draftPlan, pane.rows)
+
+    function axisOf(number) {
+        return number === draftTrack ? draftAxis : timeAxes[number];
+    }
+
+    readonly property real longest: tracks.reduce((most, track, number) =>
+        Math.max(most, timed ? edge(number, track.cells.length) : track.cells.length), 0)
 
     readonly property real laneWidth: Math.max(1, width - headerWidth)
     readonly property real bodyHeight: Math.max(1, height - rulerHeight - (contentWidth > laneWidth ? along.height : 0))
@@ -141,8 +157,17 @@ Item {
         });
     }
 
+    // Changing a Repeater's integer model replaces every delegate. Adjust the tail of a model
+    // instead so a change of viewport capacity keeps the items in the overlapping slots.
+    function resizePool(pool, size) {
+        if (pool.count > size)
+            pool.remove(size, pool.count - size);
+        while (pool.count < size)
+            pool.append({});
+    }
+
     function edge(number, spot) {
-        return axes[number]?.edges[spot] ?? 0;
+        return timed ? axisOf(number)?.edges[spot] ?? 0 : spot;
     }
 
     // First visible candidate. A predecessor may cross the left edge.
@@ -159,8 +184,13 @@ Item {
         return low;
     }
 
-    function windowOf(number) {
-        const items = axes[number]?.drawn ?? [];
+    function windowOf(number, axis) {
+        if (!timed) {
+            const first = Math.max(0, Math.floor(scrollX / unit) - 1);
+            const end = Math.min(tracks[number].cells.length, first + Math.ceil(laneWidth / unit) + 3);
+            return {first, count: Math.max(0, end - first)};
+        }
+        const items = axis?.drawn ?? [];
         const first = Math.max(0, lowerBound(items, scrollX / unit) - 2);
         const end = Math.min(items.length, lowerBound(items, (scrollX + laneWidth) / unit) + 2);
         return {first, count: end - first};
@@ -171,8 +201,8 @@ Item {
         if (!row?.slide)
             return null;
         const number = trackOf(index);
-        const timing = plans[number]?.slides[row?.slide?.id];
-        return timing ? Object.assign({start: axes[number].starts[row.number - 1]}, timing) : null;
+        const timing = planOf(number)?.slides[row.slide.id];
+        return timing ? Object.assign({start: (axisOf(number)?.edges[row.number - 1] ?? 0) * 60}, timing) : null;
     }
 
     function timeText(info) {
@@ -265,7 +295,7 @@ Item {
         }
         if (!timed)
             return track.cells[Math.floor(along / unit)] ?? -1;
-        const items = axes[number].drawn;
+        const items = axisOf(number).drawn;
         const first = lowerBound(items, along / unit);
         let positive = -1;
         for (let i = Math.max(0, first - 2); i < Math.min(items.length, first + 1); ++i) {
@@ -315,10 +345,15 @@ Item {
         tracks.forEach((track, number) => {
             if (!inView(number))
                 return;
-            const range = windowOf(number);
-            for (const span of axes[number].drawn.slice(range.first, range.first + range.count))
-                if ((span.to - span.from) * unit >= pictureUnit)
-                    result.push(track.cells[span.spot]);
+            if (!timed && unit < pictureUnit)
+                return;
+            const axis = timed ? axisOf(number) : null;
+            const range = windowOf(number, axis);
+            for (let i = range.first; i < range.first + range.count; ++i) {
+                const span = axis?.drawn[i];
+                if (!span || (span.to - span.from) * unit >= pictureUnit)
+                    result.push(track.cells[span?.spot ?? i]);
+            }
         });
         return result;
     }
@@ -332,7 +367,7 @@ Item {
         const from = placeOf(index)?.from ?? 0;
         if (!timed)
             return other.cells[Math.min(from, other.cells.length - 1)] ?? -1;
-        const items = axes[number].drawn;
+        const items = axisOf(number).drawn;
         const at = lowerBound(items, from);
         const span = items[at]?.from === from ? items[at] : items[Math.max(0, at - 1)];
         return other.cells[span.spot] ?? -1;
@@ -477,8 +512,10 @@ Item {
 
         Repeater {
             id: trackItems
-            // A count, so that the tracks outlive a rebuild of the rows.
-            model: root.tracks.length
+            readonly property int trackCount: root.tracks.length
+            onTrackCountChanged: root.resizePool(trackPool, trackCount)
+            Component.onCompleted: root.resizePool(trackPool, trackCount)
+            model: ListModel { id: trackPool }
             delegate: Item {
                 id: track
                 objectName: "track"
@@ -495,9 +532,15 @@ Item {
                 height: place.height
 
                 // The slides that exist: those in sight, each keeping its cell while it stays there.
-                readonly property var range: near ? root.windowOf(index) : ({first: 0, count: 0})
-                readonly property var plan: root.plans[index]
-                readonly property var axis: root.axes[index]
+                readonly property var plan: root.planOf(index)
+                readonly property var axis: root.timed ? root.axisOf(index) : null
+                readonly property var range: near && root.tracks[index]
+                    ? root.windowOf(index, axis) : ({first: 0, count: 0})
+                // Time intervals vary. Round the pool up so a one-cell change at a viewport
+                // edge usually reuses the delegates for all slides that stayed on screen.
+                readonly property int cellCount: root.timed
+                    ? Math.min(axis?.drawn.length ?? 0, Math.ceil(range.count / 8) * 8)
+                    : near ? Math.min(entry.cells.length, Math.ceil(root.laneWidth / root.unit) + 3) : 0
 
                 function itemOf(index) {
                     for (const items of [blocks, cells]) {
@@ -638,26 +681,31 @@ Item {
 
                         Repeater {
                             id: cells
-                            model: track.range.count
+                            readonly property int capacity: track.cellCount
+                            onCapacityChanged: root.resizePool(cellPool, capacity)
+                            Component.onCompleted: root.resizePool(cellPool, capacity)
+                            model: ListModel { id: cellPool }
                             delegate: SlideCell {
                                 id: cell
                                 required property int index
-                                // The slot shows the place in sight that is `index` modulo the count.
+                                readonly property int capacity: Math.max(1, track.cellCount)
                                 readonly property int slot: track.range.first
-                                    + ((index - track.range.first) % track.range.count + track.range.count)
-                                        % track.range.count
-                                readonly property var span: track.axis?.drawn[slot]
-                                readonly property real length: ((span?.to ?? 0) - (span?.from ?? 0)) * root.unit
+                                    + ((index - track.range.first) % capacity + capacity) % capacity
+                                readonly property bool inRange: slot < track.range.first + track.range.count
+                                readonly property var span: root.timed && inRange ? track.axis?.drawn[slot] : null
+                                readonly property real from: root.timed ? span?.from ?? 0 : slot
+                                readonly property real length: root.timed
+                                    ? ((span?.to ?? 0) - from) * root.unit : root.unit
                                 objectName: "timelineCell"
                                 pane: root.pane
-                                at: track.entry.cells[span?.spot ?? -1] ?? -1
+                                at: inRange ? track.entry.cells[span?.spot ?? slot] ?? -1 : -1
                                 visible: !!row
                                 pictured: length >= root.pictureUnit
                                 onScreen: track.near
                                 ground: pictured ? Shared.Config.surfaceRaised
                                     : row?.within !== "" ? Qt.alpha(root.tint(row), 0.4)
                                     : Shared.Config.surfaceControl
-                                x: (span?.from ?? 0) * root.unit
+                                x: (inRange ? from : 0) * root.unit
                                 y: track.place.slideY + (root.timed && !length ? track.place.slideHeight - height : 0)
                                 z: root.timed && !length ? 1 : 0
                                 width: root.timed ? (length || 3) : Math.max(1, length - (length >= 8 ? 2 : 1))
@@ -884,7 +932,8 @@ Item {
             if (!root.resizeDraft && Math.abs(delta) < 3)
                 return;
             const seconds = Math.max(1, Math.round(initialSeconds + delta * 60 / pixelsPerMinute));
-            root.resizeDraft = {doc: path, id: slideId, seconds};
+            if (seconds !== (root.resizeDraft?.seconds ?? initialSeconds))
+                root.resizeDraft = {doc: path, id: slideId, seconds};
         }
         onReleased: {
             const draft = root.resizeDraft;
@@ -915,7 +964,7 @@ Item {
                 if (!row)
                     return "";
                 if (row.column) {
-                    const plan = root.plans[root.trackOf(root.pane.hoverIndex)];
+                    const plan = root.planOf(root.trackOf(root.pane.hoverIndex));
                     return [root.app.documentPath(row.doc), root.planText(plan), root.budgetText(plan),
                         ...(plan?.issues ?? [])].filter(Boolean).join("\n");
                 }

@@ -289,6 +289,27 @@ ShellRoot {
                 draft: line.resizeDraft?.seconds ?? null, dragging: board.dragging,
                 tracks: tracks.sort((a, b) => a.y - b.y), marks: marks.sort((a, b) => a[1] - b[1])});
         }
+        function timelinePoolReuse(): string {
+            const line = named(window.contentItem, "timeline");
+            const track = named(line, "track");
+            const pool = () => {
+                const cells = [];
+                const visit = item => {
+                    if (item.objectName === "timelineCell")
+                        cells.push(item);
+                    item.children.forEach(visit);
+                };
+                visit(track);
+                return cells;
+            };
+            line.restore({x: 0, y: 0});
+            line.zoomTo(160);
+            const before = pool();
+            line.zoomTo(60);
+            const after = pool();
+            return JSON.stringify({before: before.length, after: after.length,
+                retained: before.filter(item => after.includes(item)).length});
+        }
         function resizeSlideHold(dx: real): void {
             const handle = named(window.contentItem, "durationHandle");
             const at = handle.mapToItem(window.contentItem, handle.width / 2, handle.height / 2);

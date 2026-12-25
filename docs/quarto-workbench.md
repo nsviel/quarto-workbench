@@ -1265,6 +1265,99 @@ Profiles and selections add up: `--profile full --project <folder>`, and the
 project then counts as one more scenario in the total. The folder given is only
 read.
 
+### Timeline responsiveness (O.11.P)
+
+The native offscreen window used Qt Quick's software renderer on a Ryzen 9
+9950X. The driver scheduled input at 16 ms intervals for 17 seconds per pass.
+It scrolled horizontally, changed zoom, selected slides with the preview open,
+toggled axes, updated duration drafts, filtered presentations, moved the preview
+splitter and paused for two seconds. O.10 (`dc41742`) ran the operations it
+supports. The same 800-slide project and a temporary copy of Big Data were used
+on each revision. Cold passes began with an empty thumbnail directory. Warm
+passes retained captured thumbnails and could still request uncached slides.
+The functional `time` scenario separately drives the resize handle and verifies
+the transactional commit, undo and redo.
+
+Measurements below are p95 / p99 / maximum in milliseconds. GUI gaps are
+intervals between timer deliveries. Frame intervals come from Qt's
+`frameSwapped` during continuous scroll and zoom phases. Qt Quick can stop
+rendering when there's no change to draw. Including such intervals as frame
+costs would treat the deliberate idle periods as freezes. Big Data's original
+metadata produces zero-time marks in Time mode, including long periods without
+a changed frame.
+
+| Course | Revision | Axis | GUI gap cold | GUI gap warm | Scroll/zoom frames cold | Scroll/zoom frames warm |
+|---|---|---|---|---|---|---|
+| 800 slides | O.10 | Slides | 23 / 44 / 50 | 25 / 38 / 44 | 28 / 41 / 62 | 33 / 51 / 60 |
+| 800 slides | O.11 | Slides | 30 / 40 / 50 | 30 / 41 / 49 | 32 / 50 / 62 | 24 / 26 / 32 |
+| 800 slides | O.11 | Time | 26 / 39 / 51 | 29 / 41 / 48 | 23 / 25 / 29 | 26 / 30 / 41 |
+| 800 slides | Corrected | Slides | 19 / 28 / 36 | 20 / 29 / 37 | 21 / 24 / 26 | 20 / 25 / 26 |
+| 800 slides | Corrected | Time | 22 / 31 / 39 | 23 / 30 / 35 | 23 / 25 / 30 | 23 / 25 / 27 |
+| Big Data | O.10 | Slides | 20 / 27 / 32 | 20 / 28 / 33 | 22 / 27 / 44 | 19 / 24 / 36 |
+| Big Data | O.11 | Slides | 25 / 31 / 37 | 24 / 31 / 39 | 25 / 33 / 57 | 23 / 27 / 31 |
+| Big Data | O.11 | Time | 19 / 26 / 32 | 19 / 26 / 32 | 22 / 94 / 171 | 22 / 23 / 24 |
+| Big Data | Corrected | Slides | 18 / 21 / 26 | 18 / 21 / 27 | 22 / 25 / 27 | 19 / 24 / 26 |
+| Big Data | Corrected | Time | 17 / 19 / 31 | 17 / 19 / 29 | 23 / 42 / 171 | 21 / 23 / 26 |
+
+A second Big Data copy received 90-minute presentation targets solely for the
+benchmark. Two cycles over 33 seconds exercised populated Time tracks.
+
+| Revision | GUI gap cold | GUI gap warm | Scroll/zoom frames cold | Scroll/zoom frames warm |
+|---|---|---|---|---|
+| O.11 | 25 / 34 / 52 | 25 / 34 / 49 | 24 / 27 / 30 | 23 / 27 / 29 |
+| Corrected | 20 / 26 / 32 | 20 / 26 / 31 | 23 / 25 / 33 | 21 / 25 / 33 |
+
+In the instrumented 800-slide pass, selections on O.11 rebuilt both structures
+and invalidated the Timeline's timing bindings. The 25 selection callbacks
+took 708 ms in aggregate (37 ms maximum). After the correction, 31 callbacks
+took 208 ms (10 ms maximum). The largest O.11 gap in the 800-slide runs was
+51 ms just after a deferred filter update. A 50 ms gap during Slides selection
+followed an input callback that itself took 43 ms. After the correction the
+largest gap was 39 ms, also following a filter update. Corrected idle gaps
+were at most 21 ms on the 800-slide project.
+
+| Instrumented 800-slide pass | O.11 | Corrected |
+|---|---:|---:|
+| Structure rebuilds, total GUI time | 82 / 1,027 ms | 18 / 330 ms |
+| Timeline row grouping, total GUI time | 41 / 203 ms | 18 / 66 ms |
+| Duration allocations, total GUI time | 197 / 64 ms | 81 / 23 ms |
+| Cumulative geometry | 98 binding invalidations | 81 track calculations / 7 ms |
+| Slide delegates created / destroyed | 16,078 / 16,145 | 1,566 / 1,581 |
+| Track delegates created / destroyed | 72 / 72 | 9 / 9 |
+| Adaptive layout invalidations | 164 | 142 |
+| Messages sent / received | 189 / 160 | 215 / 164 |
+| Maximum send / receive callback time | 1 / 2 ms | 1 / 2 ms |
+| Thumbnail loading-to-ready maximum | 20 ms | 14 ms |
+| Thumbnail capture p95 / maximum, backend worker | 120 / 221 ms | 118 / 213 ms |
+
+In the instrumented Time pass with continuous duration drafts, allocation
+went from 502 calls in 204 ms to 143 in 90 ms. Cumulative geometry went from
+156 whole-Timeline calculations in 80 ms to 143 per-track calculations in
+22 ms. The two longest O.11 Time gaps in this pass followed 49 and 45 ms
+selection callbacks. The corrected Time pass peaked at 46 ms during an axis
+switch and sampled at most 120 live slide delegates.
+
+The counter passes used the same interaction schedule as the timing passes. Counts
+can vary with how many ticks the window can service. Identical consecutive
+thumbnail-priority requests occurred (10 before, 39 after). Sending and receiving
+them stayed within the callback times above. Preview message handling was below
+the one-millisecond clock resolution. Rendering could take about 1.4 seconds
+and individual Chromium captures exceeded 200 ms on the worker. Neither
+coincided with a GUI gap of a comparable size. Qt's software renderer exercised
+image decoding and drawing. The image readiness timings include decode queue
+time. GPU texture upload and physical display presentation timing require a
+graphical run.
+
+Across the four corrected 800-slide passes, the sampled delegate maximum was
+110, GUI process CPU was 29–41% of one core, and end-of-pass GUI PSS was
+174–214 MiB. On the original Big Data copy corrected passes used 16–37% of one
+core and 156–191 MiB of GUI PSS. PSS is an end-of-pass sample. Chromium is a
+separate process family and used 364–647 MiB on the corrected Big Data runs.
+The 800-slide scroll/zoom p95 of 20–23 ms exceeds the 16.7 ms target. Its p99
+of 24–25 ms meets the 33.3 ms target in these passes. The full profile’s rapid jump and zoom sequence recorded a 59 ms gap. The
+software runs did not reproduce the reported multi-hundred-millisecond GUI
+freezes.
+
 ### What a change needs
 
 While working, the most targeted row; before closing, everything in the second
