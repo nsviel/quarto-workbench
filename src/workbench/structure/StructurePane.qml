@@ -25,7 +25,9 @@ Item {
     // Presentation -> the shape of its slides, learnt from their pictures.
     property var ratios: ({})
     readonly property int indent: 18
-    readonly property color guide: Shared.Config.border
+    // The Structure views, in Editor and Overview: their own ground, on which the lines need more.
+    readonly property bool structural: !planning && !sheeted
+    readonly property color guide: structural ? Shared.Config.splitter : Shared.Config.border
 
     // Drag state: the rows being moved and where they would land.
     property var dragIds: []
@@ -115,8 +117,9 @@ Item {
 
     Rectangle {
         z: -1
+        objectName: "structureGround"
         anchors.fill: parent
-        color: Shared.Config.surfacePanel
+        color: root.structural ? Shared.Config.surfaceStructure : Shared.Config.surfacePanel
     }
 
     // --- Views ----------------------------------------------------------------------------------

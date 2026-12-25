@@ -193,7 +193,7 @@ Item {
                     y: area.top ? 1 : 0
                     width: line.width - x - 4
                     height: line.height - y - (area.bottom ? 1 : 0)
-                    color: Shared.Config.surfaceRaised
+                    color: Shared.Config.rowAlternate
                     topLeftRadius: area.top ? round : 0
                     topRightRadius: area.top ? round : 0
                     bottomLeftRadius: area.bottom ? round : 0
@@ -213,7 +213,8 @@ Item {
                 color: line.selected ? Shared.Config.accentSurface
                     : line.target && root.pane.dropWhere === "inside" ? Shared.Config.buttonHover
                     : line.covered || line.holding ? Shared.Config.surfaceHover
-                    : root.pane.hoverIndex === line.at ? Shared.Config.surfaceHover : "transparent"
+                    : root.pane.hoverIndex === line.at
+                        ? (rounded ? Shared.Config.surfaceControl : Shared.Config.surfaceHover) : "transparent"
                 opacity: line.card ? 0.55 : 1
             }
 
@@ -317,9 +318,10 @@ Item {
                 font.italic: line.card && !line.row.node.description
             }
 
-            // The line joining a title to its thumbnail.
+            // The line joining a title to its thumbnail; an open block does without.
             Rectangle {
-                visible: line.illustrated
+                objectName: "rowJoin"
+                visible: line.illustrated && (root.pane.planning || !line.row?.areas)
                 anchors.left: name.text !== "" ? name.right : number.right
                 anchors.leftMargin: 8
                 anchors.right: total.visible ? total.left : preview.left

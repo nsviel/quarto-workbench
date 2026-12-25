@@ -298,6 +298,9 @@ ShellRoot {
                         below: !number.visible || item.height < 40 || number.y >= label.y + (label.height + label.contentHeight) / 2 - 1
                             && number.y + number.height <= item.height,
                         area: area ? [area.topLeftRadius, area.bottomLeftRadius] : null,
+                        joined: named(item, "rowJoin").visible,
+                        grounds: [String(named(board, "structureGround")?.color
+                            ?? named(board.pane, "structureGround").color), area ? String(area.color) : ""],
                         radius: highlight.radius, inset: highlight.x > 0 && highlight.width < item.width,
                         bold: label.font.bold});
                 }

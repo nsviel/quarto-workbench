@@ -82,6 +82,8 @@ Singleton {
     // From the window up: panels, then the areas one writes in, then their headers.
     readonly property color surfacePanel: layered ? "#121212" : surface
     readonly property color surfaceWork: layered ? "#161616" : surface
+    // Under a tree of the structure, lighter than the areas of its open blocks, recessed in it.
+    readonly property color surfaceStructure: layered ? "#202020" : surface
     readonly property color surfaceHeader: surfaceRaised
     // A separator that can be dragged.
     readonly property color splitter: layered ? "#3a3a3a" : border
