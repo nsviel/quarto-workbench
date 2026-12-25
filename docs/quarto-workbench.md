@@ -177,7 +177,7 @@ fold, `Enter` or a double click opens the file externally. While the mouse is
 over Resources, these keys act on the pane and `Delete` moves the selection to the
 trash; on leaving, the keyboard goes back to whatever had it.
 
-The preview (`src/files/FileViewer.qml`) keeps the ratio and shows dimensions,
+The preview (`src/files/ui/FileViewer.qml`) keeps the ratio and shows dimensions,
 format and size. It displays images (animated GIF and WebP, SVG), the first page
 of a PDF and the first 200 lines of a text file of 256 KiB at most; videos,
 sounds and other files only have their icon. Under an image, a checkerboard of
@@ -339,7 +339,7 @@ room for the square by widening the preceding character; at the start of a line,
 the square sits in the inner margin of the editor. The text, the file and the
 history are not changed.
 
-A click opens the shared picker of the shell (`src/ui/ColorPicker.qml`):
+A click opens the shared picker of the shell (`src/ui/controls/ColorPicker.qml`):
 saturation and lightness square, hue, transparency, value to type and eyedropper
 (`hyprpicker`, which keeps the transparency). **Apply** (`Enter`) replaces only
 the value, in its original notation, or in the one typed in the field, as one undo
@@ -553,6 +553,10 @@ attached). A proposal is applied after review (**Review changes**), through the
 same guarded write as typing. A non-contiguous selection, or a source of more
 than about 15 KB, gives an answer without a proposal.
 
+Without a login, the assistant offers to sign in: in the browser, or in a
+terminal tab of the dock (**Continue in Terminal**, a device code for Codex) that
+runs the provider's own command. The login is checked once that command ends.
+
 ## Installation
 
 ```sh
@@ -605,9 +609,12 @@ that a single long file operation runs at a time on the account. To be renamed
 when the bar no longer needs protecting. Their persistent journal is specific to
 Workbench: the bar no longer takes over the display of an operation started here.
 
-A few inherited names remain identical for interoperability with Files and Nemo:
-`.dotfiles-partial-*` markers of copies in progress, Proton Drive clipboard type,
-archive mounting by `dotfiles-archive` if present.
+Interoperability contracts, besides that lock:
+
+- copied and cut files use `x-special/gnome-copied-files`, the clipboard type of
+  Nemo and Nautilus; `text/uri-list` is also accepted;
+- `.dotfiles-partial-*` and `.dotfiles-moving-*` name a copy being built and a
+  moved source being checked, the same names as in the Files panel of the bar.
 
 ### Data of the former Workbench
 
@@ -764,7 +771,7 @@ tests/install.sh
 
 `--plugins` receives the import path that `./install` produces
 (`<build>/terminal-resources:<build>/qml`). Without it, the colour, folding and
-terminal scenarios do not run: that is not a qualification.
+sign-in scenarios do not run: that is not a qualification.
 
 ### Interface profiles
 
@@ -783,11 +790,12 @@ once what it changed is laid out, so the next one may click on it.
 |---|---|---|
 | Smoke | `--profile smoke` | Startup, first render, save, undo |
 | Targeted | `--only columns,quiz` (names: `--list`) | The scenarios named; each is self-contained |
-| Full | nothing | Every scenario |
+| Full | nothing | Every scenario but `smoke`, whose assertions `main` opens with |
 | Real project | `--project <folder>` | A copy without render caches: every presentation renders, both modes, narrow window, restart, files unchanged |
 
-Profiles and selections add up: `--profile full --project <folder>`. The folder
-given is only read.
+Profiles and selections add up: `--profile full --project <folder>`, and the
+project then counts as one more scenario in the total. The folder given is only
+read.
 
 ### What a change needs
 
@@ -799,7 +807,7 @@ column for each kind of file touched.
 | `src/workbench/backend/*.py` | `test_workbench.py`, `--only` | `test_workbench.py`, full |
 | rest of `src/workbench/` (QML, JS, snippets) | `--only` | full |
 | `src/ui/`, `src/platform/` | `--only` | full; `tests/files`; `test_workbench.py` |
-| `src/assistant/` | `test_ai_*` | `test_ai_*`, `test_context.mjs`, `--only main` |
+| `src/assistant/` | `test_ai_*` | `test_ai_*`, `test_context.mjs`, `--only main,signin` |
 | `src/files/` | `tests/files` | `tests/files`, `--only picker,resources` |
 | `src/terminal/` | `--only main` | full; `tests/install.sh` |
 | `plugins/`, `install`, `bin/`, `share/` | `tests/install.sh` | `tests/install.sh`, full with the new build |

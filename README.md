@@ -71,15 +71,16 @@ Workbench is built around a QML interface, a Python backend and native plugins.
 ```text
 install, bin/, share/              Installation and launch
 shell.qml                          Quickshell entry point
-src/workbench/                     The window, its panes and the dock
-src/workbench/editor/              QMD editor: highlighting, folding, snippets, colours
-src/workbench/structure/           Structure tree, Overview columns and project list
-src/workbench/backend/             Python backend and its QML client
-src/assistant/                     Assistant panel, providers and document reading
-src/files/                         File management, explorer and resource preview
+src/workbench/                     The window and its Resources and preview panes
+  layout/ dock/ diagnostics/       Columns and headers, assistant and terminal dock, diagnostics
+  editor/ structure/ backend/      QMD editor, structure tree and Overview, Python backend
+src/assistant/                     Assistant service and request
+  providers/ documents/ ui/        Claude and Codex, document reading, conversation panel
+src/files/                         File management
+  browsing/ operations/ ui/        Listing and navigation, file operations, explorer and viewer
 src/terminal/                      Terminal sessions
 src/platform/                      XDG paths, QML and Python
-src/ui/                            Reusable interface components and theme
+src/ui/                            Theme and generic components
 plugins/                           Native plugins
 scripts/                           Release script
 tests/                             Test suites
@@ -87,6 +88,8 @@ docs/                              Documentation
 ```
 
 Native plugins provide QMD syntax highlighting and an integrated terminal based on a patched version of QMLTermWidget.
+
+[AGENTS.md](AGENTS.md#where-things-are) tells where each responsibility lives.
 
 ## Development
 
@@ -99,7 +102,7 @@ Quarto Workbench originated as part of a personal desktop environment and was ex
 
 `src/assistant`, `src/files`, `src/terminal`, `src/platform`, most of `src/ui` and `plugins/terminal` began as independent copies of components of that repository (then under `src/core` and `src/modules`). They do not depend on a shared library or synchronization mechanism with the original project.
 
-Parts of those copies that only served the original desktop (calendar import, note search, remote machines, system updates) have since been removed; they remain in the history of this repository.
+Parts of those copies that only served the original desktop (calendar import, note search, remote machines, system updates, Proton Drive and archive browsing) have since been removed; they remain in the history of this repository.
 
 ## License
 

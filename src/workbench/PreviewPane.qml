@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../ui" as Shared
+import "layout"
 
 // Enlarged rendering of the current slide, with its quiz states and fragments.
 ColumnLayout {

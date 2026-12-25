@@ -83,11 +83,13 @@ ShellRoot {
     property int answers: 0
     Connections { target: provider; function onArrived() { shell.answers++; } }
     // Two more browsers over the same service, as a workspace would create them.
-    Component { id: browserState; FileSession { service: service } }
+    property int ended: 0
+    Component { id: browserState; FileSession { service: service; Component.onDestruction: shell.ended++ } }
     property var left: null
     property var right: null
     // A picker beside the main browser: same service, navigation and preferences of its own.
-    Component { id: pickerState; DirectoryPicker { service: service; width: 700; height: 500 } }
+    Component { id: pickerState; DirectoryPicker { service: service; width: 700; height: 500
+        Component.onDestruction: shell.ended++ } }
     property var picker: null
     property var answered: []
     property var kept: null
@@ -540,10 +542,9 @@ ShellRoot {
             // Each browser has its own folder, selection and history; preferences and
             // operations are shared.
             [() => { shell.left = browserState.createObject(shell); shell.right = browserState.createObject(shell); },
-                () => left.navigation.provider.location !== "" && right.navigation.provider.location !== "",
-                () => check(service.panels === 2, "panels: " + service.panels)],
+                () => left.navigation.provider.location !== "" && right.navigation.provider.location !== "", () => {}],
             [() => { left.navigation.go(data + "/work"); right.navigation.go(data + "/work/dir"); },
-                () => left.sources.location === data + "/work" && right.sources.location === data + "/work/dir"
+                () => left.local.location === data + "/work" && right.local.location === data + "/work/dir"
                     && left.navigation.visible.length > 0 && right.navigation.visible.length > 0, () => {
                 left.navigation.select(0, false, false);
                 check(right.navigation.selection.length === 0, "selections are separate");
@@ -559,10 +560,10 @@ ShellRoot {
                 left.navigation.toggleFavorite();
                 right.navigation.toggleFavorite();
             }],
-            [() => right.navigation.go(data + "/work"), () => right.sources.location === data + "/work", () => {}],
-            [() => left.sources.createFolder("seen-by-both"), () => [left, right].every(session =>
+            [() => right.navigation.go(data + "/work"), () => right.local.location === data + "/work", () => {}],
+            [() => left.local.createFolder("seen-by-both"), () => [left, right].every(session =>
                 session.navigation.visible.some(entry => entry.name === "seen-by-both")), () => ok("shared operation")],
-            [() => { left.destroy(); right.destroy(); }, () => service.panels === 0,
+            [() => { left.destroy(); right.destroy(); }, () => ended === 2,
                 () => service.save({ location: "/saved" })],
             [() => navigation.go(data + "/work"), () => provider.location === data + "/work" && !provider.loading
                     && names().includes("dir"), () => {
@@ -576,7 +577,6 @@ ShellRoot {
             }],
             [() => {}, () => picker.directory === data + "/work/dir", () => {
                 const own = pickerBrowser.navigation;
-                check(service.panels === 1, "panels: " + service.panels);
                 check(own !== navigation && own.back.length === 0 && own.filter === ""
                     && own.selection.length === 0, "a fresh navigation");
                 check(!pickerBrowser.editableFavorites, "favorites are not editable in a picker");
@@ -606,7 +606,7 @@ ShellRoot {
                 picker.destroy();
                 shell.picker = null;
             }],
-            [() => {}, () => service.panels === 0, () => {
+            [() => {}, () => ended === 3, () => {
                 check(navigation.filter === "d" && navigation.selectedIds().join() === kept.selection
                     && provider.location === data + "/work", "the main browser outlives the picker");
                 navigation.filter = "";

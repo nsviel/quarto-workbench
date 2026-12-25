@@ -2,7 +2,7 @@
 pragma ComponentBehavior: Bound
 
 // Test shell copied by run.py next to a copy of the configuration: the real window, driven over IPC.
-import "./src/ui/ColorNotation.js" as Notation
+import "./src/ui/controls/ColorNotation.js" as Notation
 import QtQuick
 import QtTest
 import Quickshell
@@ -239,6 +239,18 @@ ShellRoot {
                 tree: size("StructurePane") || (project.visible ? project.width : 0),
                 work: size("EditorPane"), tools: size("Dock")});
         }
+
+        // The provider sign-in and the terminal tabs it opens.
+        function signInState(): string {
+            const dock = pane("Dock");
+            const login = dock.service.login;
+            return JSON.stringify({phase: login.phase, provider: login.provider, successes: login.successes,
+                kind: window.dockKind, open: window.dockOpen,
+                tabs: dock.terminalSessions.map(session => ({title: session.title, finished: session.finished,
+                    code: session.exitCode, selected: dock.terminals.selected === session,
+                    focused: session.terminal.activeFocus}))});
+        }
+        function signInInTerminal(provider: string): void { pane("Dock").service.login.start(provider, true); }
 
         function pane(name: string): var {
             return find(window.contentItem, name);

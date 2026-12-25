@@ -15,6 +15,10 @@ import threading
 import time
 import unicodedata
 
+# The scripts of the subfolders import one another by name.
+HERE = Path(__file__).resolve().parent
+sys.path += [str(HERE / "providers"), str(HERE / "documents")]
+
 from assistant_protocol import AuthenticationError, OutputLimitError, RequestError, emit
 from assistant_sandbox import isolated_python, isolation, runtime_libraries
 from document_common import (SHEET_SUFFIXES, TEXT_BYTES, document_suffix,
@@ -113,7 +117,7 @@ def sandbox(provider, directory, auth, proxy):
     ]
     for key, value in provider.ENVIRONMENT.items():
         command += ["--setenv", key, value]
-    command += isolated_python([executable], (Path(__file__).resolve().with_name("provider_network.py"), "/runner.py"))
+    command += isolated_python([executable], (Path(__file__).resolve().with_name("providers") / "provider_network.py", "/runner.py"))
     ca = "/etc/ssl/certs/ca-certificates.crt"
     command += ["--ro-bind", ca, ca]
     return command + ["/usr/bin/python3", "-ISB", "/runner.py"]

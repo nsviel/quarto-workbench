@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import "../../ui" as Shared
 import "Pads.js" as Pads
 import "Snippets.js" as Snippets
-import "../../ui/ColorNotation.js" as Notation
+import "../../ui/controls/ColorNotation.js" as Notation
 
 // Source of the current selection. The buffer replaces exactly the lines it was loaded from.
 Item {

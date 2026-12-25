@@ -20,7 +20,8 @@ QtObject {
         blockLoading: true
     }
 
-    function open(panel, mount) {
+    // The panel that shows the sessions, and the item of it they are drawn in.
+    function claim(panel, mount) {
         if (owner && owner !== panel) {
             const previous = owner;
             release(previous);
@@ -28,6 +29,10 @@ QtObject {
         }
         owner = panel;
         viewport = mount;
+    }
+
+    function open(panel, mount) {
+        claim(panel, mount);
         if (sessions.length === 0)
             create();
         else
@@ -56,25 +61,28 @@ QtObject {
         return session.machine + " " + number;
     }
 
+    // The new session, selected and started; null without a panel to show it in.
     function create(loginProvider = "") {
         if (!viewport)
-            return false;
+            return null;
         const session = sessionComponent.createObject(sessionStorage, {
             machine: hostnameFile.text().trim() || "localhost",
             loginProvider,
             directory: localDirectory
         }) as TerminalSession;
         if (!session)
-            return false;
+            return null;
         sessions = [...sessions, session];
         select(session);
         session.start();
-        return true;
+        return session;
     }
 
-    function openProviderLogin(provider) {
+    // The provider's sign-in command in a session of its own, without opening a shell beside it.
+    function openProviderLogin(panel, mount, provider) {
         if (provider !== "claude" && provider !== "codex")
-            return false;
+            return null;
+        claim(panel, mount);
         return create(provider);
     }
 

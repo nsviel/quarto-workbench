@@ -1,0 +1,13 @@
+FileNavigation 1.0 browsing/FileNavigation.qml
+FilePreferences 1.0 browsing/FilePreferences.qml
+FileProvider 1.0 browsing/FileProvider.qml
+FileSession 1.0 browsing/FileSession.qml
+FilesService 1.0 browsing/FilesService.qml
+LocalFileProvider 1.0 browsing/LocalFileProvider.qml
+FileJobs 1.0 operations/FileJobs.qml
+ContextActions 1.0 ui/ContextActions.qml
+DirectoryPicker 1.0 ui/DirectoryPicker.qml
+FileBreadcrumb 1.0 ui/FileBreadcrumb.qml
+FileBrowser 1.0 ui/FileBrowser.qml
+FileIcon 1.0 ui/FileIcon.qml
+FileViewer 1.0 ui/FileViewer.qml

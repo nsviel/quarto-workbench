@@ -40,7 +40,7 @@ ShellRoot {
 
         function state(): string {
             const navigation = session.navigation;
-            return JSON.stringify({location: session.sources.location,
+            return JSON.stringify({location: session.local.location,
                 names: navigation.visible.map(entry => entry.name), back: navigation.back,
                 filter: navigation.filter, selected: navigation.selectedIds(), hidden: navigation.showHidden,
                 contentY: shell.list(browser).contentY});

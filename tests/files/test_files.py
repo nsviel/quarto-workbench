@@ -22,7 +22,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE.parents[1]
-HELPER = CONFIG / "src/files/files.py"
+HELPER = CONFIG / "src/files/operations/files.py"
 spec = importlib.util.spec_from_file_location("files", HELPER)
 files = importlib.util.module_from_spec(spec)
 sys.dont_write_bytecode = True
@@ -92,7 +92,7 @@ class Operations(Temporary):
             answer = self.transfer(op, [source, other], target)
             self.assertEqual(answer["conflicts"], ["report.tar.gz"])
             self.assertEqual([p.name for p in target.iterdir()], ["report.tar.gz"])
-        self.assertEqual(self.transfer("copy", [source], target, "skip"), {"done": 0, "skipped": 1, "errors": [], "drive": False})
+        self.assertEqual(self.transfer("copy", [source], target, "skip"), {"done": 0, "skipped": 1, "errors": []})
         self.transfer("copy", [source], target, "keep")
         self.transfer("copy", [source], target, "keep")
         self.assertEqual(existing.read_text(), "old")

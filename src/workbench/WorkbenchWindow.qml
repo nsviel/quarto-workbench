@@ -12,6 +12,9 @@ import "Logic.js" as Logic
 import "structure"
 import "editor"
 import "backend"
+import "diagnostics"
+import "dock"
+import "layout"
 
 FloatingWindow {
     id: window

@@ -18,6 +18,7 @@ import assistant_request
 from assistant_request import read_events
 import claude_adapter
 import codex_adapter
+import provider_login
 
 
 class ProviderProtocolTests(unittest.TestCase):
@@ -126,7 +127,7 @@ class ProviderProtocolTests(unittest.TestCase):
                     patch.object(assistant_request, "isolation", return_value=[]), \
                     patch.object(assistant_request, "isolated_python", return_value=[]) as mount:
                 assistant_request.sandbox(codex_adapter, root, credential, root / "provider.sock")
-            self.assertEqual(mount.call_args.args[1], (worker.with_name("provider_network.py"), "/runner.py"))
+            self.assertEqual(mount.call_args.args[1], (worker.parent / "providers/provider_network.py", "/runner.py"))
 
     def test_missing_codex_metadata_is_an_error_not_an_empty_catalog(self):
         for events in ([], [{"id": 1, "result": {}}]):
@@ -229,6 +230,17 @@ class ProviderProtocolTests(unittest.TestCase):
             codex_adapter.read_quota(SimpleNamespace(stdin=io.BytesIO()), iter([
                 {"id": 1, "result": {}}, {"id": 2, "error": {"message": "401 Unauthorized"}},
             ]))
+
+    def test_sign_in_commands_are_the_providers_own(self):
+        with patch.object(claude_adapter, "executable", return_value=Path("/x/claude")), \
+                patch.object(codex_adapter, "executable", return_value=Path("/x/codex")):
+            claude = ["/x/claude", "auth", "login", "--claudeai"]
+            self.assertEqual(provider_login.command("claude", "browser"), claude)
+            self.assertEqual(provider_login.command("claude", "terminal"), claude)
+            browser = provider_login.command("codex", "browser")
+            self.assertEqual(browser[:2], ["/x/codex", "login"])
+            self.assertEqual(provider_login.command("codex", "terminal"), browser + ["--device-auth"])
+            self.assertEqual(provider_login.command("codex", "status"), browser + ["status"])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "../files"
 import "../ui" as Shared
+import "layout"
 
 // content/ folder of the current document: a compact tree and a viewer of what it points at.
 // Drag a file from either onto the editor to insert it. File operations are those of Files.

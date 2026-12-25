@@ -1,0 +1,5 @@
+AIService 1.0 AIService.qml
+ProviderLogin 1.0 providers/ProviderLogin.qml
+AssistantPanel 1.0 ui/AssistantPanel.qml
+AssistantSignIn 1.0 ui/AssistantSignIn.qml
+DocumentReview 1.0 ui/DocumentReview.qml

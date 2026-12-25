@@ -20,7 +20,6 @@ import unittest
 from unittest import mock
 
 from test_files import CONFIG, HELPER, HERE, Temporary, files, unseal
-from test_drive import Drive
 
 sys.path.insert(0, str(HELPER.parent))
 safety, journal = files.safety, files.journal
@@ -91,7 +90,7 @@ class Moves(TwoDisks):
     def test_a_verified_move_removes_the_source(self):
         source = self.tree()
         before = self.names(source)
-        self.assertEqual(self.move(source), {"done": 1, "skipped": 0, "errors": [], "drive": False})
+        self.assertEqual(self.move(source), {"done": 1, "skipped": 0, "errors": []})
         self.assertFalse(source.exists())
         self.assertEqual(self.names(self.other / "project"), before)
         self.assert_no_temporaries()
@@ -295,7 +294,7 @@ class Detached(TwoDisks):
         until(lambda: self.record().get("pid"))
         follower.kill()
         self.assertTrue(self.jobs()[0]["running"])
-        self.assertEqual(self.follow(), {"done": 1, "skipped": 0, "errors": [], "drive": False})
+        self.assertEqual(self.follow(), {"done": 1, "skipped": 0, "errors": []})
         self.assertFalse(source.exists())
         self.assertEqual((self.other / "big").stat().st_size, 3 << 20)
         self.assertEqual([job["running"] for job in self.jobs()], [False])
@@ -484,89 +483,9 @@ files.main(["run"])
         self.assertFalse(self.complete())
 
 
-class DriveMoves(Drive):
-    """A move across providers removes the original only once a read-back matches it."""
-
-    def test_an_upload_that_reads_back_differently_keeps_the_original(self):
-        for fault, content in (("corrupt-upload", "data"), ("touch-source-upload", "written while being sent")):
-            source = self.make(f"local/{fault}", "data")
-            self.fault.write_text(fault)
-            answer = self.send("move", [source], self.ref())
-            self.assertIn("sent, but the original remains", answer["errors"][0], fault)
-            self.assertEqual(source.read_text(), content)
-        self.assertEqual(list((self.root / "home").rglob("verify-*")), [])
-
-    def test_a_folder_upload_is_compared_file_by_file(self):
-        self.make("local/tree/a", "A")
-        self.make("local/tree/sub/b", "B")
-        self.assertEqual(self.send("move", [self.local / "tree"], self.ref())["errors"], [])
-        self.assertFalse((self.local / "tree").exists())
-        self.assertEqual((self.remote / "tree/sub/b").read_text(), "B")
-
-    def test_cancel_during_the_read_back_says_the_move_is_incomplete(self):
-        drive = files.drive
-        source = self.make("local/data", "kept")
-        with mock.patch.object(drive, "upload_verified", side_effect=files.Cancelled):
-            answer = self.send("move", [source], self.ref())
-        self.assertIn("the original remains (cancelled)", answer["errors"][0])
-        self.assertEqual(source.read_text(), "kept")
-
-    def test_a_file_edited_on_drive_is_not_trashed(self):
-        self.put("doc", "first")
-        ref = self.ref("doc")
-        self.fault.write_text("change-after-download")
-        answer = self.send("move", [ref], self.local)
-        self.assertIn("the Drive original remains", answer["errors"][0])
-        self.assertEqual((self.local / "doc").read_text(), "first")
-        self.assertEqual((self.remote / "doc").read_text(), "edited on Drive meanwhile")
-        self.assertEqual(self.leftovers(), [])
-
-    def test_the_cli_does_not_outlive_a_killed_helper(self):
-        self.put("big", "x")
-        self.fault.write_text("hang-download")
-        process = subprocess.Popen([sys.executable, "-IB", HELPER, "run"], stdin=subprocess.PIPE,
-                                   stdout=subprocess.DEVNULL, text=True)
-        process.stdin.write(json.dumps({"op": "copy", "cli": self.cli, "sources": [self.ref("big")],
-                                        "target": str(self.local)}) + "\n")
-        process.stdin.close()
-        until(lambda: list(self.local.rglob("big")))
-
-        def running():
-            return subprocess.run(["pgrep", "-f", f"{self.cli} filesystem download"],
-                                  capture_output=True).returncode == 0
-
-        self.assertTrue(running())
-        process.kill()
-        process.wait()
-        until(lambda: not running(), 5)
-
-    def test_only_old_untouched_temporary_copies_are_purged(self):
-        for name in ("old", "edited", "recent"):
-            self.put(name, name)
-            self.assertEqual(self.op("open", sources=[self.ref(name)])["errors"], [])
-        root = self.root / "run/dotfiles/drive-open"
-        for marker in root.glob("*.downloaded"):
-            name = json.loads(marker.read_text())[0]
-            if name != "recent":
-                os.utime(marker, (0, 0))
-            if name == "edited":
-                item = marker.with_suffix("") / name
-                item.chmod(0o600)
-                item.write_text("annotated by the user")
-        self.put("next")
-        self.op("open", sources=[self.ref("next")])
-        self.assertEqual(sorted(p.name for p in root.glob("*/*")), ["edited", "next", "recent"])
-
-    def test_more_than_five_files_say_what_was_left(self):
-        for number in range(7):
-            self.put(f"f{number}")
-        answer = self.op("open", sources=[self.ref(f"f{number}") for number in range(7)])
-        self.assertIn("2 more file(s) not opened", answer["errors"][0])
-
-
 class Regressions(unittest.TestCase):
     """The reproductions of the audit for the defects since fixed: none may be observed again.
-    R1 is covered by Detached and Shell above; R12 is still open."""
+    R1 is covered by Detached and Shell above."""
 
     def test_audit_reproductions_stay_fixed(self):
         sys.path.insert(0, str(HERE / "audit"))
@@ -582,17 +501,11 @@ class Regressions(unittest.TestCase):
         seen = dict(line.split(maxsplit=1) for line in printed.getvalue().splitlines() if line.startswith(("R", "P")))
         expected = ["R2", "R5", "R9"]
         if shutil.which("quickshell"):
-            expected += ["R4", "R6", "R7", "R8", "R10", "R11", "P2"]
+            expected += ["R6", "R7", "R10", "R11"]
         for identifier in expected:
             self.assertTrue(seen.get(identifier, "").startswith("not observed"), f"{identifier}: {seen.get(identifier)}")
         self.assertNotIn("ERROR", printed.getvalue())
 
-
-# The Drive class is only here as a base: its tests run in test_drive.py.
-for _name in [name for name in dir(Drive) if name.startswith("test_")]:
-    if _name not in DriveMoves.__dict__:
-        setattr(DriveMoves, _name, None)
-del Drive
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const context = {};
 runInNewContext(readFileSync(new URL(
-    "../src/assistant/AssistantContext.js", import.meta.url), "utf8"), context);
+    "../src/assistant/ui/AssistantContext.js", import.meta.url), "utf8"), context);
 
 const file = "file:///schedule.pdf";
 const selection = { firstPage: 1, lastPage: 3 };

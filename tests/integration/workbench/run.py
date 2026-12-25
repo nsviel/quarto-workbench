@@ -119,7 +119,8 @@ class Session:
                         HOME=str(directory / "home"),
                         XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(directory / "xdg/config"),
                         XDG_STATE_HOME=str(directory / "xdg/state"), XDG_DATA_HOME=str(directory / "xdg/data"), XDG_CACHE_HOME=str(directory / "xdg/cache"))
-        for name in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"):
+        # Nor the provider folders of the account, which would bring its logins back.
+        for name in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
             self.env.pop(name, None)
         if plugins:
             self.env["QML_IMPORT_PATH"] = plugins
@@ -2816,6 +2817,76 @@ exec "{shutil.which('q2')}" "$@"
                 os.kill(pid, 9)
 
 
+def signin_scenario(session):
+    """Signing in from a terminal tab, with a stand-in for the provider: no account, no network."""
+    tools = session.directory / "bin"
+    tools.mkdir()
+    calls, answer = session.directory / "calls", session.directory / "answer"
+    # Every sign-in command goes through python3 and provider_login.py; the rest is left alone.
+    (tools / "python3").write_text(f"""#!/bin/sh
+case $2 in */src/assistant/providers/provider_login.py) ;; *) exec "{sys.executable}" "$@" ;; esac
+echo "$3 $4" >> "{calls}"
+case $4 in
+    status) exit 0 ;;
+    browser) exec sleep 600 ;;
+    terminal) while [ ! -f "{answer}" ]; do sleep 0.05; done; code=$(cat "{answer}"); rm "{answer}"; exit "$code" ;;
+esac
+""")
+    (tools / "python3").chmod(0o755)
+    session.env["PATH"] = f"{tools}{os.pathsep}{session.env['PATH']}"
+    session.restart()
+
+    def called():
+        return calls.read_text().splitlines() if calls.is_file() else []
+
+    def state():
+        return json.loads(session.call("signInState"))
+
+    def reached(phase, what):
+        session.until(lambda: state()["phase"] == phase, what, 20, state)
+        return state()
+
+    def waiting(count, provider):
+        session.until(lambda: called().count(f"{provider} terminal") == count, "sign-in command running", 20, called)
+
+    session.wait(lambda s: True, "empty window")
+    # The model list finds no login: the assistant offers to sign in.
+    session.until(lambda: session.call("click", "Sign in").strip() == "true", "sign-in offered", 30)
+    reached("browser", "browser sign-in")
+    assert state()["tabs"] == [], "no terminal before it is asked for"
+    session.accepted("click", "Continue in Terminal")
+    waiting(1, "claude")
+    now = reached("terminal", "terminal sign-in")
+    assert called() == ["claude browser", "claude terminal"], called()
+    assert now["kind"] == "terminal" and now["open"], now
+    assert [tab["title"] for tab in now["tabs"]] == ["Claude sign-in"], "that session alone, no shell beside it"
+    session.until(lambda: state()["tabs"][0]["focused"], "keyboard in the terminal", 10, state)
+
+    answer.write_text("0")
+    now = reached("ready", "signed in")
+    assert called()[-1] == "claude status" and now["successes"]["claude"] == 1, (called(), now)
+    assert now["tabs"][0]["finished"] and now["tabs"][0]["code"] == 0, now
+
+    # Folded dock, the other provider: it unfolds. A command that fails is not checked.
+    session.call("click", "Fold (Ctrl+`)")
+    session.until(lambda: not state()["open"], "dock folded", 10, state)
+    session.call("signInInTerminal", "codex")
+    waiting(1, "codex")
+    now = state()
+    assert now["open"] and now["tabs"][-1]["title"] == "Codex sign-in" and now["tabs"][-1]["selected"], now
+    answer.write_text("3")
+    now = reached("failed", "refused sign-in")
+    assert now["tabs"][-1]["code"] == 3 and "codex status" not in called(), (now, called())
+
+    # Closing the tab of a sign-in under way abandons it.
+    session.call("signInInTerminal", "codex")
+    waiting(2, "codex")
+    session.call("closeTerminal", len(state()["tabs"]) - 1)
+    reached("failed", "abandoned sign-in")
+    runtime = session.directory / "run"
+    session.until(lambda: len(list(runtime.glob("quarto-workbench-terminal.*"))) <= 1, "result files", 10)
+
+
 # On 32 threads the whole run stops shortening at 6, where the longest scenario sets its length.
 JOBS = max(1, min(6, (os.cpu_count() or 4) // 4))
 # Copies of a real project start without its render caches: every render is a first one.
@@ -2883,8 +2954,8 @@ SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function 
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario,
-    interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario)}
-NEED_PLUGINS = ("syntax", "colors", "folding")
+    interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario)}
+NEED_PLUGINS = ("syntax", "colors", "folding", "signin")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.
 PROFILES = {"smoke": ["smoke"], "full": [name for name in SCENARIOS if name != "smoke"]}
 # Started first when several run at once: the slowest, so that none is left running alone at the end.

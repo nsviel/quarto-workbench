@@ -1,10 +1,10 @@
 """Audit reproductions for Files. Each line says whether a risk of the report was observed.
 
 Synthetic data only, under /tmp and /dev/shm (two filesystems), isolated HOME and XDG
-directories, fake clipboard, fake dotfiles-archive, offscreen Quickshell. Observations, not
+directories, fake clipboard, offscreen Quickshell. Observations, not
 tests: a fix is expected to turn "observed" into "not observed".
 
-    python3 -B tests/session/files/audit/robustness.py
+    python3 -B tests/files/audit/robustness.py
 """
 import contextlib
 import importlib.util
@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.dont_write_bytecode = True
 from test_files import CONFIG, FAKE_COPY, FAKE_PASTE  # noqa: E402
 
-HELPER = CONFIG / "src/files/files.py"
+HELPER = CONFIG / "src/files/operations/files.py"
 spec = importlib.util.spec_from_file_location("files", HELPER)
 files = importlib.util.module_from_spec(spec)
 sys.modules["files"] = files
@@ -48,17 +48,6 @@ add = files.Progress.add
 files.Progress.add = lambda self, size: (time.sleep(0.05), add(self, size))[1]
 files.main(["run"])
 """
-# dotfiles-archive that takes two seconds to mount, and says how it ended.
-ARCHIVE = """#!/bin/sh
-echo "$1 $2" >> "$CALLS.archive"
-[ "$1" = attach ] || exit 0
-trap 'echo terminated >> "$CALLS.archive"; exit 0' TERM
-sleep 2 & wait $!
-echo completed >> "$CALLS.archive"
-echo '{"error": "synthetic"}'
-"""
-
-
 def say(identifier, observed, detail):
     print(f"{identifier:5} {'observed    ' if observed else 'not observed'} {detail}", flush=True)
 
@@ -163,33 +152,19 @@ def harness_of(root, name):
 
 def browser_cases(root):
     data = root / "data"
-    for name in ("old.zip", "selection", "gone", "work"):
+    for name in ("selection", "gone", "work"):
         (data / name).mkdir(parents=True)
-    for path in ("old.zip/inside", "selection/a.txt", "gone/file", "archive.tar"):
+    for path in ("selection/a.txt", "gone/file", "archive.tar"):
         (data / path).write_text("x")
     environment = environment_of(root)
     harness = harness_of(root, "robustness.qml")
-    tool = root / "home/.local/bin/dotfiles-archive"
-
-    def run(phase):
-        done = subprocess.run(["quickshell", "-p", harness], env=dict(environment, PHASE=phase),
-                              capture_output=True, text=True, timeout=120)
-        for line in done.stdout.splitlines():
-            if "OBSERVE " in line:
-                identifier, observed, detail = line.split("OBSERVE ", 1)[1].split(" ", 2)
-                say(identifier, observed == "yes", detail.strip())
-            elif "ERROR" in line:
-                print(line.strip())
-
-    run("without-tool")
-    tool.write_text(ARCHIVE)
-    tool.chmod(0o700)
-    run("with-tool")
-    log = root / "calls.archive"
-    time.sleep(3)
-    ended = log.read_text().split() if log.exists() else []
-    say("R12", "terminated" not in ended and "completed" not in ended,
-        f"panel destroyed while attaching: helper {'terminated' if 'terminated' in ended else 'completed' if 'completed' in ended else 'killed without cleanup'}")
+    done = subprocess.run(["quickshell", "-p", harness], env=environment, capture_output=True, text=True, timeout=120)
+    for line in done.stdout.splitlines():
+        if "OBSERVE " in line:
+            identifier, observed, detail = line.split("OBSERVE ", 1)[1].split(" ", 2)
+            say(identifier, observed == "yes", detail.strip())
+        elif "ERROR" in line:
+            print(line.strip())
 
 
 def lifecycle_case(root, how):
