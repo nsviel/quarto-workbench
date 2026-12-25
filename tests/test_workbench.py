@@ -63,13 +63,17 @@ text
 <!-- /BLOC -->
 
 <!-- note about quizzes -->
-::: {.quiz}
-
 ## Question?
+
+::: {.quiz}
 
 - [yes]{.correct}
 
-## Answer
+::: {.answer}
+
+## Not a slide
+
+:::
 
 :::
 
@@ -103,7 +107,8 @@ class Parsing(unittest.TestCase):
             {"First": ["Alpha", "", {"Nested": ["Beta"]}]},
             "Question?", "Span title"]})
         self.assertEqual([node.marker for node in document.slides()],
-                         ["heading", "heading", "rule", "heading", "quiz", "heading"])
+                         ["heading", "heading", "rule", "heading", "heading", "heading"])
+        self.assertEqual([node.quiz for node in document.slides()], [False, False, False, False, True, False])
 
     def test_every_line_belongs_to_at_most_one_slide(self):
         document = qmd.parse(DECK)
@@ -181,7 +186,7 @@ class Editing(unittest.TestCase):
 
     def test_hide_and_show_slides(self):
         source = ("---\ntitle: T\nformat: revealjs\n---\n\n## A\n\na\n\n<!-- above B -->\n## B\n\n"
-                  "<!-- note -->\n```{.mermaid}\nx --> y\n```\n\n## C\n\nc\n\n::: {.quiz}\n## Q\n:::\n")
+                  "<!-- note -->\n```{.mermaid}\nx --> y\n```\n\n## C\n\nc\n\n## Q\n\n::: {.quiz}\n- a\n:::\n")
         document = qmd.parse(source)
         ids = [slide(document, "B"), slide(document, "C"), slide(document, "Q")]
         text, selection = qmd.toggle_hidden(document, ids)
@@ -635,12 +640,53 @@ class Resilience(Saving):
         self.assertEqual(self.events[-1][0], "error")
 
 
+class Quiz(unittest.TestCase):
+    """One source slide, whatever its .quiz div holds."""
+
+    QUIZ = ("## Which? {#which}\n\n::: {.quiz}\n\n- a\n- [b]{.correct}\n\n::: {.answer}\n\n"
+            "## Why\n\n---\n\n```\n## code\n```\n\n:::\n\n:::\n\n")
+    DECK = "## A\n\na\n\n" + QUIZ + "## B\n\nb\n"
+
+    def test_moved_duplicated_hidden_and_named_as_one_slide(self):
+        document = qmd.parse(self.DECK)
+        self.assertEqual([(s.title, s.quiz) for s in document.slides()],
+                         [("A", False), ("Which?", True), ("B", False)])
+        quiz = slide(document, "Which?")
+        moved = qmd.move(document, [quiz], slide(document, "A"), "before")[0]
+        self.assertTrue(moved.startswith(self.QUIZ))
+        copied = qmd.parse(qmd.duplicate(document, [quiz])[0])
+        self.assertEqual([s.quiz for s in copied.slides()], [False, True, True, False])
+        self.assertIn("## Which? {#which-2}", copied.text)
+        hidden = qmd.parse(qmd.toggle_hidden(document, [quiz])[0])
+        self.assertEqual([(s.hidden, s.quiz) for s in hidden.slides()][1], (True, True))
+        self.assertEqual(qmd.toggle_hidden(hidden, [quiz])[0], self.DECK)
+        named = qmd.rename(document, quiz, "Name")[0]
+        self.assertIn("## Which? {#which}\n<!-- title: Name -->\n\n::: {.quiz}", named)
+        first = qmd.parse(self.QUIZ)
+        self.assertIn("title: Name", qmd.rename(first, first.slides()[0].id, "Name")[0])
+
+    def test_text_added_after_a_quiz_stays_in_its_last_answer(self):
+        for source in (self.DECK, qmd.toggle_hidden(qmd.parse(self.DECK), ["s2"])[0]):
+            document = qmd.parse(source)
+            quiz = document.slides()[1]
+            found, = qmd.gaps(document, quiz.start, quiz.end)
+            self.assertEqual([line.strip() for line in document.lines[found["line"]:] if line.strip()][:2],
+                             [":::", ":::"])
+
+    def test_the_slide_folds_as_a_whole(self):
+        document = qmd.parse(self.DECK)
+        boxes = selection.structures(document, 0, len(document.lines))
+        quiz = document.slides()[1]
+        self.assertIn(("slide", quiz.start, document.content_end(quiz.start, quiz.end) - 1),
+                      [(box["kind"], box["first"], box["last"]) for box in boxes])
+
+
 class Alignment(unittest.TestCase):
     def deck(self, *slides):
         return [{"id": identifier, "title": title, "quiz": quiz} for identifier, title, quiz in slides]
 
     def test_quiz_groups_and_hidden_slides(self):
-        document = qmd.parse('## A\n\n## H {visibility="hidden"}\n\n::: {.quiz}\n## Q\n\n## R\n:::\n\n## B\n')
+        document = qmd.parse('## A\n\n## H {visibility="hidden"}\n\n## Q\n\n::: {.quiz}\n- a\n:::\n\n## B\n')
         mapping, exact = render.align(document, self.deck(
             ("a", "A", ""), ("q", "Question 1", "1"), ("r", "Answer 1", "1"), ("b", "B", "")))
         self.assertTrue(exact)

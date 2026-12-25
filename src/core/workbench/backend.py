@@ -62,7 +62,6 @@ def tree_of(document):
     def annotate(node):
         if node["kind"] == "slide":
             node["hash"] = hashes[node["id"]]
-            node["quiz"] = node["marker"] == "quiz"
         node["children"] = [annotate(child) for child in node["children"]]
         return node
 

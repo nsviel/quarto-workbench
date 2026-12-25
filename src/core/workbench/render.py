@@ -334,7 +334,7 @@ def align(document, rendered):
     nodes = [node for node in document.slides() if not node.hidden]
 
     def source_key(node):
-        return "quiz" if node.marker == "quiz" else normalized(node.title)
+        return "quiz" if node.quiz else normalized(node.title)
 
     def deck_key(group):
         first = rendered[group[0]]

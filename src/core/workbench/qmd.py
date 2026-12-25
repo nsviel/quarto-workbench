@@ -21,6 +21,8 @@ FENCE_END = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*$")
 NOT_COMMENT = re.compile(r"""\\<!--|=[ \t]*("[^"]*<!--[^"]*"|'[^']*<!--[^']*')""")
 METADATA_KEY = re.compile(r"^[A-Za-z_][\w-]*[ \t]*:(?:[ \t]|$)")
 DIV = re.compile(r"^\s*:{3,}(.*)$")
+# The Teaching quiz: a div of its slide, which the filter renders as a question and its answers.
+QUIZ = re.compile(r"^\s*:{3,}\s*(?:\{[^}]*(?<![\w-])\.quiz(?![\w-])|quiz(?![\w-]))")
 # Up to three spaces before the marks still make a heading.
 LIST_ITEM = re.compile(r"^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+")
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
@@ -48,6 +50,7 @@ class Node:
     level: int = 0
     attributes: str = ""
     marker: str = ""                # heading, rule, implicit, title
+    quiz: bool = False
     close: int | None = None        # line of the closing block comment
     keyword: str = "BLOC"
     hidden: bool = False
@@ -156,14 +159,11 @@ def front_matter_value(lines, body, key):
 
 
 def boundary_kind(line, slide_level):
-    """"heading", "rule" or "quiz" when the line starts a slide."""
+    """"heading" or "rule" when the line starts a slide."""
     found = HEADING.match(line)
     if found:
         return "heading" if len(found[1]) <= slide_level else ""
-    if RULE.match(line):
-        return "rule"
-    found = DIV.match(line)
-    return "quiz" if found and re.search(r"(?<![\w-])\.quiz(?![\w-])", found[1]) else ""
+    return "rule" if RULE.match(line) else ""
 
 
 def in_list_item(lines, index):
@@ -225,7 +225,6 @@ def classify(lines, body, slide_level=2, spans=None, unclosed=None):
     fence, fence_indent = "", 3
     comment = False
     depth = 0
-    quiz = False
     hidden_until = -1
     for index in range(body, len(lines)):
         line = lines[index].rstrip("\r\n")
@@ -302,20 +301,14 @@ def classify(lines, body, slide_level=2, spans=None, unclosed=None):
             comment_at = index
         found = DIV.match(line)
         if found:
-            kind = "text"
             if found[1].strip().strip(":"):
-                # The quiz filter expands such a div into its own question and answer slides.
-                if depth == 0 and re.search(r"(?<![\w-])\.quiz(?![\w-])", found[1]):
-                    quiz, kind = True, "quiz"
                 depth += 1
                 divs.append(index)
             else:
                 depth = max(0, depth - 1)
                 if divs:
                     spans.append(("div", divs.pop(), index))
-                if quiz and depth == 0:
-                    quiz, kind = False, "quizend"
-            result.append((kind, None))
+            result.append(("text", None))
             continue
         if depth == 0:
             found = HEADING.match(line)
@@ -365,8 +358,9 @@ def parse(text, slide_level=None, default_level=2):
     if slide_level is None:
         value = front_matter_value(lines, body, "slide-level")
         slide_level = int(value) if value.isdigit() else default_level
-    unclosed = []
-    kinds = classify(lines, body, slide_level, unclosed=unclosed)
+    unclosed, spans = [], []
+    kinds = classify(lines, body, slide_level, spans, unclosed)
+    coded = {index for kind, first, last in spans if kind == "code" for index in range(first, last + 1)}
     problem = f"The {unclosed[0][0]} opened at line {unclosed[0][1] + 1} is never closed: close it " \
         "before reorganising slides." if unclosed else ""
     root = Node("document", 0, len(lines))
@@ -380,20 +374,6 @@ def parse(text, slide_level=None, default_level=2):
         if kind in ("open", "close"):
             boundaries.append((index, kind, data))
             slide_open = False
-        elif kind == "quiz":
-            start = index
-            while start > body and kinds[start - 1][0] == "comment":
-                start -= 1
-            question = ""
-            for inner in range(index + 1, len(lines)):
-                if kinds[inner][0] == "quizend":
-                    break
-                found = HEADING.match(lines[inner].rstrip("\r\n"))
-                if found:
-                    question = split_attributes(found[2] or "")[0]
-                    break
-            boundaries.append((start, "slide", ("quiz", (slide_level, question), index)))
-            slide_open = True
         elif kind == "hidden":
             start = index
             while start > body and kinds[start - 1][0] == "comment":
@@ -407,11 +387,7 @@ def parse(text, slide_level=None, default_level=2):
                                               for line in lines[first:data]) if found), None)
             if marker == "heading":
                 heading = (len(title[1]), title[2] or "")
-            elif marker == "quiz":
-                heading = (slide_level, split_attributes(title[2] or "")[0] if title else "")
             boundaries.append((start, "slide", (marker, heading, first, index)))
-            slide_open = False
-        elif kind == "quizend":
             slide_open = False
         elif kind == "rule" or kind == "heading" and data[0] <= slide_level:
             start = index
@@ -459,15 +435,14 @@ def parse(text, slide_level=None, default_level=2):
                 continue
             seen_slide = True
             title, attributes, level = "", "", 0
-            if marker == "quiz":
-                title = heading[1]
-            elif marker == "heading":
+            if marker == "heading":
                 level = heading[0]
                 title, attributes = split_attributes(heading[1])
             slide = Node("slide", start, end, plain_title(title), level, attributes, marker)
             slide.opening = opening[0] if opening else None
             slide.hidden = bool(opening) or 'visibility="hidden"' in attributes
             slide.line = line
+            slide.quiz = any(QUIZ.match(lines[i]) for i in range(start, end) if i not in coded)
             slide.name_line, slide.name = title_comment(lines, slide)
             if marker == "heading" and level < slide_level and not opening:
                 while stack[-1].kind == "section" and stack[-1].level >= level:
@@ -881,12 +856,7 @@ def rename(document, identifier, name):
             del lines[at]
     elif name:
         added = [comment + newline]
-        if slide.marker == "quiz":
-            # Inside its div the comment would be handed to the quiz filter.
-            if hidden:
-                raise EditError("Show this slide before naming it.")
-            at = slide.line
-        elif slide.marker == "implicit":
+        if slide.marker == "implicit":
             at = slide.line
         else:
             at = slide.line + 1
@@ -944,7 +914,7 @@ def tree(document):
             "id": node.id, "kind": node.kind, "title": node.title, "level": node.level,
             "start": node.start, "end": node.end,
             "textEnd": document.content_end(node.start, node.end),
-            "attributes": node.attributes, "marker": node.marker, "hidden": node.hidden,
+            "attributes": node.attributes, "marker": node.marker, "hidden": node.hidden, "quiz": node.quiz,
             "commented": node.opening is not None, "name": node.name,
             "excerpt": excerpt(document, node) if node.kind == "slide" and not node.title else "",
             "children": [serial(child) for child in node.children],
@@ -956,17 +926,22 @@ def gaps(document, start, end):
     """Where the slides shown in lines [start, end) end: [{line (of the document), apart}].
 
     `line` is the first one that is not blank after the slide's content, `end` when there is none
-    shown; inside a commented-out slide or a quiz, it is the line closing it. `apart` says that text
-    added there needs a blank line before what follows.
+    shown; inside a commented-out slide, it is the line closing it, and in a quiz the line closing
+    its last div, so that the text stays in the answer. `apart` says that text added there needs a
+    blank line before what follows.
     """
     found = {}
     lines = document.lines
     for slide in document.slides():
         last = document.content_end(slide.start, slide.end)
-        closing = last - 1 > slide.start and (slide.opening is not None and lines[last - 1].strip() == "-->"
-            or slide.marker == "quiz" and re.match(r"\s*:{3,}\s*$", lines[last - 1]))
+        closing = last - 1 > slide.start and slide.opening is not None and lines[last - 1].strip() == "-->"
         if closing:
             last -= 1
+        # A quiz ends with the fences of its last answer and of itself: nothing may follow them.
+        for _ in range(2 if slide.quiz else 0):
+            end_of_text = document.content_end(slide.start, last)
+            if end_of_text - 1 > slide.start and re.match(r"\s*:{3,}\s*$", lines[end_of_text - 1]):
+                last, closing = end_of_text - 1, True
         if not start < last <= end or slide.start < start:
             continue
         following = last

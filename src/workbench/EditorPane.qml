@@ -783,7 +783,7 @@ Item {
                 {label: "notes", insert: "{.notes}\n\n:::"},
                 {label: "r-stack", insert: "{.r-stack}\n\n:::"},
                 {label: "r-fit-text", insert: "{.r-fit-text}\n\n:::"},
-                {label: "quiz", insert: "{.quiz}\n\n## Question\n\n- A\n- [B]{.correct}\n\n## Answer\n\n:::"}
+                {label: "quiz", insert: "{.quiz}\n\n- A\n- [B]{.correct}\n\n::: {.answer}\n\n:::\n\n:::"}
             ];
             const listed = snippets.map(item => item.label);
             completions = snippets.concat(known.classes.filter(name => !listed.includes(name))

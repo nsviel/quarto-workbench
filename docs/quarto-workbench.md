@@ -287,8 +287,9 @@ les trois et sont conservées.
   diapos sont affichées, les mêmes numéros peuvent donc reparaître juste après.
 - Les crochets et le bloc de sélection d'une diapo ou d'une section couvrent ces
   lignes. Copier, couper et dupliquer ne les emportent pas.
-- Dans une diapo masquée ou un quiz, la place est avant le `-->` ou le `:::` qui
-  ferme : ce qu'on y écrit reste dans la diapo.
+- Dans une diapo masquée, la place est avant le `-->` qui ferme ; dans un quiz,
+  avant le `:::` qui ferme sa dernière réponse : ce qu'on y écrit reste dans la
+  diapo.
 - Des lignes vides laissées en fin de diapo ne sont pas enregistrées, y compris
   celles tapées avec `Entrée` sans rien écrire ensuite.
 - Une diapo créée en tapant son titre dans l'éditeur ne rend pas sa place à la
@@ -371,14 +372,15 @@ titre Markdown ou du contenu.
 - Le commentaire est créé ou modifié ; le titre Markdown n'est pas touché (il se
   modifie dans le code). Un nom vide retire le commentaire.
 - Workbench l'écrit sous le titre, sous le `---`, ou avant le contenu d'une diapo
-  sans l'un ni l'autre ; avant le bloc d'un quiz. Écrit à la main juste au-dessus
+  sans l'un ni l'autre. Écrit à la main juste au-dessus
   du titre, il est lu aussi, sauf pour la première diapo du document, où un
   commentaire placé là ajoute une diapo vide.
 - Déplacer, dupliquer, copier, supprimer ou masquer la diapo l'emporte avec elle.
 - Une nouvelle diapo (`Ctrl+N`, complétion **New slide**) et le snippet `BLOC`
   l'ajoutent vide, à remplir.
-- Refusés : un quiz en toute première position, et un quiz masqué encore sans
-  titre (le réafficher d'abord).
+- Un quiz Teaching (`## Question` suivi de `::: {.quiz}`) est une diapo comme
+  les autres : il se déplace, se duplique, se masque et se replie en entier. Ses
+  diapos de question et de réponse sont parcourues sous cette seule ligne.
 
 Aucun cours existant n'est modifié sans renommage.
 
