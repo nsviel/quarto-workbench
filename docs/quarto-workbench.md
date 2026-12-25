@@ -40,14 +40,15 @@ Trois colonnes, qui occupent d'abord 20, 52 et 28 % de la fenêtre :
 |---|---|
 | gauche, navigation | **Structure** |
 | centre, travail | **Slide**, et sous elle l'éditeur ; ou **Overview** à leur place |
-| droite, outils | **Resources**, et sous elle le dock (assistant, terminal, journal) |
+| droite, outils | **Resources**, sous elle le dock (assistant, terminal), et tout en bas les diagnostics |
 
 Les deux colonnes latérales se redimensionnent par leur séparateur et se replient
 chacune par son bouton de la barre d'outils (**Structure**, **Tools**) ; le centre
-prend la place, avec des largeurs minimales en petite fenêtre. Dans les colonnes
+prend la place, avec des largeurs minimales en petite fenêtre. Les diagnostics suivent le repli de la colonne de droite. Dans les colonnes
 centrale et droite, le séparateur horizontal se déplace, et chacun des quatre
 panneaux se replie jusqu'à son en-tête ou prend toute sa colonne le temps voulu
-(bouton d'agrandissement, qui rend ensuite la disposition précédente). Aucun
+(bouton d'agrandissement, qui rend ensuite la disposition précédente ; à droite,
+la place au-dessus des diagnostics). Aucun
 panneau n'est recréé : sessions, conversations, processus et défilements restent.
 
 - **Structure** : sous son en-tête, arborescence du cours avec vignettes, sur toute la hauteur,
@@ -62,14 +63,8 @@ panneau n'est recréé : sessions, conversations, processus et défilements rest
 
 À gauche de la barre d'outils, le bouton du dossier ouvert le nomme par ses deux
 derniers niveaux (`CM1 / fr`), son chemin complet en infobulle ; suit le document
-actif, en teinte secondaire. À droite, **Code: skip/run** puis, après un
-séparateur, les icônes avec infobulle :
-
-- **Structure** et **Tools** affichent ou masquent la colonne de gauche et celle
-  de droite.
-
-Puis, après un séparateur, les deux modes du centre, l'actif sur un fond, et la
-présentation :
+actif, en teinte secondaire. Au centre de la fenêtre, quelle que soit la largeur
+des deux côtés, le sélecteur des deux modes, l'actif sur un fond coloré :
 
 - **Overview** (`Ctrl+Shift+O`) remplace l'éditeur et la diapo par **une colonne par
   document** sous son nom ; les colonnes latérales restent. Passer dans l'éditeur
@@ -81,6 +76,15 @@ présentation :
   colonne tient la ligne du document (le sélectionner, son menu, y déposer pour
   ajouter à la fin), et un glisser près d'un bord fait défiler.
 - **Edit** rend l'éditeur et la diapo tels qu'ils étaient.
+
+En fenêtre étroite, le nom du dossier puis le texte à côté s'abrègent. À droite,
+**Code: skip/run** puis, après un séparateur, les icônes avec infobulle :
+
+- **Structure** et **Tools** affichent ou masquent la colonne de gauche et celle
+  de droite.
+
+Puis, après un séparateur :
+
 - **Present** ouvre la présentation courante à sa première diapo, en plein écran
   dans Chromium (voir [Présenter](#présenter)).
 
@@ -103,9 +107,9 @@ sélection, au focus, à la syntaxe, aux états, aux blocs et aux types de fichi
 La barre sous la diapo réunit :
 
 - à gauche, l'état du rendu : **Up to date**, **Rendering**, **Outdated** (saisie
-  pas encore enregistrée ou rien de compilé) ou **Error**. L'infobulle ajoute les
-  avertissements et « code cells not run » ; un clic ouvre le Render log. En
-  colonne étroite, seul le point coloré reste ;
+  pas encore enregistrée ou rien de compilé) ou **Error**. L'infobulle ajoute
+  « code cells not run » (les avertissements sont comptés sur l'onglet) ; un clic
+  ouvre le Render log. En colonne étroite, seul le point coloré reste ;
 - au centre, `X / N` et la diapo précédente ou suivante du document. Les étapes
   d'un quiz sont parcourues avant de passer à la voisine ;
 - à droite, les fragments et **live**.
@@ -115,12 +119,13 @@ les boutons voisins de `X / N`, et **↑** et **↓** (`Shift` : étendre) dépl
 la sélection dans Structure. Le panneau prend alors le clavier, et le rend à
 la sortie de la souris à ce qui l'avait (éditeur, arbre, terminal).
 
-Il n'y a pas de barre d'état globale. Les messages passagers (erreurs, conflits,
-rechargement) remplacent quelques secondes le nom du document dans l'en-tête de
-la fenêtre ; **Saved** reste dans l'en-tête de l'éditeur, l'état des sessions
-dans leurs onglets. Current
-Slide replié (ou en mode Overview), l'état du rendu n'est plus visible ; une
-erreur de compilation ouvre toujours le Render log.
+Il n'y a pas de barre d'état globale. Les informations passagères (rechargement,
+import, présentation) remplacent quelques secondes le nom du document dans
+l'en-tête de la fenêtre ; les échecs vont dans l'onglet **Errors** des
+[diagnostics](#diagnostics), et nulle part ailleurs. **Saved** reste dans
+l'en-tête de l'éditeur, l'état des sessions dans leurs onglets. Slide replié (ou
+en mode Overview), l'état du rendu n'est plus visible ; les compteurs des
+diagnostics le restent tant que la colonne de droite est affichée.
 
 ### Resources
 
@@ -154,20 +159,44 @@ des documents.
 
 ### Dock
 
-Ses onglets sont les conversations d'assistant, les terminaux et le **Render
-log**. `+` crée un assistant ou un terminal (zsh dans le dossier du document) ;
-`×` ou un clic du milieu ferme une session, et un terminal se renomme dans son
-onglet. Le dock se redimensionne par son séparateur, prend toute la colonne de droite et
-se replie jusqu'à son seul en-tête. Changer d'onglet, replier ou
-agrandir ne ferme rien : conversations, texte non envoyé et processus
-continuent. Une erreur de compilation amène le Render log au premier plan.
+Ses onglets sont les conversations d'assistant et les terminaux. `+` crée un
+assistant ou un terminal (zsh dans le dossier du document) ; `×` ou un clic du
+milieu ferme une session, et un terminal se renomme dans son onglet. Le dock se
+redimensionne par son séparateur, prend la place au-dessus des diagnostics et se
+replie jusqu'à son seul en-tête. Changer d'onglet, replier ou agrandir ne ferme
+rien : conversations, texte non envoyé et processus continuent.
+
+### Diagnostics
+
+Au bas de la colonne de droite, identiques dans les deux modes, deux onglets :
+
+- **Render log** : la sortie du dernier rendu, sélectionnable ;
+- **Errors** : ce que l'application n'a pas pu faire (enregistrement, opération,
+  fichiers, présentation, arrêt du backend, rendu en échec) et ses avertissements,
+  le plus récent en haut, avec l'heure. Une répétition est comptée sur sa ligne
+  (`×2`). Un rendu réussi retire les lignes de rendu de son document ; le bouton
+  de l'en-tête vide la liste, qui n'est pas conservée à la fermeture.
+
+Chaque onglet indique son nombre d'erreurs (rouge) et d'avertissements (ambre) ;
+rien quand il n'y en a pas. En colonne étroite, seules les icônes et les nombres
+restent. Le panneau est compact au départ, se redimensionne par son séparateur
+(les deux panneaux au-dessus gardent au moins 120 px chacun) et ne se replie pas
+seul. Une erreur ne change ni sa hauteur, ni l'onglet, ni la disposition. Un
+clic sur l'état du rendu sous la diapo y amène le Render log.
+
+Colonne de droite repliée, un point sur le bouton **Tools** résume les deux
+onglets : rouge s'il y a au moins une erreur, ambre s'il n'y a que des
+avertissements ; l'infobulle du bouton donne les nombres. Rien ne se déplie. Le
+point reste tant que la ligne est là : un échec d'enregistrement demeure signalé
+jusqu'à ce que la liste soit vidée, même après un enregistrement réussi.
 
 ### Ce qui est mémorisé
 
 Dans `$XDG_STATE_HOME/quarto-workbench/quickshell/workbench/` : dossier de travail,
 document et sélection, branches ouvertes, mode Overview, largeurs et repli des
 colonnes latérales, parts, repli et agrandissement des panneaux, part de
-l'arborescence des ressources, type de l'onglet actif.
+l'arborescence des ressources, type de l'onglet actif, onglet et hauteur des
+diagnostics.
 
 Les conversations et les processus ne survivent pas à la fermeture de la
 fenêtre. À la réouverture, un onglet actif de type terminal relance un shell, et

@@ -39,6 +39,7 @@ FloatingWindow {
     property string toolsMaximized: ""
     readonly property bool dockMaximized: toolsMaximized === "lower"
     property string dockKind: "assistant"
+    property string diagnosticsKind: "log"
     // Shares of the window width for the sides, the work taking the rest, then of its column for
     // the lower pane, 0 while its splitter has not been moved.
     property real structureShare: 0.2
@@ -46,6 +47,7 @@ FloatingWindow {
     property real editorShare: 0
     property real dockShare: 0
     property real resourceSplit: 0.45
+    property real diagnosticsShare: 0      // of the tools column; 0: compact
     property bool executeCode: false
 
     // Content of the selected slide, to find it again when lines move under it.
@@ -55,7 +57,8 @@ FloatingWindow {
     readonly property int currentPart: part < (slideOf(primary)?.parts?.length ?? 0) ? part : -1
     property var saved: ({})
     property string statusNotice: ""
-    property bool statusFailed: false
+    // What could not be done, newest first, for the Errors tab.
+    property var problems: []
     property var pendingSelect: null
     property var pendingSource: null
     property var closing: false
@@ -70,7 +73,7 @@ FloatingWindow {
         hash: backend.course ? slideOf(primary)?.hash ?? "" : saved.hash ?? "",
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
         workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
-        resourceSplit, dockKind, executeCode
+        resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, executeCode
     })
     property bool restored: false
     onPersistedChanged: if (restored) saveState.restart()
@@ -100,6 +103,9 @@ FloatingWindow {
         for (const name in persisted)
             if (!["course", "doc", "primary", "hash"].includes(name) && saved[name] !== undefined)
                 window[name] = saved[name];
+        // The render log was once a tab of the dock.
+        if (dockKind === "log")
+            dockKind = "assistant";
     }
 
     onVisibleChanged: if (!visible) {
@@ -159,6 +165,7 @@ FloatingWindow {
             window.selection = [];
             window.primary = "";
             editor.clear();
+            window.forget("render:");
             const first = resume ? window.saved.doc : documents[0]?.path ?? "";
             if (first) {
                 window.expanded = Object.assign({}, window.expanded, {[first]: true});
@@ -166,7 +173,7 @@ FloatingWindow {
                     hash: resume ? window.saved.hash : ""};
             }
             if (!first)
-                window.notify("No .qmd file in this folder.", true);
+                window.report("No .qmd file in this folder.", "warning");
             // A folder just chosen is kept at once; a resumed one after its selection is back.
             if (!resume) {
                 window.restored = true;
@@ -175,6 +182,7 @@ FloatingWindow {
         }
         onTreeUpdated: path => window.treeChanged(path)
         onLost: {
+            window.report(backend.crash, "error");
             editor.lost();
             window.presenting = false;
         }
@@ -185,7 +193,7 @@ FloatingWindow {
             window.saved = JSON.parse(JSON.stringify(window.persisted));
             send("open", {course: course.path});
             editor.flush();
-            window.notify("The backend was restarted; the undo history is lost.", true);
+            window.report("The backend was restarted; the undo history is lost.", "warning");
         }
         onMessage: event => window.handle(event)
     }
@@ -263,10 +271,29 @@ FloatingWindow {
         return doc ? doc.slice(0, doc.lastIndexOf("/")) : Quickshell.env("HOME");
     }
 
+    // Passing information goes to the top bar, a failure to the Errors tab and nowhere else.
     function notify(message, failed) {
+        if (failed) {
+            report(message, "error");
+            return;
+        }
         statusNotice = message;
-        statusFailed = !!failed;
         noticeTimer.restart();
+    }
+
+    // The same thing said again is counted rather than listed twice.
+    function report(message, severity, key = "") {
+        const same = item => item.message === message && item.key === key;
+        const count = (problems.find(same)?.count ?? 0) + 1;
+        if (severity === "error")
+            statusNotice = "";
+        problems = [{message, severity, key, count, time: Qt.formatTime(new Date(), "HH:mm:ss")}]
+            .concat(problems.filter(item => !same(item))).slice(0, 100);
+    }
+
+    // What a later success made obsolete.
+    function forget(prefix) {
+        problems = problems.filter(item => !item.key.startsWith(prefix));
     }
     Timer {
         id: noticeTimer
@@ -454,10 +481,10 @@ FloatingWindow {
         }
     }
 
-    // Brings the log forward; the sessions of the other tabs go on.
+    // Only asked for by hand: a failing render changes nothing in the layout.
     function showRenderLog() {
-        showDock();
-        dockKind = "log";
+        toolsOpen = true;
+        diagnosticsKind = "log";
     }
 
     function focusTree() {
@@ -738,15 +765,17 @@ FloatingWindow {
             if (event.doc === doc)
                 resources.reveal(event.paths);
         } else if (event.type === "removed") {
-            notify("A document was removed: " + documentLabel(event.doc), true);
+            report("A document was removed: " + documentLabel(event.doc), "warning");
         } else if (event.type === "render") {
+            const key = "render:" + event.doc;
             if (event.state === "error") {
-                // Present leaves the layout alone: its own message says what happened.
-                if (!presenting)
-                    showRenderLog();
-                notify("Render failed: the last valid thumbnails are kept.", true);
-            } else if (event.state === "ok" && !event.exact) {
-                notify("Some rendered slides could not be matched to the source.", true);
+                report("Render failed (" + documentLabel(event.doc) + "): the last valid thumbnails are kept.",
+                    "error", key);
+            } else if (event.state === "ok") {
+                forget(key);
+                if (!event.exact)
+                    report("Some rendered slides could not be matched to the source ("
+                        + documentLabel(event.doc) + ").", "warning", key);
             }
         } else if (event.type === "present") {
             presenting = event.state === "waiting";
@@ -815,104 +844,138 @@ FloatingWindow {
             anchors.fill: parent
             spacing: 0
 
-            RowLayout {
+            // The switch is placed on the middle of the window, whatever the two sides hold.
+            Item {
                 Layout.fillWidth: true
-                Layout.margins: 6
-                spacing: Shared.Config.compactSpacing
+                Layout.preferredHeight: modeSwitch.height + 12
 
-                // The working folder, by its parent and itself: many are named alike.
-                Shared.PopupActionButton {
-                    id: courseButton
-                    objectName: "folderButton"
-                    compact: true
-                    implicitWidth: folder.implicitWidth + 2 * Shared.Config.controlSpacing
-                    tooltip: backend.course ? backend.course.path + "\nCtrl+O" : "Choose the working folder (Ctrl+O)"
-                    onClicked: window.pickFolder()
-                    contentItem: RowLayout {
-                        id: folder
-                        spacing: Shared.Config.compactSpacing
-                        Caption {
-                            text: "\ueaf7"
-                            font.pixelSize: Shared.Config.iconSize
-                        }
-                        Caption {
-                            objectName: "folderLabel"
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: 360
-                            text: backend.course?.path.split("/").filter(Boolean).slice(-2).join(" / ")
-                                ?? "Open folder"
-                            // The folder itself stays readable.
-                            elide: Text.ElideLeft
-                        }
-                        Caption {
-                            text: "\ueab4"
-                            color: Shared.Config.textSecondary
+                RowLayout {
+                    x: 6
+                    width: modeSwitch.x - x - Shared.Config.controlSpacing
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Shared.Config.compactSpacing
+
+                    // The working folder, by its parent and itself: many are named alike.
+                    Shared.PopupActionButton {
+                        id: courseButton
+                        objectName: "folderButton"
+                        compact: true
+                        implicitWidth: folder.implicitWidth + 2 * Shared.Config.controlSpacing
+                        // In a narrow window it shortens rather than reach the middle of the bar.
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 4 * Shared.Config.controlHeight
+                        Layout.maximumWidth: implicitWidth
+                        tooltip: backend.course ? backend.course.path + "\nCtrl+O" : "Choose the working folder (Ctrl+O)"
+                        onClicked: window.pickFolder()
+                        contentItem: RowLayout {
+                            id: folder
+                            spacing: Shared.Config.compactSpacing
+                            Caption {
+                                text: "\ueaf7"
+                                font.pixelSize: Shared.Config.iconSize
+                            }
+                            Caption {
+                                objectName: "folderLabel"
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 360
+                                text: backend.course?.path.split("/").filter(Boolean).slice(-2).join(" / ")
+                                    ?? "Open folder"
+                                // The folder itself stays readable.
+                                elide: Text.ElideLeft
+                            }
+                            Caption {
+                                text: "\ueab4"
+                                color: Shared.Config.textSecondary
+                            }
                         }
                     }
-                }
-                // The document, or for a few seconds what the application has to say.
-                Caption {
-                    objectName: "notice"
-                    Layout.fillWidth: true
-                    Layout.leftMargin: Shared.Config.compactSpacing
-                    text: window.statusNotice || (window.doc ? window.documentLabel(window.doc) : "")
-                    color: window.statusNotice && window.statusFailed ? Shared.Config.danger
-                        : Shared.Config.textSecondary
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    text: window.executeCode ? "Code: run" : "Code: skip"
-                    tooltip: "Whether rendering executes the code cells of the document"
-                    onClicked: {
-                        window.executeCode = !window.executeCode;
-                        window.render();
+                    // The document, or for a few seconds what the application has to say.
+                    Caption {
+                        objectName: "notice"
+                        Layout.fillWidth: true
+                        // It takes what the folder leaves, a message keeping room to be read.
+                        Layout.preferredWidth: 0
+                        Layout.minimumWidth: window.statusNotice ? 5 * Shared.Config.controlHeight
+                            : 2 * Shared.Config.controlHeight
+                        Layout.leftMargin: Shared.Config.compactSpacing
+                        text: window.statusNotice || (window.doc ? window.documentLabel(window.doc) : "")
+                        color: Shared.Config.textSecondary
                     }
                 }
-                Shared.Separator {
-                    implicitWidth: Shared.Config.borderWidth
-                    implicitHeight: Shared.Config.controlHeight - 8
+                ModeSwitch {
+                    id: modeSwitch
+                    objectName: "modeSwitch"
+                    anchors.centerIn: parent
+                    overview: window.overview
+                    onChosen: overview => window.overview = overview
                 }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "\uebf3"
-                    tooltip: "Structure"
-                    onClicked: window.structureOpen = !window.structureOpen
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "\uebf4"
-                    tooltip: "Tools"
-                    onClicked: window.toolsOpen = !window.toolsOpen
-                }
-                Shared.Separator {
-                    implicitWidth: Shared.Config.borderWidth
-                    implicitHeight: Shared.Config.controlHeight - 8
-                }
-                // The two layouts, the active one marked, then the presentation itself.
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: !window.overview
-                    glyph: "\ueb86"
-                    tooltip: "Overview (Ctrl+Shift+O)"
-                    onClicked: window.overview = true
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: window.overview
-                    glyph: "\uebf7"
-                    tooltip: "Edit"
-                    onClicked: window.overview = false
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "\udb81\udc0d"
-                    enabled: window.doc !== ""
-                    tooltip: "Present"
-                    onClicked: window.present()
+                RowLayout {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Shared.Config.compactSpacing
+
+                    Shared.PopupActionButton {
+                        compact: true
+                        quiet: true
+                        text: window.executeCode ? "Code: run" : "Code: skip"
+                        tooltip: "Whether rendering executes the code cells of the document"
+                        onClicked: {
+                            window.executeCode = !window.executeCode;
+                            window.render();
+                        }
+                    }
+                    Shared.Separator {
+                        implicitWidth: Shared.Config.borderWidth
+                        implicitHeight: Shared.Config.controlHeight - 8
+                    }
+                    Shared.PopupActionButton {
+                        compact: true
+                        quiet: true
+                        glyph: "\uebf3"
+                        tooltip: "Structure"
+                        onClicked: window.structureOpen = !window.structureOpen
+                    }
+                    Shared.PopupActionButton {
+                        compact: true
+                        quiet: true
+                        glyph: "\uebf4"
+                        // While the column is folded away, a dot tells what its diagnostics hold.
+                        readonly property int errors: diagnostics.logErrors + diagnostics.errors
+                        readonly property int warnings: diagnostics.logWarnings + diagnostics.warnings
+                        readonly property bool signalling: !window.toolsOpen && errors + warnings > 0
+                        tooltip: !signalling ? "Tools"
+                            : "Tools\nRender log: " + diagnostics.logErrors + " error(s), "
+                                + diagnostics.logWarnings + " warning(s)\nErrors: " + diagnostics.errors
+                                + " error(s), " + diagnostics.warnings + " warning(s)"
+                        Accessible.name: "Tools"
+                        Accessible.description: signalling ? tooltip : ""
+                        onClicked: window.toolsOpen = !window.toolsOpen
+
+                        Rectangle {
+                            objectName: "toolsIndicator"
+                            visible: parent.signalling
+                            x: parent.width - width - 2
+                            y: 2
+                            width: 7
+                            height: width
+                            radius: width / 2
+                            color: parent.errors ? Shared.Config.danger : Shared.Config.stateWarning
+                        }
+                    }
+                    Shared.Separator {
+                        implicitWidth: Shared.Config.borderWidth
+                        implicitHeight: Shared.Config.controlHeight - 8
+                    }
+                    // The presentation itself.
+                    Shared.PopupActionButton {
+                        compact: true
+                        quiet: true
+                        glyph: "\udb81\udc0d"
+                        enabled: window.doc !== ""
+                        tooltip: "Present"
+                        onClicked: window.present()
+                    }
                 }
             }
 
@@ -1030,51 +1093,84 @@ FloatingWindow {
                     onMoved: delta => window.toolsShare
                         = columns.toolsFit(columns.toolsWidth - delta) / columns.width
                 }
-                // Resources over the dock of assistants, terminals and render log.
-                SplitColumn {
-                    id: tools
+                // Resources over the dock of assistants and terminals, the diagnostics always under both.
+                Item {
+                    id: side
                     visible: window.toolsOpen
                     x: columns.width - columns.toolsWidth + 4
                     y: 4
                     width: columns.toolsWidth - 8
                     height: parent.height - 8
-                    name: "toolsColumnSplitter"
-                    upper: resources
-                    lower: dock
-                    upperHeader: resources.implicitHeight
-                    lowerHeader: dock.headerHeight
-                    upperOpen: window.resourcesOpen
-                    lowerOpen: window.dockOpen
-                    maximized: window.toolsMaximized
-                    share: window.dockShare
-                    preferred: height * 0.6
-                    onShareChosen: share => window.dockShare = share
 
-                    Rectangle {
-                        z: -1
-                        visible: resources.visible
-                        anchors.fill: resources
-                        anchors.margins: -Shared.Config.compactSpacing
-                        color: Shared.Config.surfacePanel
+                    // The two panes above keep their least height.
+                    function diagnosticsFit(wanted) {
+                        const least = diagnostics.headerHeight + 48;
+                        return Math.round(Math.max(least, Math.min(wanted,
+                            height - 2 * tools.minimum - 2 * diagnosticsSplitter.height)));
                     }
-                    ResourcePane {
-                        id: resources
-                        open: window.resourcesOpen
-                        onToggled: window.foldPane("resources")
-                        maximized: window.toolsMaximized === "upper"
-                        onMaximizeRequested: window.maximizePane("resources")
-                        split: window.resourceSplit
-                        onSplitMoved: share => window.resourceSplit = share
-                        backend: backend
-                        app: window
+
+                    SplitColumn {
+                        id: tools
+                        width: parent.width
+                        height: parent.height - diagnostics.height - diagnosticsSplitter.height
+                        name: "toolsColumnSplitter"
+                        upper: resources
+                        lower: dock
+                        upperHeader: resources.implicitHeight
+                        lowerHeader: dock.headerHeight
+                        upperOpen: window.resourcesOpen
+                        lowerOpen: window.dockOpen
+                        maximized: window.toolsMaximized
+                        share: window.dockShare
+                        preferred: height * 0.6
+                        onShareChosen: share => window.dockShare = share
+
+                        Rectangle {
+                            z: -1
+                            visible: resources.visible
+                            anchors.fill: resources
+                            anchors.margins: -Shared.Config.compactSpacing
+                            color: Shared.Config.surfacePanel
+                        }
+                        ResourcePane {
+                            id: resources
+                            open: window.resourcesOpen
+                            onToggled: window.foldPane("resources")
+                            maximized: window.toolsMaximized === "upper"
+                            onMaximizeRequested: window.maximizePane("resources")
+                            split: window.resourceSplit
+                            onSplitMoved: share => window.resourceSplit = share
+                            backend: backend
+                            app: window
+                        }
+                        Dock {
+                            id: dock
+                            app: window
+                            backend: backend
+                            service: assistantService
+                            overlay: content
+                            foldedHeight: tools.unfolded
+                        }
                     }
-                    Dock {
-                        id: dock
+                    Splitter {
+                        id: diagnosticsSplitter
+                        objectName: "diagnosticsSplitter"
+                        z: 1
+                        horizontal: true
+                        y: tools.height
+                        width: parent.width
+                        height: implicitHeight
+                        onMoved: delta => window.diagnosticsShare
+                            = side.diagnosticsFit(diagnostics.height - delta) / side.height
+                    }
+                    Diagnostics {
+                        id: diagnostics
+                        y: parent.height - height
+                        width: parent.width
+                        height: side.diagnosticsFit(window.diagnosticsShare > 0
+                            ? side.height * window.diagnosticsShare : 132)
                         app: window
                         backend: backend
-                        service: assistantService
-                        overlay: content
-                        foldedHeight: tools.unfolded
                     }
                 }
             }

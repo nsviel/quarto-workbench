@@ -13,7 +13,7 @@ ScrollView {
         selectByMouse: true
         textFormat: TextEdit.PlainText
         wrapMode: TextEdit.Wrap
-        text: root.backend.crash || root.backend.renderStatus.log || "No render yet."
+        text: root.backend.renderStatus.log || "No render yet."
         color: root.backend.renderStatus.state === "error" ? Shared.Config.textPrimary : Shared.Config.textSecondary
         font.family: Shared.Config.fontFamily
         font.pixelSize: Shared.Config.popupFontSecondary

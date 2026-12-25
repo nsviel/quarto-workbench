@@ -486,7 +486,7 @@ Item {
         if (conflict) {
             // The view follows when the conflict is settled; anything else would apply too late.
             if (key !== "show")
-                app.notify("Not done: settle the conflict shown in the editor first.", true);
+                app.report("Not done: settle the conflict shown in the editor first.", "warning");
             return;
         }
         afterSave = afterSave.filter(item => !key || item.key !== key).concat([{key, action}]);
@@ -660,7 +660,7 @@ Item {
                 beforeSnippet = before;
                 if (doc !== path || !highlight.item.replace(square.position, square.value, chosen)) {
                     beforeSnippet = null;
-                    app.notify("The text changed: the colour was not written.", true);
+                    app.report("The text changed: the colour was not written.", "warning");
                     return;
                 }
                 flush();

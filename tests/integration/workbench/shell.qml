@@ -182,6 +182,22 @@ ShellRoot {
             backend.patch("thumbs", slide.doc, Object.assign({}, backend.thumbs[slide.doc],
                 {[slide.hash]: Array(count).fill(image)}));
         }
+        // Left edge and width of the mode switch, and the window width.
+        function modeSwitch(): string {
+            const item = named(window.contentItem, "modeSwitch");
+            return JSON.stringify([item.mapToItem(window.contentItem, 0, 0).x, item.width,
+                window.contentItem.width]);
+        }
+        // Where the items left of the switch end, and where those right of it begin.
+        function barSides(): string {
+            const item = named(window.contentItem, "modeSwitch");
+            const notice = named(window.contentItem, "notice");
+            const code = control(window.contentItem, "Code: skip");
+            return JSON.stringify([notice.mapToItem(window.contentItem, notice.width, 0).x,
+                code.mapToItem(window.contentItem, 0, 0).x, notice.width]);
+        }
+        function resize(width: int): void { mouse.Window.window.width = width; }
+        function resizeHeight(height: int): void { mouse.Window.window.height = height; }
         function widths(): string {
             const size = name => pane(name).visible ? pane(name).width : 0;
             return JSON.stringify({window: window.contentItem.width, tree: size("StructurePane"),
@@ -203,6 +219,8 @@ ShellRoot {
                 thumbs: Object.keys(backend.thumbs[window.doc] ?? {}).length,
                 rows: pane("StructurePane").rows.map(row => [row.kind, row.title, row.id]),
                 notice: window.statusNotice, reply: reply, dock: dockState(), layout: layoutState(),
+                problems: window.problems.map(item => [item.severity, item.message, item.count]),
+                diagnostics: diagnosticsState(),
                 tree: data ? data.tree : null
             });
         }
@@ -644,7 +662,35 @@ ShellRoot {
             const dock = pane("Dock");
             dock.show("terminal", dock.terminalSessions[index]);
         }
-        function showLog(): void { pane("Dock").show("log"); }
+        function showLog(): void { window.showRenderLog(); }
+        // The Tools button: its dot, what it says, and where it and the switch are.
+        function toolsButton(): string {
+            const dot = named(window.contentItem, "toolsIndicator");
+            const button = dot.parent;
+            const place = item => [item.mapToItem(window.contentItem, 0, 0).x,
+                item.mapToItem(window.contentItem, 0, 0).y, item.width, item.height];
+            return JSON.stringify({dot: dot.visible ? dot.color.toString() : "", tooltip: button.tooltip,
+                button: place(button), mode: place(named(window.contentItem, "modeSwitch"))});
+        }
+        function diagnosticsState(): var {
+            const item = pane("Diagnostics");
+            const at = item.mapToItem(window.contentItem, 0, 0);
+            const counts = name => {
+                const row = named(item, name);
+                return [row.errors, row.warnings];
+            };
+            // The right edge of what the header shows, to tell it fits.
+            const edges = ["Render log", "Errors", "Clear the errors"].map(label => control(item, label))
+                .filter(tab => tab).map(tab => tab.mapToItem(item, tab.width, 0).x);
+            return {visible: item.visible, kind: window.diagnosticsKind, x: at.x, y: at.y, width: item.width,
+                height: item.height, bottom: window.contentItem.height - at.y - item.height, edges,
+                log: counts("logCounts"), errors: counts("errorCounts")};
+        }
+        // A log as q2 would give it, and a failure as the application would record it.
+        function fakeLog(state: string, log: string): void {
+            pane("StructurePane").backend.renderStatus = {state, log: JSON.parse(log)};
+        }
+        function report(message: string, severity: string): void { window.report(message, severity); }
         function closeAssistant(key: int): void { pane("Dock").closeAssistant(key); }
         function closeTerminal(index: int): void {
             const dock = pane("Dock");
@@ -661,12 +707,12 @@ ShellRoot {
         function mark(): void {
             shell.marked = ["StructurePane", "EditorPane", "PreviewPane", "ResourcePane", "Dock"].map(pane)
                 .concat([named(window.contentItem, "overview"), pane("Dock").panel(pane("Dock").assistant),
-                    pane("Dock").terminals?.selected ?? window]);
+                    pane("Dock").terminals?.selected ?? window, pane("Diagnostics")]);
         }
         function same(): bool {
             const now = ["StructurePane", "EditorPane", "PreviewPane", "ResourcePane", "Dock"].map(pane)
                 .concat([named(window.contentItem, "overview"), pane("Dock").panel(pane("Dock").assistant),
-                    pane("Dock").terminals?.selected ?? window]);
+                    pane("Dock").terminals?.selected ?? window, pane("Diagnostics")]);
             return now.length === shell.marked.length && now.every((item, at) => item === shell.marked[at]);
         }
         function shellText(text: string): void { pane("Dock").terminals.selected.terminal.session.sendText(text); }

@@ -188,12 +188,9 @@ ColumnLayout {
                 readonly property color tone: root.renderState === "Error" ? Shared.Config.danger
                     : root.renderState === "Rendering" ? Shared.Config.stateWarning
                     : root.renderState === "Outdated" ? Shared.Config.textMuted : Shared.Config.success
-                // The warnings of the last render, and what it left out.
-                readonly property string details: [
-                    root.backend.renderStatus.state === "ok" && root.backend.renderStatus.warnings > 0
-                        ? root.backend.renderStatus.warnings + " warning(s)" : "",
-                    root.backend.renderStatus.skippedCode === true ? "code cells not run" : ""
-                ].filter(text => text).join(" · ")
+                // What the last render left out. Its warnings are counted on the Render log tab.
+                readonly property string details: root.backend.renderStatus.skippedCode === true
+                    ? "code cells not run" : ""
 
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter

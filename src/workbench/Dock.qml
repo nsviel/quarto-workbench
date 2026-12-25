@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../core/ui" as Shared
 
-// Assistants, terminals and the render log under Resources. Sessions are only hidden when another
+// Assistants and terminals under Resources. Sessions are only hidden when another
 // tab is shown or the dock is folded: conversations and processes go on.
 Item {
     id: root
@@ -17,7 +17,6 @@ Item {
     property real foldedHeight: 300
 
     readonly property real headerHeight: header.height
-    readonly property bool narrow: width < 420
     readonly property var terminals: terminalLoader.item?.service ?? null
     readonly property var terminalSessions: terminals?.sessions ?? []
     property int assistant: 1
@@ -75,8 +74,8 @@ Item {
                 assistant = assistants.get(Math.min(i, assistants.count - 1)).key;
             break;
         }
-        if (!assistants.count && app.dockKind === "assistant")
-            app.dockKind = "log";
+        if (!assistants.count && app.dockKind === "assistant" && terminalSessions.length)
+            app.dockKind = "terminal";
     }
 
     function newTerminal() {
@@ -195,19 +194,7 @@ Item {
 
             }
 
-            // Outside the strip: the log and the new session stay reachable with many sessions.
-            Shared.PanelTab {
-                glyph: "󰦨"
-                text: root.narrow ? "" : "Render log"
-                Accessible.name: "Render log"
-                variant: Shared.PanelTab.Primary
-                Layout.fillHeight: true
-                selected: root.app.dockKind === "log"
-                statusText: root.backend.renderStatus.state === "error" ? "Render failed" : ""
-                statusColor: Shared.Config.danger
-                onClicked: root.show("log")
-            }
-
+            // Outside the strip: the new session stays reachable with many sessions.
             Shared.PopupActionButton {
                 id: addButton
                 quiet: true
@@ -280,7 +267,7 @@ Item {
             ignoreUnknownSignals: true
             function onEmptied() {
                 if (root.app.dockKind === "terminal")
-                    root.app.dockKind = assistants.count ? "assistant" : "log";
+                    root.app.dockKind = "assistant";
             }
         }
         Caption {
@@ -290,11 +277,11 @@ Item {
             color: Shared.Config.textSecondary
         }
 
-        RenderLog {
-            anchors.fill: parent
-            anchors.margins: Shared.Config.compactSpacing
-            visible: root.app.dockKind === "log"
-            backend: root.backend
+        Caption {
+            anchors.centerIn: parent
+            visible: root.app.dockKind === "assistant" && !assistants.count
+            text: "No session: + opens one."
+            color: Shared.Config.textSecondary
         }
     }
 }
