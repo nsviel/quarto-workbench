@@ -174,6 +174,14 @@ def context(root):
     return inherited, yaml_list(project[1], "render") if project else []
 
 
+def output_folder(root):
+    """`project.output-dir` as a folder inside the project, "" without one."""
+    project = block_of(lines_of(root / "_quarto.yml"), "project")
+    found = block_of(project[1], "output-dir", indented=True) if project else None
+    name = os.path.normpath(found[0].strip("\"'")) if found and found[0] else "."
+    return "" if name == "." or name.startswith(("..", "/")) else name
+
+
 def glob_pattern(glob):
     parts = re.split(r"(\*\*/|\*\*|\*|\?)", glob.removeprefix("./").strip("/"))
     wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}

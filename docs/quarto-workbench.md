@@ -549,7 +549,36 @@ Typing in the editor is never refused for these reasons.
 The Quarto context is copied under `$XDG_CACHE_HOME/quarto-workbench/`, the
 presentation compiled there by `q2`, then captured by a headless Chromium.
 Presentations of one context share that copy: one render runs at a time, and
-each has its own page and `_files` folder. The
+each has its own page and `_files` folder.
+
+**The copy** is kept and brought up to date before each render; it is not rebuilt.
+
+- A file is copied when it is new or changed: other size or modification time,
+  or changed since it was copied (change time). Configuration and resources are
+  files like the others.
+- What was deleted or renamed, or turned from a file into a folder or back, is
+  removed first. A rename copies the file again.
+- Not copied: `.git`, `.quarto`, virtual environments, `__pycache__`,
+  `node_modules`, `dist`, `_output`, `_site` at any depth, and the
+  `project.output-dir` of the context. Everything else of a project is,
+  referenced or not: videos and datasets take their size twice on disk, and a
+  context over 3 GiB is refused.
+- A document without `_quarto.yml` has a copy of its own: the document, the
+  loose styles, scripts and images beside it, `content/`, `image/`, `images/`,
+  `_extensions/`, `style/`, and the files it references at or below its folder
+  (through included `.qmd` files too).
+- The sources are only read. Code run by a render works in the copy, but what it
+  writes by an absolute path is not contained.
+- A change elsewhere than in the presentation shown (configuration, image,
+  extension) is taken up by the next render: `F5`.
+
+Measured on 25 December 2026 (ext4, no reflinks): on the Big Data lectures
+(about 125 MB), a render takes 0.12 s at most with an empty copy and 50 to 80 ms
+after, in either layout, thumbnails not counted. On a synthetic centralized
+project of 3,600 files and 2.9 GB, of which 0.5 GB of old output: the first copy
+takes 0.4 s to return and the disk then writes it behind; an up-to-date check
+takes 50 ms. `q2` itself rewrites the declared `resources` into the output at
+every render. The
 render writes nothing in the course. The selection and the visible slides are
 captured first; after an error, the last valid thumbnails remain shown. Code cells
 are not executed by default (**Code: skip/run** toggle of the toolbar). The "live"
@@ -768,8 +797,20 @@ unfold everything 41 → 37 ms, typing 16 → 20 ms, typing in a folded file
 ## Limits
 
 - No interactive preview built into the window (Qt WebEngine unavailable).
-- References to files outside the Quarto context are not followed by the render
-  copy. A centralized project is copied whole (3 GiB at most).
+- References to files outside the Quarto context (without `_quarto.yml`, outside
+  the folder of the document) are not followed by the render copy. Nor is, in
+  that last case, a file only named by a stylesheet or a YAML key, in a folder
+  not listed above.
+- A project is copied whole (3 GiB at most); see
+  [the copy](#rendering-and-thumbnails). Copies of projects moved or removed
+  stay in `$XDG_CACHE_HOME/quarto-workbench/render` until it is emptied.
+- Presentations are not searched in folders named `archive`, `dist`, `_output`,
+  `_site`, `venv` or `node_modules`, nor through symbolic links to folders. A
+  link to a parent folder would be followed round by the render copy.
+- Only `_quarto.yml` marks a context, not `_quarto.yaml`.
+- A `.qmd` kept as documentation (in `docs/`, say) under a project whose format
+  is `revealjs`, with no format of its own, is listed as a presentation:
+  declare its format, or leave it out with `project.render`.
 - Included fragments are not listed or edited in Workbench, and are not expanded
   in **Structure**: slide headings in a fragment show in the deck only, with the
   "could not be matched" warning. A change to a fragment alone does not trigger a

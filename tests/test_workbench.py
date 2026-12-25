@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -782,6 +783,87 @@ class Quiz(unittest.TestCase):
         quiz = document.slides()[1]
         self.assertIn(("slide", quiz.start, document.content_end(quiz.start, quiz.end) - 1),
                       [(box["kind"], box["first"], box["last"]) for box in boxes])
+
+
+class Mirror(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.source, self.target = Path(temporary.name, "source"), Path(temporary.name, "target")
+        self.source.mkdir()
+        self.target.mkdir()
+
+    def put(self, name, text="x"):
+        path = self.source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def assert_mirrored(self):
+        render.sync(*render.inventory(self.source), self.target)
+        tree = lambda root: {path.relative_to(root).as_posix(): path.is_file() and path.read_bytes()
+                             for path in root.rglob("*")}
+        self.assertEqual(tree(self.target), tree(self.source))
+
+    def test_deletions_renames_and_kind_changes(self):
+        self.put("folder/a")
+        self.put("leaf")
+        self.put("tree/b")
+        self.assert_mirrored()
+        os.rename(self.source / "folder", self.source / "renamed")
+        (self.source / "leaf").unlink()
+        self.put("leaf/now/a/folder")
+        shutil.rmtree(self.source / "tree")
+        self.put("tree", "now a file")
+        self.assert_mirrored()
+
+    def test_changes_that_keep_size_and_time_or_are_read_only(self):
+        kept, locked = self.put("kept", "a"), self.put("locked", "1")
+        locked.chmod(0o444)
+        self.assert_mirrored()
+        time.sleep(0.02)                # past the granularity of change times
+        status = kept.stat()
+        kept.write_text("b")
+        os.utime(kept, ns=(status.st_atime_ns, status.st_mtime_ns))
+        locked.chmod(0o644)
+        locked.write_text("22")
+        locked.chmod(0o444)
+        self.assert_mirrored()
+        copy = self.target / "kept"
+        before = copy.stat().st_ctime_ns
+        self.assert_mirrored()
+        self.assertEqual(copy.stat().st_ctime_ns, before, "unchanged files are not copied again")
+
+    def test_generated_folders_stay_and_the_configured_output_is_not_copied(self):
+        self.put("_quarto.yml", "project:\n  output-dir: ./build/\n")
+        self.put("build/old.html")
+        self.put("content/build/kept")
+        self.put("docs/kept")
+        (self.target / "_qwb").mkdir()
+        (self.target / "_qwb/page.html").write_text("page")
+        self.assertEqual(project.output_folder(self.source), "build")
+        render.sync(*render.inventory(self.source, "build"), self.target)
+        self.assertFalse((self.target / "build").exists())
+        for name in ("_qwb/page.html", "content/build/kept", "docs/kept"):
+            self.assertTrue((self.target / name).is_file(), name)
+
+    def test_a_document_without_a_project_takes_what_it_names(self):
+        document = self.put("talk.qmd", "![](docs/figure.svg)\n{{< include docs/part.qmd >}}\n"
+                                        "![](../outside.svg)\n")
+        self.put("docs/part.qmd", "![](deeper/in.svg)\n")
+        self.put("docs/figure.svg")
+        self.put("docs/deeper/in.svg")
+        self.put("docs/unused.svg")
+        self.put("content/a.csv")
+        (self.source.parent / "outside.svg").write_text("x")
+        files = render.lone_inventory(document)[1]
+        self.assertEqual(sorted(path.as_posix() for path in files),
+                         ["content/a.csv", "docs/deeper/in.svg", "docs/figure.svg", "docs/part.qmd", "talk.qmd"])
+        (self.target / "talk.html").write_text("page")
+        (self.target / "gone.css").write_text("x")
+        render.sync(*render.lone_inventory(document), self.target, outputs={"talk.html"})
+        self.assertTrue((self.target / "talk.html").is_file())
+        self.assertFalse((self.target / "gone.css").exists())
 
 
 class Alignment(unittest.TestCase):

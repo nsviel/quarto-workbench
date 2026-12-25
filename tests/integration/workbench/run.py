@@ -2976,7 +2976,7 @@ CENTRAL = {
                    "format:\n  revealjs:\n    width: 1200\nresources:\n  - src/CM1/content/pixel.png\n",
     "_extensions/own/own.scss": ".shared-class { color: red; }\n",
     "src/CM1/fr.qmd": "---\ntitle: Cours un\n---\n\n## Alpha\n\n![](content/pixel.png)\n\n"
-                      "## Beta\n\nfr\n\n{{< include content/part.qmd >}}\n",
+                      "## Beta\n\nfr\n\n![](docs/figure.png)\n\n{{< include content/part.qmd >}}\n",
     "src/CM1/en.qmd": "---\ntitle: Lecture one\n---\n\n## Alpha\n\nen\n\n## Gamma\n\nen\n",
     "src/CM1/content/part.qmd": "Included text.\n",
     "src/CM2/fr.qmd": "---\ntitle: Cours un\n---\n\n## Delta\n\nd\n\n## Epsilon\n\ne\n",
@@ -2992,6 +2992,8 @@ def central_scenario(session):
         (course / name).parent.mkdir(parents=True, exist_ok=True)
         (course / name).write_text(text)
     png(course / "src/CM1/content/pixel.png")
+    (course / "src/CM1/docs").mkdir()
+    png(course / "src/CM1/docs/figure.png")
     (course / "src/CM3").mkdir()
     fr, en, other = (course / "src" / name for name in ("CM1/fr.qmd", "CM1/en.qmd", "CM2/fr.qmd"))
     sources = digests(course)

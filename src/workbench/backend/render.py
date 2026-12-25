@@ -17,7 +17,7 @@ import subprocess
 import time
 import unicodedata
 
-from project import RENDER_EXCLUDED, project_root
+from project import RENDER_EXCLUDED, output_folder, project_root, read, references
 import qmd
 
 CAPTURE_WIDTH = 960
@@ -37,36 +37,97 @@ def image_format():
 
 # --- Mirror and q2 -------------------------------------------------------------------------------
 
-def sync(source, target, limit=3 << 30):
-    """Copy the changed files of a project and drop the ones that disappeared."""
-    wanted, size = set(), 0
-    for directory, names, files in os.walk(source, followlinks=True):
-        names[:] = [name for name in names if name not in RENDER_EXCLUDED]
+def inventory(source, skipped=""):
+    """(folders, {relative path: file}) of what a render may read below `source`."""
+    folders, files = set(), {}
+    for directory, names, found in os.walk(source, followlinks=True):
         relative = Path(directory).relative_to(source)
-        (target / relative).mkdir(parents=True, exist_ok=True)
-        for name in files:
-            origin, copy = Path(directory) / name, target / relative / name
-            try:
-                status = origin.stat()
-            except OSError:
+        names[:] = [name for name in names
+                    if name not in RENDER_EXCLUDED and (relative / name).as_posix() != skipped]
+        folders.add(relative)
+        files.update({relative / name: Path(directory) / name for name in found})
+    return folders, files
+
+
+def lone_inventory(document):
+    """The same for a document without a project: itself, the folders and loose files beside it that
+    it can reasonably refer to, and whatever else it names at or below its folder."""
+    root = document.parent
+    folders, files = {Path(".")}, {Path(document.name): document}
+    for name in ("content", "image", "images", "_extensions", "style"):
+        if (root / name).is_dir():
+            below, found = inventory(root / name)
+            folders.update(name / folder for folder in below)
+            files.update({name / relative: path for relative, path in found.items()})
+    files.update({Path(item.name): item for item in root.iterdir()
+                  if item.is_file() and item.suffix in (".css", ".scss", ".js", ".png", ".jpg", ".svg")})
+    pending = [document]
+    while pending:
+        source = pending.pop()
+        try:
+            named = references(read(source))
+        except (OSError, UnicodeError):
+            continue
+        for reference in named:
+            path = Path(os.path.normpath(source.parent / reference.split("#")[0].split("?")[0]))
+            if not path.is_relative_to(root) or not path.is_file():
                 continue
-            size += status.st_size
-            if size > limit:
-                raise RenderError("This project is too large to be mirrored for rendering.")
-            wanted.add(relative / name)
-            try:
-                current = copy.stat()
-                if current.st_size == status.st_size and current.st_mtime_ns == status.st_mtime_ns:
-                    continue
-            except OSError:
-                pass
-            shutil.copy2(origin, copy)
-    for directory, names, files in os.walk(target):
+            relative = path.relative_to(root)
+            if relative not in files:
+                files[relative] = path
+                folders.update(relative.parents)
+                if path.suffix == ".qmd":
+                    pending.append(path)
+    return folders, files
+
+
+def sync(folders, files, target, outputs=(), limit=3 << 30):
+    """Make `target` mirror these folders and files, copying only what changed.
+
+    Whatever else it holds is removed, except generated folders and the `outputs` of the render.
+    """
+    statuses, size = {}, 0
+    for relative, origin in files.items():
+        try:
+            statuses[relative] = origin.stat()
+        except OSError:
+            continue
+        size += statuses[relative].st_size
+        if size > limit:
+            raise RenderError("This project is too large to be mirrored for rendering.")
+    # What disappeared, or turned from a file into a folder or back, goes before anything is copied.
+    for directory, names, found in os.walk(target):
         relative = Path(directory).relative_to(target)
-        names[:] = [name for name in names if name not in RENDER_EXCLUDED and name != ".quarto"]
-        for name in files:
-            if relative / name not in wanted:
+        descend = []
+        for name in names:
+            if name in RENDER_EXCLUDED or name == ".quarto" or (relative / name).as_posix() in outputs:
+                continue
+            if relative / name in folders:
+                descend.append(name)
+            else:
+                shutil.rmtree(Path(directory) / name)
+        names[:] = descend
+        for name in found:
+            if relative / name not in statuses and (relative / name).as_posix() not in outputs:
                 (Path(directory) / name).unlink()
+    for folder in sorted(folders):
+        (target / folder).mkdir(parents=True, exist_ok=True)
+    for relative, status in statuses.items():
+        copy = target / relative
+        try:
+            current = copy.stat()
+            # A source changed after it was copied has a later change time, whatever its size and
+            # modification time say.
+            if current.st_size == status.st_size and current.st_mtime_ns == status.st_mtime_ns \
+                    and status.st_ctime_ns <= current.st_ctime_ns:
+                continue
+            copy.unlink()           # it may be read-only, as its source was
+        except FileNotFoundError:
+            pass
+        try:
+            shutil.copy2(files[relative], copy)
+        except FileNotFoundError:
+            continue                # removed meanwhile, such as the temporary file of a save
 
 
 def executable_cells(text):
@@ -106,29 +167,24 @@ def q2_render(document, mirrors, execute=False, on_start=lambda: None):
     if not os.access(command, os.X_OK):
         raise RenderError("Quarto 2 (q2) is not installed: expected it on PATH or in ~/.local/bin.")
     root = project_root(document)
-    target = mirrors / hashlib.sha256(str(root).encode()).hexdigest()[:16]
+    configured = (root / "_quarto.yml").is_file()
+    # One mirror per project, shared by its presentations; one per document without a project.
+    target = mirrors / hashlib.sha256(str(root if configured else document).encode()).hexdigest()[:16]
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     relative = document.relative_to(root)
-    if (root / "_quarto.yml").is_file():
-        sync(root, target)
-    else:
-        # A lone document: mirror only itself and the folders it can reasonably refer to.
-        shutil.copy2(document, target / relative)
-        for name in ("content", "image", "images", "_extensions", "style"):
-            if (root / name).is_dir():
-                sync(root / name, target / name)
-        for item in root.iterdir():
-            if item.is_file() and item.suffix in (".css", ".scss", ".js", ".png", ".jpg", ".svg"):
-                shutil.copy2(item, target / item.name)
-    output = target / "_qwb"
-    page = output / relative.with_suffix(".html")
-    previous = page.stat().st_mtime_ns if page.is_file() else 0
-    arguments = [command, "render", str(relative), "--color", "never"]
-    if (root / "_quarto.yml").is_file():
-        arguments += ["--output-dir", "_qwb"]
+    if configured:
+        skipped = output_folder(root)
+        if relative.is_relative_to(skipped or "_qwb"):
+            skipped = ""
+        sync(*inventory(root, skipped), target)
+        page = target / "_qwb" / relative.with_suffix(".html")
     else:
         page = target / relative.with_suffix(".html")
-        previous = page.stat().st_mtime_ns if page.is_file() else 0
+        sync(*lone_inventory(document), target, outputs={page.name, f"{document.stem}_files"})
+    previous = page.stat().st_mtime_ns if page.is_file() else 0
+    arguments = [command, "render", str(relative), "--color", "never"]
+    if configured:
+        arguments += ["--output-dir", "_qwb"]
     if not execute:
         arguments.append("--no-execute")
     on_start()
