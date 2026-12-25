@@ -450,6 +450,66 @@ function diff(before, after) {
     return result;
 }
 
+// --- Timeline -------------------------------------------------------------------------------------
+
+// The tracks of the Timeline, from the rows of `sheet` with every block open: for each presentation
+// the row of each slide at its place in the source (`cells`, from 0), its blocks and the runs of
+// slides in no block, all as places [from, to).
+function tracks(rows) {
+    const result = [];
+    let track = null;
+    let waiting = [];       // blocks still without a slide: they stand where the next one is
+    const settle = at => {
+        for (const block of waiting)
+            block.from = block.to = at;
+        waiting = [];
+    };
+    rows.forEach((row, index) => {
+        if (row.column) {
+            if (track)
+                settle(track.cells.length);
+            track = {doc: row.doc, head: index, cells: [], blocks: [], loose: [], levels: 0};
+            result.push(track);
+        } else if (row.group) {
+            const block = {index, level: row.blocks.length, from: -1, to: -1};
+            track.blocks.push(block);
+            track.levels = Math.max(track.levels, block.level + 1);
+            waiting.push(block);
+        } else {
+            const at = row.number - 1;
+            track.cells[at] = index;
+            const around = row.blocks;
+            for (const block of track.blocks) {
+                if (!around.includes(rows[block.index].key))
+                    continue;
+                if (block.from < 0)
+                    block.from = at;
+                block.to = at + 1;
+            }
+            waiting = waiting.filter(block => block.from < 0);
+            // A block that was passed without a slide is placed before this one.
+            for (const block of waiting.filter(block => !around.includes(rows[block.index].key)))
+                block.from = block.to = at;
+            waiting = waiting.filter(block => block.from < 0);
+            const run = track.loose[track.loose.length - 1];
+            if (around.length)
+                return;
+            if (run && run.to === at)
+                run.to++;
+            else
+                track.loose.push({from: at, to: at + 1});
+        }
+    });
+    if (track)
+        settle(track.cells.length);
+    return result;
+}
+
+// The slides between two marks of the ruler, for marks at least `room` pixels apart.
+function rulerStep(unit, room) {
+    return [1, 2, 5, 10, 20, 50, 100, 200, 500].find(step => step * unit >= room) ?? 1000;
+}
+
 // --- Structural editing ---------------------------------------------------------------------------
 
 // What tells a node from the others whatever its id becomes: ids are positions.
