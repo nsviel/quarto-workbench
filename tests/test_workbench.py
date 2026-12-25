@@ -1057,6 +1057,18 @@ class Execution(unittest.TestCase):
         self.assertEqual((len(shown), self.commands), (1, [False, True]))
 
 
+    def test_present_opens_a_window_at_the_first_slide_and_runs_no_cell(self):
+        started = []
+        self.workbench.chromium = lambda url, profile, *options: started.append((url, profile, options))
+        self.workbench.command_present(self.doc)
+        self.run_queued()
+        self.assertNotIn(True, self.commands)
+        self.workbench.presentation = None
+        page = Path("/deck.html")
+        self.workbench.show_presentation(page)
+        self.assertEqual(started[-1], (page.as_uri() + "#/", "present", ()))
+
+
 class Saving(unittest.TestCase):
     """The edit command of the backend: what the editor relies on to lose nothing."""
 

@@ -14,7 +14,7 @@ Item {
     required property var backend
     required property var app
     property var rows: []
-    property int thumbWidth: columnar ? 0 : 128
+    property int thumbWidth: !columnar ? 128 : mode === "structure" ? 96 : 0
     // The mode of the Overview; the tree of Edit mode has none.
     readonly property string mode: columnar ? app.overviewMode : ""
     readonly property bool planning: mode === "blocks"
@@ -190,9 +190,10 @@ Item {
     function rebuild() {
         const course = backend.course;
         const trees = backend.trees;
-        if (sheeted) {
+        // From the mode itself: `planning` and `sheeted` may not have followed it yet.
+        if (mode === "thumbnails") {
             const at = sheet.position();
-            rows = Logic.sheet(course, app.displayed, trees);
+            rows = Logic.sheet(course, app.displayed, trees, app.closedGroups);
             branches = [];
             sheet.restore(at);
             moves = {};
@@ -208,7 +209,6 @@ Item {
             const anchor = left < 0 ? "" : rows[columns[left].head]?.doc ?? "";
             const offset = board.contentX - Math.max(0, left) * columnWidth;
             const contentX = board.contentX;
-            // From the mode itself: `planning` may not have followed it yet.
             rows = mode === "blocks" ? Logic.plan(course, app.displayed, trees, app.opened)
                 : Logic.overview(course, app.displayed, trees, app.expanded);
             branches = Logic.branches(course, app.displayed, trees);
@@ -238,7 +238,11 @@ Item {
     }
 
     // Another mode: other rows, from the top, the selection brought back into view.
-    onModeChanged: if (columnar && visible) {
+    // Once everything that depends on the mode has followed it.
+    onModeChanged: Qt.callLater(showMode)
+    function showMode() {
+        if (!columnar || !visible)
+            return;
         renaming = null;
         cancelDrag();
         rebuild();
@@ -255,7 +259,7 @@ Item {
         if (whole < 0)
             whole = rows.findIndex(row => row.doc === app.doc && row.kind === "cover" && row.target === cursor);
         // Not shown in this mode: what holds it, else its presentation.
-        if (whole < 0 && planning && cursor) {
+        if (whole < 0 && (planning || sheeted) && cursor) {
             whole = rows.findIndex(row => row.doc === app.doc && row.kind === "run" && row.ids.includes(cursor));
             const data = backend.trees[app.doc];
             const around = data ? Logic.ancestors(data.tree, cursor).reverse() : [];
@@ -264,9 +268,6 @@ Item {
             if (whole < 0)
                 whole = rows.findIndex(row => row.column && row.doc === app.doc);
         }
-        // A block has no thumbnail: its first slide stands for it.
-        if (whole < 0 && sheeted && cursor)
-            whole = rows.findIndex(row => row.doc === app.doc && covered[row.id] === true);
         const shown = whole < 0 || app.currentPart < 0 ? -1
             : rows.findIndex((row, at) => at > whole && row.doc === app.doc && row.id === cursor
                 && row.part === app.currentPart);
@@ -276,7 +277,7 @@ Item {
     // Whether something selected is inside a closed row: no key or menu acts on what is not seen.
     function hiddenSelection() {
         const data = backend.trees[app.doc];
-        if (!planning || !data)
+        if (!planning && !sheeted || !data)
             return false;
         const shown = id => rows.some(row => row.doc === app.doc && (row.id === id
             || row.kind === "cover" && row.target === id
@@ -384,6 +385,9 @@ Item {
             root.app.selectAll();
         else if (alt && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
             root.app.shift(event.key === Qt.Key_Up ? -1 : 1);
+        else if (sheeted && row?.group && row.open === (event.key === Qt.Key_Left)
+                && (event.key === Qt.Key_Left || event.key === Qt.Key_Right))
+            root.app.toggle(row);
         else if (sheeted && (event.key === Qt.Key_Left || event.key === Qt.Key_Right))
             root.moveCursor(event.key === Qt.Key_Left ? -1 : 1, shift);
         else if (sheeted && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
@@ -586,7 +590,8 @@ Item {
             lineDepth = row.depth + 1;
             lineBelow = true;
         } else {
-            lineIndex = where === "before" || sheeted ? index : lastUnder(index);
+            // A thumbnail takes the line on its side; a block, after it, under its last slide.
+            lineIndex = where === "before" || sheeted && !row.group ? index : lastUnder(index);
             lineDepth = where === "inside" ? row.depth + 1 : row.depth;
             lineBelow = where !== "before";
         }

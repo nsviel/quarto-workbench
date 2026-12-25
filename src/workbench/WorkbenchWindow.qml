@@ -54,6 +54,8 @@ FloatingWindow {
     readonly property string projectName: backend.courseTitle
         || (backend.course?.path.split("/").filter(Boolean).slice(-2).join(" / ") ?? "")
     readonly property var shortNames: Logic.shortNames(presentations, backend.trees, backend.courseTitle)
+    // The blocks closed in the Thumbnails mode, for as long as the window.
+    property var closedGroups: ({})
     // What is opened in the Blocks mode, for as long as the window.
     property var opened: ({})
     property bool editorOpen: true
@@ -611,8 +613,13 @@ FloatingWindow {
         if (from < 0 || to < 0)
             return;
         // The Cover row stands for the opening slide, shown under it or not.
-        const ids = [].concat(...rows.slice(Math.min(from, to), Math.max(from, to) + 1)
-            .filter(item => item.doc === doc && !["document", "part"].includes(item.kind))
+        const low = Math.min(from, to);
+        const high = Math.max(from, to);
+        // On the contact sheet, an open block going on past the range is not taken whole by it.
+        const beyond = item => item.group && item.open && rows[high + 1]?.blocks?.includes(item.key)
+            && item.id !== row.id && item.id !== primary;
+        const ids = [].concat(...rows.slice(low, high + 1)
+            .filter(item => item.doc === doc && !["document", "part"].includes(item.kind) && !beyond(item))
             .map(item => item.kind === "cover" ? item.target : item.kind === "run" ? item.ids : item.id));
         part = -1;
         selection = ids.filter((id, at) => ids.indexOf(id) === at);
@@ -655,10 +662,23 @@ FloatingWindow {
         rebuildStructure();
     }
 
+    function closeGroup(key, closed) {
+        closedGroups = Object.assign({}, closedGroups, {[key]: closed});
+        rebuildStructure();
+    }
+
     // Open the blocks down to what is selected.
     function openSelection() {
         const presentation = presentations.find(item => item.path === doc);
-        if (board.planning && presentation)
+        if (board.sheeted && presentation) {
+            const changed = Object.assign({}, closedGroups);
+            for (const row of Logic.sheet(backend.course, [presentation], backend.trees, {}))
+                if (row.doc === doc && selection.includes(row.id))
+                    for (const key of row.blocks ?? [])
+                        delete changed[key];
+            closedGroups = changed;
+            rebuildStructure();
+        } else if (board.planning && presentation)
             openRows(Logic.revealing(backend.course, presentation, backend.trees, selection), true);
     }
 
@@ -705,6 +725,10 @@ FloatingWindow {
     }
 
     function toggle(row) {
+        if (row.group) {
+            closeGroup(row.key, row.open);
+            return;
+        }
         if (row.local) {
             openRows([row.key], !row.open);
             return;
@@ -1061,7 +1085,7 @@ FloatingWindow {
         editor.whenSaved(() => backend.send("undo", {redo: !!redo}));
     }
 
-    // From the first slide, in full screen; the layout and the selection stay as they are.
+    // From the first slide, in a window; the layout and the selection stay as they are.
     property bool presenting: false
 
     function present() {
@@ -1355,6 +1379,8 @@ FloatingWindow {
                         id: courseButton
                         objectName: "folderButton"
                         compact: true
+                        quiet: true
+                        buttonColor: folderPicker.active ? Shared.Config.surfaceHover : "transparent"
                         implicitWidth: folder.implicitWidth + 2 * Shared.Config.controlSpacing
                         // In a narrow window it shortens rather than reach the middle of the bar.
                         Layout.fillWidth: true
@@ -1395,6 +1421,8 @@ FloatingWindow {
                         objectName: "presentationButton"
                         visible: window.presentations.length > 1
                         compact: true
+                        quiet: true
+                        buttonColor: presentationMenu.opened ? Shared.Config.surfaceHover : "transparent"
                         implicitWidth: chosen.implicitWidth + 2 * Shared.Config.controlSpacing
                         Layout.fillWidth: true
                         Layout.minimumWidth: 2 * Shared.Config.controlHeight
@@ -1496,7 +1524,7 @@ FloatingWindow {
                         quiet: true
                         glyph: "\udb81\udc0d"
                         enabled: window.doc !== ""
-                        tooltip: "Present"
+                        tooltip: "Present from the first slide"
                         onClicked: window.present()
                     }
                 }

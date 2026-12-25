@@ -5,9 +5,10 @@ import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
 
-// The Thumbnails mode of a StructurePane: every slide of the presentations shown, one after the other,
-// in as many columns as the width holds. It offers the pane what a StructureTree does; the pane keeps
-// the model, the selection, the drag and the operations. Only the lines on screen exist.
+// The Thumbnails mode of a StructurePane: the slides of the presentations shown, one after the other,
+// in as many columns as the width holds, each block starting a grid under its header. It offers the pane
+// what a StructureTree does; the pane keeps the model, the selection, the drag and the operations. Only
+// the lines on screen exist.
 Item {
     id: root
 
@@ -25,23 +26,28 @@ Item {
     readonly property int margin: 12
     readonly property int gap: 8
     readonly property int headingHeight: 32
+    readonly property int groupHeight: 26
+    readonly property int breakHeight: 12       // above the slides that follow a block without being in it
     readonly property int minimumCell: 180
     readonly property int columns: Math.max(1, Math.floor((width - 2 * margin + gap) / (minimumCell + gap)))
     readonly property int cellWidth: Math.max(1, Math.floor((width - 2 * margin - (columns - 1) * gap) / columns))
 
-    // {head: row} for a presentation, {cells: [rows]} for a line of its slides.
+    // {head: row} for a presentation or a block, {cells: [rows]} for a line of slides.
     readonly property var lines: {
         const result = [];
         let cells = null;
+        let within = "";        // the block of the slides or header last listed
         pane.rows.forEach((row, index) => {
-            if (row.column) {
-                result.push({head: index});
+            if (row.column || row.group) {
+                result.push({head: index, group: row.group === true});
                 cells = null;
+                within = row.group ? row.key : "";
                 return;
             }
-            if (!cells || cells.length === columns) {
+            if (!cells || cells.length === columns || row.within !== within) {
                 cells = [];
-                result.push({cells});
+                result.push({cells, apart: within !== "" && row.within === ""});
+                within = row.within;
             }
             cells.push(index);
         });
@@ -60,6 +66,15 @@ Item {
 
     function cellAt(x) {
         return Math.max(0, Math.min(columns - 1, Math.floor((x - margin + gap / 2) / (cellWidth + gap))));
+    }
+
+    function tint(row) {
+        return row?.tint === undefined ? "transparent" : pane.tints[row.tint % pane.tints.length];
+    }
+
+    // Whether a point of a line is on the triangle of a block.
+    function onFold(row, x) {
+        return row.group === true && x >= margin && x <= margin + 28;
     }
 
     // The row under a point, -1 between or after the cells.
@@ -84,8 +99,11 @@ Item {
             const last = [...lines].reverse().find(item => !item.cells);
             return last ? {index: last.head, ratio: 0.5} : null;
         }
-        if (!line.cells)
-            return {index: line.head, ratio: 0.5};
+        if (!line.cells) {
+            // A block is aimed at from above, within or below, as in the other modes.
+            const item = list.itemAtIndex(lines.indexOf(line));
+            return {index: line.head, ratio: line.group && item ? (list.contentY + y - item.y) / item.height : 0.5};
+        }
         const at = Math.min(cellAt(x), line.cells.length - 1);
         return {index: line.cells[at], ratio: (x - margin - at * (cellWidth + gap)) / cellWidth};
     }
@@ -177,6 +195,8 @@ Item {
             root.app.prioritize();
         }
         onHeightChanged: root.app.prioritize()
+        // Lines take other heights as the shapes of the slides are learnt: others come on screen.
+        onContentHeightChanged: root.app.prioritize()
         Keys.onPressed: event => root.pane.handleKey(event)
         Keys.onReleased: event => {
             if (event.key === Qt.Key_Control && root.pane.dragging)
@@ -191,7 +211,9 @@ Item {
             // The shape of the slides of this presentation, as its pictures show it.
             readonly property real ratio: root.pane.ratios[root.pane.rows[entry.cells?.[0]]?.doc] ?? 16 / 9
             width: list.width
-            height: entry.cells ? Math.round(root.cellWidth / ratio) + root.gap : root.headingHeight
+            readonly property int lead: entry.apart ? root.breakHeight : 0
+            height: entry.cells ? Math.round(root.cellWidth / ratio) + root.gap + lead
+                : entry.group ? root.groupHeight : root.headingHeight
 
             function cellOf(index) {
                 if (!entry.cells)
@@ -202,7 +224,7 @@ Item {
             // The presentation the slides under it belong to.
             Rectangle {
                 id: heading
-                visible: !!line.headRow
+                visible: !!line.headRow && !line.entry.group
                 anchors.fill: parent
                 readonly property bool active: !!line.headRow && line.headRow.doc === root.app.doc
                 readonly property bool selected: !!line.headRow && root.pane.isSelected(line.headRow)
@@ -238,6 +260,78 @@ Item {
                 }
             }
 
+            // A block: its title and what it holds, a click on the triangle closing it.
+            Rectangle {
+                id: group
+                objectName: "sheetGroup"
+                readonly property var row: line.entry.group ? line.headRow : null
+                readonly property bool selected: !!row && root.pane.isSelected(row)
+                readonly property alias title: groupTitle.text
+                readonly property alias count: groupCount.text
+                visible: !!row
+                x: root.margin
+                width: line.width - 2 * root.margin
+                height: parent.height - 2
+                color: selected ? Shared.Config.accentSurface
+                    : root.pane.dragging && root.pane.dropIndex === line.entry.head && !root.pane.dropProblem
+                        ? Shared.Config.buttonHover
+                    : root.pane.hoverIndex === line.entry.head ? Shared.Config.surfaceHover
+                    : Qt.alpha(root.tint(row), 0.14)
+
+                Rectangle {
+                    width: 3
+                    height: parent.height
+                    color: root.tint(group.row)
+                }
+                Shared.Caption {
+                    id: groupFold
+                    x: 8
+                    width: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: group.row?.open ? "▼" : "▶"
+                    color: Shared.Config.textMuted
+                    font.pixelSize: Shared.Config.popupFontMini
+                }
+                Shared.Caption {
+                    id: groupTitle
+                    anchors.left: groupFold.right
+                    anchors.leftMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, Math.min(implicitWidth, parent.width - x - groupCount.width - 16))
+                    text: group.row?.title ?? ""
+                    font.bold: true
+                    color: Shared.Config.structureBlock
+                }
+                Shared.Caption {
+                    id: groupCount
+                    anchors.left: groupTitle.right
+                    anchors.leftMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: group.row ? Logic.slidesText(group.row.count, group.row.hidden) : ""
+                    color: Shared.Config.textMuted
+                    font.pixelSize: Shared.Config.popupFontMini
+                }
+                Rectangle {
+                    objectName: "insertionLine"
+                    visible: !!group.row && root.pane.dragging && root.pane.lineIndex === line.entry.head
+                        && !root.pane.dropProblem && root.pane.dropWhere !== "inside"
+                    y: root.pane.lineBelow ? parent.height - height : 0
+                    width: parent.width
+                    height: 2
+                    color: Shared.Config.accent
+                }
+            }
+
+            // What a block holds, told by its colour at the left.
+            Rectangle {
+                objectName: "sheetBand"
+                visible: !!line.entry.cells && root.pane.rows[line.entry.cells[0]]?.within !== ""
+                x: root.margin - 7
+                width: 3
+                height: parent.height
+                color: root.tint(root.pane.rows[line.entry.cells?.[0]])
+            }
+
             Repeater {
                 id: cells
                 model: line.entry.cells?.length ?? 0
@@ -256,9 +350,9 @@ Item {
                         && root.app.cutIds.includes(row.id)
                     objectName: "sheetCell"
                     x: root.margin + index * (root.cellWidth + root.gap)
-                    y: root.gap / 2
+                    y: line.lead + root.gap / 2
                     width: root.cellWidth
-                    height: line.height - root.gap
+                    height: line.height - line.lead - root.gap
                     color: Shared.Config.surfaceRaised
                     border.width: selected || covered ? 2 : 1
                     border.color: selected ? Shared.Config.accent : covered ? Shared.Config.accentHover
@@ -341,6 +435,11 @@ Item {
             pressedRow = row;
             if (!row)
                 return;
+            if (mouse.button === Qt.LeftButton && root.onFold(row, mouse.x)) {
+                root.app.toggle(row);
+                pressedRow = null;
+                return;
+            }
             const selected = root.pane.isSelected(row);
             if (mouse.button === Qt.RightButton) {
                 if (!selected)
@@ -383,10 +482,13 @@ Item {
         onWheel: wheel => root.scrollBy(-(wheel.pixelDelta.y || wheel.angleDelta.y * 0.65))
         onDoubleClicked: mouse => {
             const row = root.pane.rows[root.indexAt(mouse.x, mouse.y)] ?? null;
-            if (mouse.button !== Qt.LeftButton || !row)
+            if (mouse.button !== Qt.LeftButton || !row || root.onFold(row, mouse.x))
                 return;
             deferred = false;
-            root.app.focusEditor();
+            if (row.group)
+                root.app.toggle(row);
+            else
+                root.app.focusEditor();
         }
     }
 }

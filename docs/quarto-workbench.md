@@ -154,8 +154,8 @@ right, the icons with tooltips:
 
 Then, after a separator:
 
-- **Present** opens the current presentation at its first slide, in full screen in
-  Chromium (see [Presenting](#presenting)).
+- **Present** opens the current presentation at its first slide, in a Chromium
+  window (see [Presenting](#presenting)).
 
 A click on the header folds Slide or Resources, the other pane of the column
 taking the room. Until their splitters have been moved, the slide takes the width
@@ -170,10 +170,12 @@ drop, undo and transfers between presentations are the same in all.
 
 | Mode | Shows |
 |---|---|
-| **Structure** (default) | one column per presentation: cover, sections, blocks and slides in their hierarchy |
+| **Structure** (default) | one column per presentation: cover, sections, blocks and slides in their hierarchy, each slide beside its thumbnail |
 | **Blocks** | one column per presentation: a coloured area per block, with its title, slide count and description |
-| **Thumbnails** | a contact sheet: every slide, presentation after presentation |
+| **Thumbnails** | a contact sheet: every slide, presentation after presentation, block by block |
 
+- In **Structure**, the headers of sections and blocks stay compact, without a
+  thumbnail.
 - In **Blocks**, `▶` (or a double click, or `←` `→`) opens a block, a section or
   the cover on its content; loose slides in a row are gathered as `N slides`,
   which selects, moves and copies them all. A selection inside a closed row marks
@@ -186,6 +188,13 @@ drop, undo and transfers between presentations are the same in all.
   section stands for that section: it selects and moves it whole. `←` `→` go
   from one slide to the next, `↑` `↓` a line at a time, `F2` asks for the name.
   Only the thumbnails on screen are captured.
+- There, each [block](#blocks) starts its own grid, under a header with its title
+  and slide count, marked by its colour; the slides after it that are in no block
+  start another. The header selects, renames and moves the block, and takes a
+  drop before, inside or after it. `▶` (a double click, or `←` `→`) closes and
+  opens it, for as long as the window. As in **Blocks**, nothing acts on a
+  selection that a closed block hides before showing it, and a range that only
+  passes into an open block does not take the whole of it.
 - Columns (**Structure**, **Blocks**) scroll on their own; when they do not all
   fit (at least 280 px each), the horizontal bar, the horizontal wheel or
   `Shift`+wheel move across them.
@@ -775,9 +784,9 @@ every render. The
 render writes nothing in the course.
 
 **Thumbnails are captured on demand**, one at a time: those of the rows on screen
-(with a few around them), in the tree or in **Thumbnails**, and of the slide shown
+(with a few around them), in the tree, in **Structure** or in **Thumbnails**, and of the slide shown
 and its neighbours. Each request replaces the previous one, so what has been
-scrolled past is given up. A presentation shown in **Thumbnails** that is not the
+scrolled past is given up. A presentation shown in **Structure** or **Thumbnails** that is not the
 active one is rendered when its slides come into view. Entering **Thumbnails**, or
 `F5`, renders the presentations in view again, which takes up a changed image,
 style or configuration.
@@ -820,7 +829,8 @@ are until their slide changes.
 
 ## Presenting
 
-**Present** saves the typing in progress, then opens the last render if it matches
+**Present** opens a normal window on the first slide; full screen is chosen there
+(`F11`). It saves the typing in progress, then opens the last render if it matches
 the document. Otherwise it compiles first, without execution, and opens as
 soon as the render is ready. If the compilation fails, or if another document is
 opened meanwhile, nothing is launched and a message says so. Layout and selection
@@ -1043,8 +1053,6 @@ Synthetic slides are a few lines of text; real ones weigh about 25 KB each.
 
 - **Thumbnails** of a presentation other than the active one need one render and one
   page load before its first image; the one Chromium page serves them in turn.
-- **Thumbnails** shows slides alone: blocks are selected and moved in the other
-  two modes.
 - Titles are cut short when several columns share a narrow window.
 - A folder with many presentations creates one column for each, on screen or not.
 - [Indicators](#indicators) count source slides, not the pages of the deck: a
@@ -1140,8 +1148,10 @@ once what it changed is laid out, so the next one may click on it.
 renders and failures per presentation, transfers and restoration. `discovery`
 covers the changes made under an open window, and the way from Overview to a
 slide and back. `execution` records what `q2` is asked: code cells run for
-Render with execution alone. `modes` covers the modes of Overview, block
-descriptions, the displayed presentations and the contact sheet; `indicators`
+Render with execution alone. `modes` covers the modes of Overview, the
+switches between them, block descriptions, the displayed presentations and the
+contact sheet; `sheet` the blocks of the contact sheet and the thumbnails of
+**Structure**; `indicators`
 covers the counts in them, after edits, undo, outside
 changes and transfers. With `--project`, Overview is also qualified on the copy:
 counts checked against the files, sections restructured and restored, a block

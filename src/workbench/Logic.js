@@ -275,15 +275,34 @@ function plan(course, presentations, trees, opened) {
     return rows;
 }
 
-// The rows of the Thumbnails mode: each presentation and, after it, every one of its slides. A slide
-// opening a section is the row of that section, as in the tree.
-function sheet(course, presentations, trees) {
+// The rows of the Thumbnails mode: each presentation and, after it, its slides in source order, those
+// of a block under the row of that block, open unless `closed` holds its key. A slide opening a section
+// is the row of that section, as in the tree. `within` is the innermost block of a row, `blocks` the
+// keys of all those around it.
+function sheet(course, presentations, trees, closed) {
     const rows = [];
     for (const presentation of presentations) {
         // Whatever is folded in the tree, every slide is there.
         const run = overview(course, [presentation], trees, {[presentation.path]: true});
         rows.push(run[0]);
-        rows.push(...run.slice(1).filter(row => row.slide && !["cover", "part"].includes(row.kind)));
+        const around = [];      // the blocks being listed: {depth, key, tint, open}
+        let blocks = 0;
+        for (const row of run.slice(1)) {
+            while (around.length && row.depth <= around[around.length - 1].depth)
+                around.pop();
+            const tint = row.kind === "block" ? blocks++ : around[around.length - 1]?.tint;
+            const shown = around.every(block => block.open);
+            Object.assign(row, {tint, within: around[around.length - 1]?.key ?? "",
+                blocks: around.map(block => block.key)});
+            if (row.kind === "block") {
+                const open = closed[row.key] !== true;
+                if (shown)
+                    rows.push(Object.assign(row, {group: true, local: true, expandable: true, open}));
+                around.push({depth: row.depth, key: row.key, tint, open});
+            } else if (shown && row.slide && !["cover", "part"].includes(row.kind)) {
+                rows.push(row);
+            }
+        }
     }
     return rows;
 }

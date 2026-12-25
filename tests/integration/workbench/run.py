@@ -3978,7 +3978,8 @@ def pictured(session, what="pictures of the rows on screen", timeout=90):
     def ready():
         found = json.loads(session.call("pictures"))
         return found if found["rows"] and found["ready"] == found["rows"] else None
-    return session.until(ready, what, timeout, lambda: session.call("pictures"))
+    return session.until(ready, what, timeout, lambda: [
+        json.loads(session.call("pictures")).get("missing"), json.loads(session.call("pictures"))["rows"]])
 
 
 def measure_modes(session, label):
@@ -4039,6 +4040,18 @@ def modes_scenario(session):
         json.loads(session.call("topBar"))), "names in the bar", 10, lambda: session.call("topBar"))
     assert bar["project"] == "Big Data", bar
     assert bar["order"][0] < bar["order"][1] and bar["modes"][0] < bar["modes"][1], bar
+
+    # The selectors have no background at rest, one while their menu is open.
+    def fills():
+        return json.loads(session.call("topBar"))["fills"]
+
+    session.call("hover", "modeSwitch")
+    session.until(lambda: fills() == [0, 0], "transparent selectors", 10, fills)
+    session.call("click", "Presentation")
+    session.until(lambda: fills()[1] > 0, "open menu told", 10, fills)
+    session.call("key", 0x01000000)     # Qt.Key_Escape
+    session.call("hover", "modeSwitch")
+    session.until(lambda: fills() == [0, 0], "transparent again", 10, fills)
 
     # Structure is the default: the hierarchy.
     until(lambda v: len(v["views"]) == 4, "four presentations")
@@ -4183,6 +4196,18 @@ def modes_scenario(session):
     session.call("resize", 1500)
     session.until(lambda: sheet()["columns"] == wide["columns"], "columns again", 10, sheet)
 
+    # Each mode draws the same whatever mode was left for it.
+    def drawn(mode):
+        at(mode)
+        return session.stable(lambda: json.loads(session.call("modeLayout")))
+
+    first = {mode: drawn(mode) for mode in MODES}
+    for mode in ("structure", "thumbnails", "blocks", "structure", "blocks", "thumbnails", "structure",
+                 "thumbnails"):
+        now = drawn(mode)
+        assert now == first[mode], (mode, [row for row in now if row not in first[mode]][:4], len(now),
+                                    len(first[mode]))
+
     # Operations from thumbnails: reorder by drag, across presentations, and back.
     session.call("pointerDrag", "CM/CM1/index.qmd", "Gamma", "CM/CM1/index.qmd", "Alpha", "0.5")
     session.wait(lambda s: session.first.read_text() != original[session.first], "dragged in the sheet")
@@ -4242,6 +4267,117 @@ b
 
 :::
 """
+
+
+GROUPED = """---
+title: Deck
+format: revealjs
+---
+
+## Lead
+
+<!-- BLOC -->
+<!-- title: First -->
+
+## A1
+
+## A2
+
+<!-- /BLOC -->
+
+## Between
+
+# Part
+
+<!-- BLOC -->
+<!-- title: Second -->
+
+## B1
+
+<!-- /BLOC -->
+
+## Last
+"""
+
+
+def sheet_scenario(session):
+    """Thumbnails grouped by block, blocks closed there, and the pictures of the Structure mode."""
+    deck = session.course / "CM/CM3/index.qmd"
+    deck.parent.mkdir()
+    deck.write_text(GROUPED)
+    session.wait(lambda s: True, "window")
+    opened(session)
+    session.call("set", "toolsOpen", "false")
+    session.call("set", "overview", "true")
+    label = "CM/CM3/index.qmd"
+    for name in ("CM1", "CM2"):
+        session.call("toggleDisplayed", name)
+
+    def press(title):
+        session.call("pressRow", label, title, "false")
+        session.wait(lambda s: s["doc"] == str(deck), "its presentation")
+
+    # Structure: each slide beside its picture, the headers of sections and blocks without one.
+    press("Lead")
+
+    def drawn():
+        return {row[1]: row for row in session.stable(lambda: json.loads(session.call("modeLayout")))}
+
+    rows = drawn()
+    for title in ("Lead", "A1", "A2", "Between", "B1", "Last"):
+        height, pictured_, offset = rows[title][5:8]
+        assert pictured_ and height > 40 and offset <= 1, (title, rows[title])
+    for title in ("First", "Part", "Second"):
+        assert rows[title][5:7] == [26, False], (title, rows[title])
+
+    def sheet():
+        return json.loads(session.call("sheetLayout"))
+
+    def shows(cells, groups, what):
+        session.until(lambda: (lambda found: [cell["title"] for cell in found["cells"]] == cells
+                               and [(g["title"], g["count"], g["open"]) for g in found["groups"]] == groups)(sheet()),
+                      what, 10, sheet)
+        return session.stable(sheet)
+
+    # Thumbnails: each block a grid under its header, every slide once, in source order.
+    session.call("mode", "thumbnails")
+    every = ["Title slide", "Lead", "A1", "A2", "Between", "Part", "B1", "Last"]
+    opened_ = [("First", "2 slides", True), ("Second", "1 slide", True)]
+    found = shows(every, opened_, "grouped")
+    lines = {}
+    for cell in found["cells"]:
+        lines.setdefault(cell["y"], []).append((cell["title"], cell["banded"]))
+    assert list(lines.values()) == [
+        [("Title slide", False), ("Lead", False)], [("A1", True), ("A2", True)],
+        [("Between", False), ("Part", False)], [("B1", True)], [("Last", False)]], lines
+
+    # A range passing a block on its way does not take the whole of it.
+    press("Lead")
+    for _ in range(2):
+        session.call("keyWith", 0x01000014, 0x02000000)     # Shift+Right
+    session.wait(lambda s: len(s["selection"]) == 2, "Lead and A1 alone")
+
+    # A block is closed by its triangle; nothing is done to a selection it hides.
+    press("A1")
+    session.call("foldGroup", label, "First")
+    closed = [("First", "2 slides", False), opened_[1]]
+    shows(["Title slide", "Lead", "Between", "Part", "B1", "Last"], closed, "closed")
+    session.call("focusOverview")
+    session.call("key", 0x01000007)     # Qt.Key_Delete
+    shows(every, opened_, "shown before it is acted on")
+    session.quiet(1)
+    assert deck.read_text() == GROUPED, "deleted out of sight"
+
+    # A slide dropped on a header goes into the block; a closed one stays closed through it.
+    session.call("foldGroup", label, "Second")
+    one = [opened_[0], ("Second", "1 slide", False)]
+    shows(every[:6] + ["Last"], one, "second closed")
+    session.call("pointerDrag", label, "Between", label, "First", "0.5")
+    session.wait(lambda s: deck.read_text().index("## Between") < deck.read_text().index("<!-- /BLOC -->"),
+                 "dropped into the block")
+    shows(every[:6] + ["Last"], [("First", "3 slides", True), one[1]], "still closed")
+    session.call("undo", "false")
+    session.wait(lambda s: deck.read_text() == GROUPED, "undone")
 
 
 def indicators_scenario(session):
@@ -4364,10 +4500,11 @@ def scale_scenario(session):
     print(f"scale: Overview of 800 slides shown {(time.monotonic() - start) * 1000:.0f} ms after opening", flush=True)
     session.wait(lambda s: s["render"] == "ok", "first render", 120)
     print(f"scale: first presentation rendered after {time.monotonic() - start:.1f} s", flush=True)
-    # Outside the Thumbnails mode, only the slide the window is on and its neighbours.
+    # The Structure mode pictures the rows on screen, not the 800 slides.
+    pictured(session)
     session.quiet(2)        # what must not happen: captures nothing asked for
     count, _ = cached(session)
-    assert count <= 3, ("captured unasked", count)
+    assert count < 120, ("captured unasked", count)
     print(f"scale: {count} thumbnail(s) after opening; memory {memory(session)}", flush=True)
     session.call("watchGaps")
     measure_modes(session, "scale")
@@ -4444,7 +4581,7 @@ def scale_scenario(session):
 SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function in (
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
-    room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
+    room_scenario, selection_scenario, margin_scenario, sheet_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
     interrupted_presentations_scenario, execution_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
     structure_scenario, modes_scenario, indicators_scenario, scale_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding", "signin")

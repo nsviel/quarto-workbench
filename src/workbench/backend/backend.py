@@ -975,14 +975,14 @@ class Workbench:
         self.renderer.present(Path(doc), self.files[doc][1])
 
     def show_presentation(self, page):
-        # A running Chromium ignores --start-fullscreen for a new window: close the previous one.
+        # A second call would be handed to the running Chromium, its process lost: close that one.
         if self.presentation and self.presentation.poll() is None:
             self.presentation.terminate()
             try:
                 self.presentation.wait(5)
             except subprocess.TimeoutExpired:
                 raise qmd.EditError("Close the previous presentation first.")
-        self.presentation = self.chromium(Path(page).as_uri() + "#/", "present", "--start-fullscreen")
+        self.presentation = self.chromium(Path(page).as_uri() + "#/", "present")
 
     def chromium(self, url, profile, *options):
         chromium = shutil.which("chromium") or shutil.which("chromium-browser")

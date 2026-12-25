@@ -166,13 +166,51 @@ ShellRoot {
                 if (item.objectName === "sheetCell" && item.row) {
                     const at = item.mapToItem(sheet, 0, 0);
                     cells.push({title: item.row.title, doc: item.row.doc.split("/").slice(-2)[0],
+                        banded: named(item.parent, "sheetBand").visible,
                         x: Math.round(at.x), y: Math.round(at.y), width: item.width, height: item.height});
                 }
                 item.children.forEach(visit);
             };
             visit(sheet);
+            const groups = [];
+            const headers = item => {
+                if (item.objectName === "sheetGroup" && item.visible)
+                    groups.push({title: item.title, count: item.count, open: item.row.open,
+                        y: Math.round(item.mapToItem(sheet, 0, 0).y)});
+                item.children.forEach(headers);
+            };
+            headers(sheet);
             return JSON.stringify({visible: sheet.visible, width: sheet.width, columns: sheet.columns,
-                cells: cells.sort((a, b) => a.y - b.y || a.x - b.x)});
+                cells: cells.sort((a, b) => a.y - b.y || a.x - b.x), groups: groups.sort((a, b) => a.y - b.y)});
+        }
+        // The triangle of a block of the contact sheet.
+        function foldGroup(document: string, title: string): void {
+            const at = rowPoint(document, title, 0.5);
+            const sheet = named(named(window.contentItem, "overview"), "sheet");
+            mouse.mouseClick(window.contentItem, sheet.mapToItem(window.contentItem, sheet.margin + 14, 0).x, at.y);
+        }
+        // What Overview draws, delegate by delegate, to compare a mode with itself.
+        function modeLayout(): string {
+            const board = named(window.contentItem, "overview");
+            const drawn = [];
+            for (const view of board.views()) {
+                for (let i = view.first; i < view.first + view.count; ++i) {
+                    const row = board.rows[i];
+                    const item = view.itemAt(i);
+                    if (!item)
+                        continue;
+                    const at = item.mapToItem(board, 0, 0);
+                    const image = named(item, "thumbnail");
+                    const pictured = !!image && image.parent.visible;
+                    // How far the middle of the title is from that of the picture beside it.
+                    const label = pictured ? named(item, "rowLabel") : null;
+                    const offset = label ? Math.abs(label.y + label.height / 2
+                        - image.parent.y - image.parent.height / 2) : 0;
+                    drawn.push([row.kind, row.title, Math.round(at.x), Math.round(at.y), Math.round(item.width),
+                        Math.round(item.height), pictured, Math.round(offset)]);
+                }
+            }
+            return JSON.stringify(drawn);
         }
         // The cards of the Blocks mode on screen.
         function blockCards(): string {
@@ -226,6 +264,8 @@ ShellRoot {
             return JSON.stringify({project: named(window.contentItem, "folderLabel").text,
                 presentation: named(window.contentItem, "presentationName").text,
                 order: [x("folderButton"), x("presentationButton")],
+                fills: ["folderButton", "presentationButton"].map(name =>
+                    named(window.contentItem, name).background.color.a),
                 modes: [x("editorMode"), x("overviewMode")]});
         }
         // The indicators as they are written: the project, each column header and each row.
@@ -278,6 +318,8 @@ ShellRoot {
                     if (!image || !image.parent.visible)
                         continue;
                     result.rows++;
+                    if (image.status !== Image.Ready)
+                        result.missing = (result.missing ?? []).concat([board.rows[i].title]);
                     if (image.status === Image.Ready) {
                         result.ready++;
                         result.sources.push(board.rows[i].title + "=" + image.source.toString().split("/").pop());

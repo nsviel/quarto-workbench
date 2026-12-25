@@ -26,6 +26,11 @@ Item {
         return Math.max(0, (row?.depth ?? 0) - lifted);
     }
 
+    // Whether a row shows its slide. In Overview the headers of sections stay compact.
+    function illustrates(row) {
+        return thumbWidth > 0 && !!row?.slide && row.kind !== "document" && !(pane.columnar && row.kind === "section");
+    }
+
     // The row of the pane at this height of the tree, or -1.
     function indexAt(y) {
         if (y < headerHeight)
@@ -205,7 +210,7 @@ Item {
             readonly property int at: root.first + index     // in the rows of the pane
             readonly property var row: root.pane.rows[at] ?? null
             readonly property int depth: root.depthOf(row)
-            readonly property bool illustrated: root.thumbWidth > 0 && !!row?.slide && row.kind !== "document"
+            readonly property bool illustrated: root.illustrates(row)
             readonly property var allImages: illustrated
                 ? root.pane.backend.thumbs[row.doc]?.[row.slide.hash] ?? [] : []
             // A part shows its own slide.
@@ -569,7 +574,7 @@ Item {
         visible: line !== null
         x: 4 + root.depthOf(row) * root.pane.indent + 17 - leftPadding
         y: line ? list.y + line.y - list.contentY + (line.titleHeight - height) / 2 : 0
-        width: list.width - x - (row?.slide ? root.thumbWidth + 20 : 8)
+        width: list.width - x - (root.illustrates(row) ? root.thumbWidth + 20 : 8)
         subject: line && root.pane.renaming ? root.app.nameSubject(root.pane.renaming.doc, root.pane.renaming.id) : null
         onRenamed: (subject, value) => root.app.renameNode(subject, value)
         onEditedChanged: if (!edited) root.pane.renaming = null
