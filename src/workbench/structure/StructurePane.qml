@@ -314,7 +314,7 @@ Item {
         };
         for (const view of views()) {
             if (view.visibleRows) {
-                view.visibleRows().forEach(add);
+                (view.thumbnailRows ? view.thumbnailRows() : view.visibleRows()).forEach(add);
                 continue;
             }
             const range = view.onScreen ? view.visibleRange() : null;

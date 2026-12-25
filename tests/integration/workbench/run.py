@@ -4183,6 +4183,16 @@ def modes_scenario(session):
     assert all(x == moved["headerWidth"] - moved["scrollX"] + (number - 1) * 64 for number, x in moved["marks"]), moved
     session.call("scrollBoard", 0, 0)
 
+    def drawable_thumbnails():
+        found = json.loads(session.call("pictures"))
+        # The hidden source slide has no rendered page to capture.
+        return found["ready"] and set(found.get("missing", ())) <= {"Two b"}
+
+    session.until(drawable_thumbnails, "visible Timeline pictures before zoom", 30)
+    zoomed = json.loads(session.call("timelineThumbnailZoom"))
+    assert zoomed["retained"] and not zoomed["requested"], zoomed
+    session.until(drawable_thumbnails, "visible Timeline pictures after zoom", 30)
+
     # A description, from the button of its segment: written under the opening comment.
     session.call("describe", "CM/CM1/index.qmd", "Intro")
     session.until(lambda: session.call("writeDescription", "Aim: the words.\nThen an example.").strip() == "true",

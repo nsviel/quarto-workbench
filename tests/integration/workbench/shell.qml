@@ -310,6 +310,22 @@ ShellRoot {
             return JSON.stringify({before: before.length, after: after.length,
                 retained: before.filter(item => after.includes(item)).length});
         }
+        function timelineThumbnailZoom(): string {
+            const line = named(window.contentItem, "timeline");
+            const ready = [];
+            const visit = item => {
+                if (item.objectName === "timelineCell" && item.thumbnailPriority < 2
+                        && named(item, "thumbnail").status === Image.Ready)
+                    ready.push({item, source: item.admittedThumbnail});
+                item.children.forEach(visit);
+            };
+            visit(line);
+            mouse.mouseWheel(line, line.headerWidth + 100, line.rulerHeight + 30,
+                0, 120, Qt.NoButton, Qt.ControlModifier);
+            const retained = ready.filter(entry => entry.item?.pictured
+                && entry.item.admittedThumbnail === entry.source);
+            return JSON.stringify({retained: retained.length, requested: line.thumbnailRows().length});
+        }
         function resizeSlideHold(dx: real): void {
             const handle = named(window.contentItem, "durationHandle");
             const at = handle.mapToItem(window.contentItem, handle.width / 2, handle.height / 2);

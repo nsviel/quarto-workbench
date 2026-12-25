@@ -1358,6 +1358,116 @@ of 24–25 ms meets the 33.3 ms target in these passes. The full profile’s rap
 software runs did not reproduce the reported multi-hundred-millisecond GUI
 freezes.
 
+### Ctrl+wheel thumbnail audit (O.11.P2)
+
+The pre-change reference is `9332689`. Each pass used 17 seconds of QtTest
+Ctrl+wheel events with repeated zoom in and out, crossing the picture threshold
+and pausing between bursts. The 800-slide project ran on Slides. A temporary
+Big Data copy with 90-minute YAML targets ran on Time. Both used the native
+plugins and Qt Quick's offscreen software renderer on a Ryzen 9 9950X.
+Cold passes began with no thumbnail files. Memory-warm passes repeated in
+the same process. Disk-warm passes restarted Qt Quick with the thumbnail
+directory intact. Some warm passes still contained slides that needed
+Chromium, so the exact file counts and worker timings matter.
+
+Each frame entry is a `frameSwapped` interval during active wheel input
+within one burst. It includes the cadence of the input script and QtTest
+dispatch. GUI timing is a separate 16 ms heartbeat spanning the entire pass.
+Times are p95 / p99 / maximum in milliseconds.
+
+| Project and cache | GUI before → after | Active frames before → after | App CPU before → after |
+|---|---|---|---|
+| 800 slides, cold | 19 / 21 / 26 → 18 / 19 / 28 | 41 / 43 / 47 → 41 / 43 / 45 | 35% → 22% |
+| 800 slides, memory warm | 19 / 21 / 24 → 19 / 23 / 60 | 41 / 42 / 43 → 42 / 47 / 98 | 45% → 28% |
+| 800 slides, disk warm | 19 / 20 / 26 → 19 / 21 / 27 | 41 / 42 / 43 → 41 / 43 / 47 | 44% → 30% |
+| Big Data, cold | 19 / 21 / 32 → 17 / 19 / 29 | 41 / 42 / 44 → 41 / 44 / 45 | 26% → 22% |
+| Big Data, memory warm | 20 / 21 / 24 → 20 / 22 / 26 | 41 / 42 / 45 → 42 / 45 / 47 | 32% → 25% |
+| Big Data, disk warm | 20 / 22 / 26 → 18 / 22 / 32 | 40 / 42 / 45 → 41 / 45 / 48 | 34% → 23% |
+
+App CPU is relative to one core. End-of-pass app PSS across the synthetic
+passes was 216–223 MiB before and 188–212 MiB after. On Big Data it was
+183–189 MiB before and 175–182 MiB after.
+
+The largest corrected synthetic memory-warm GUI gap was 60 ms, overlapping
+a 98 ms frame interval during active zoom. There were no Timeline image
+admissions or Chromium completions logged near that interval. Its cause is
+unattributed. A separate five-second probe with Qt's scene graph logging saw
+software frame processing at 3 / 4 / 5 ms (p95 / p99 / maximum, including
+startup and settling). That probe populated no GPU textures. The GPU driver,
+threaded rendering and physical frame presentation remain unmeasured.
+
+| Project and cache | Source attaches before → after | Peak attaches per 16 ms before → after | Peak queued after | Disk files before / after |
+|---|---:|---:|---:|---|
+| 800 slides, cold | 1,157 → 49 | 96 → 2 | 11 | 0–95 / 0–40 |
+| 800 slides, memory warm | 2,708 → 113 | 100 → 2 | 26 | 95–99 / 64–86 |
+| 800 slides, disk warm | 2,765 → 175 | 80 → 2 | 85 | 99–99 / 86–96 |
+| Big Data, cold | 457 → 48 | 7 → 1 | 9 | 0–55 / 0–36 |
+| Big Data, memory warm | 1,077 → 93 | 49 → 1 | 26 | 55–68 / 57–61 |
+| Big Data, disk warm | 1,229 → 111 | 49 → 1 | 61 | 69–88 / 61–74 |
+
+A source assignment counts when a delegate attaches a nonempty URL. Repeated
+assignments include valid reuse and carry no guarantee of another decode.
+In the baseline synthetic disk-warm run there were 2,765 attachments for 99
+distinct files, 1,586 transitions through `Image.Loading`, and no Chromium
+captures. Some 600 status transitions cleared the image. Status signals can
+arrive on either side of source changes, so they cannot identify every obsolete
+decode. Up to 76 distinct baseline URLs appeared in flight in this sample.
+The candidate admits one Timeline source per timer turn and tracks one
+in-flight image; its remaining queue contains only live, eligible delegates.
+Qt still owns pixmap sharing and eviction for duplicate URLs. A recycled
+delegate loses its queued or admitted source when its thumbnail changes.
+
+Cold Chromium capture included navigation within the deck and file output.
+Baseline cold capture p95 / max was 121 / 148 ms on the 800-slide copy and
+142 / 235 ms on Big Data, on the backend worker. Some disk-warm Big Data
+captures exceeded 250 ms and missed files continued to fill after zoom.
+Separately, 495 warm file reads and decodes with Qt's `QFile` and
+`QImageReader` at 480 px gave 0.019 / 0.030 / 0.040 ms for reads and
+1.406 / 1.622 / 8.316 ms for decode (p95 / p99 / max). This isolated test used
+thumbnail files on the test filesystem with a warm OS page cache. In the
+running app, delay from `Image.Loading` to `Ready` also includes the Qt
+worker queue and event delivery. In the synthetic disk-warm pass it reached
+73 ms before scheduling and 7 ms after.
+
+Asynchronous local `Image` and fixed `sourceSize.width: 480` were already
+in use. Changing display geometry does not change the decode size. Qt can
+therefore reuse a decoded pixmap, while scene graph texture creation and
+upload are separate work. Timeline keeps a delegate's admitted image if its
+slide stays the same, suppresses new Timeline admissions during Ctrl+wheel,
+and resumes after 125 ms of quiet. Admissions are paced at 16 ms, selected
+then visible then neighbors. The renderer's existing latest-wanted queue
+drops the zooming viewport temporarily while retaining the current preview
+and its ordinary requests. An already-running capture can finish. Across
+candidate passes, source admission to ready took at most 8 ms. The last
+admission before the next zoom burst followed the settle signal by up to
+608 ms, including waiting for files to arrive. The scheduler deliberately trades thumbnail completeness for
+interaction. See [Qt Quick image performance](https://doc.qt.io/qt-6/qml-qtquick-image.html)
+and [Qt scene graph logging](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html#logging-support).
+
+#### Graphical trace
+
+Close the existing Workbench window and run this from the checkout with a
+temporary course copy. Keep the same cache directory for a disk-warm restart
+and repeat without closing the window for a memory-warm trial.
+
+```sh
+thumb_cache=$(mktemp -d)
+thumb_state=$(mktemp -d)
+XDG_CACHE_HOME="$thumb_cache" XDG_STATE_HOME="$thumb_state" QWB_THUMB_TRACE=1 \
+  NO_COLOR=1 QT_LOGGING_RULES='qt.scenegraph.general=true;qt.scenegraph.time.texture=true;qt.scenegraph.time.renderloop=true' \
+  ./bin/quarto-workbench "$temporary_course" 2>&1 | tee /tmp/qwb-thumbnail-trace.log
+```
+
+Record several Ctrl+wheel cycles and pause between groups so the pictures can
+fill. `qwb-thumb` records Unix milliseconds, zoom and settle boundaries,
+pending admissions, Qt image status and time since admission, requested
+source slides and known disk files touched by the worker, Chromium capture
+duration, GUI heartbeat gaps and GUI delivery of frame intervals above
+33 ms. The Qt categories supply the renderer type, its synchronization and
+render timings, and texture upload timings where supported. The application
+trace is opt-in. The Qt categories are verbose; the same command with only
+`qt.scenegraph.general=true;qt.scenegraph.time.texture=true` reduces log volume.
+
 ### What a change needs
 
 While working, the most targeted row; before closing, everything in the second

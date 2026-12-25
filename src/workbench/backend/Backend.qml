@@ -103,6 +103,9 @@ Item {
                 hasTitle: event.hasTitle, title: event.title, pagetitle: event.pagetitle});
             treeUpdated(event.doc);
             break;
+        case "thumbTrace":
+            console.info("qwb-thumb", event.phase, event.at, event.ms ?? event.slides, event.files ?? "");
+            break;
         case "thumbs":
             patch("thumbs", event.doc, Object.assign({}, thumbs[event.doc], event.thumbs));
             if (event.positions) {

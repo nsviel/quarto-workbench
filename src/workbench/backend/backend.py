@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import traceback
 
 sys.dont_write_bytecode = True
@@ -32,6 +33,7 @@ CACHE = app_paths.cache_dir()
 STATE = app_paths.state_dir() / "quickshell/workbench"
 
 PREVIEWS_KEPT = 8
+TRACE_THUMBS = os.environ.get("QWB_THUMB_TRACE") == "1"
 output_lock = threading.Lock()
 
 
@@ -264,7 +266,11 @@ class Renderer(threading.Thread):
         if self.deck is None or str(self.deck.page) != entry["page"]:
             self.load(Path(entry["page"]))
         for index, target in missing:
+            start = time.monotonic() if TRACE_THUMBS else None
             self.deck.capture(index, Path(target))
+            if start is not None:
+                emit("thumbTrace", phase="capture", at=time.time_ns() // 1_000_000,
+                     ms=round((time.monotonic() - start) * 1000, 1))
             self.captured += 1
 
     def restart_browser(self):
@@ -581,13 +587,19 @@ class Workbench:
             if item["doc"] in self.files:
                 requests.append((item["doc"], list(item["hashes"]), self.files[item["doc"]][1]))
         # Kept longest in the cache: what was shown last.
+        hits = 0
         for doc, names, _ in requests:
             planned = self.renderer.decks.get(doc, {}).get("planned", {})
             for target in (target for name in names for target in planned.get(name, ())):
                 try:
                     os.utime(target)
+                    if TRACE_THUMBS:
+                        hits += 1
                 except OSError:
                     pass
+        if TRACE_THUMBS:
+            emit("thumbTrace", phase="wanted", at=time.time_ns() // 1_000_000,
+                 slides=sum(len(names) for _, names, _ in requests), files=hits)
         self.renderer.want(requests, bool(refresh))
 
     def command_preview(self, doc, hash, step=0, fragment=-1):

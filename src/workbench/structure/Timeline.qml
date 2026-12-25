@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
@@ -145,9 +146,9 @@ Item {
     onContentHeightChanged: Qt.callLater(bound)
     onLaneWidthChanged: Qt.callLater(bound)
     onBodyHeightChanged: Qt.callLater(bound)
-    onScrollXChanged: app.prioritize()
-    onScrollYChanged: app.prioritize()
-    onUnitChanged: app.prioritize()
+    onScrollXChanged: if (!zoomSettle.running) app.prioritize()
+    onScrollYChanged: if (!zoomSettle.running) app.prioritize()
+    onUnitChanged: if (!zoomSettle.running) app.prioritize()
     onTimedChanged: {
         resizeDraft = null;
         scrollX = 0;
@@ -339,9 +340,117 @@ Item {
         return track.itemOf(index);
     }
 
+    // The queue contains only live delegates. Keep the existing source when the same
+    // slide drops below the picture threshold. Qt owns decoded image sharing and eviction.
+    readonly property var pendingThumbnails: new Set()
+    property var loadingThumbnail: null
+    property double thumbnailStarted: 0
+    readonly property bool traceThumbnails: Quickshell.env("QWB_THUMB_TRACE") === "1"
+
+    function queueThumbnail(cell) {
+        if (cell.needsThumbnail) {
+            pendingThumbnails.add(cell);
+            if (!zoomSettle.running && !loadingThumbnail)
+                thumbnailPump.start();
+        } else {
+            pendingThumbnails.delete(cell);
+        }
+    }
+
+    function forgetThumbnail(cell) {
+        pendingThumbnails.delete(cell);
+        thumbnailStatus(cell, Image.Null);
+    }
+
+    function thumbnailStatus(cell, status) {
+        if (cell !== loadingThumbnail || status === Image.Loading)
+            return;
+        loadingThumbnail = null;
+        if (traceThumbnails)
+            console.info("qwb-thumb result", Date.now(), status, Date.now() - thumbnailStarted,
+                pendingThumbnails.size);
+        if (!zoomSettle.running && pendingThumbnails.size)
+            thumbnailPump.start();
+    }
+
+    Timer {
+        id: thumbnailPump
+        interval: 16
+        repeat: true
+        onTriggered: {
+            if (zoomSettle.running || root.loadingThumbnail || !root.pendingThumbnails.size) {
+                stop();
+                return;
+            }
+            let best = null;
+            for (const cell of root.pendingThumbnails) {
+                if (!best || (cell.thumbnailPriority < best.thumbnailPriority))
+                    best = cell;
+                if (best.thumbnailPriority === 0)
+                    break;
+            }
+            root.pendingThumbnails.delete(best);
+            if (root.traceThumbnails) {
+                root.thumbnailStarted = Date.now();
+                console.info("qwb-thumb admit", root.thumbnailStarted, root.pendingThumbnails.size);
+            }
+            root.loadingThumbnail = best;
+            best.admittedThumbnail = best.thumbnailFile;
+        }
+    }
+
+    // QML samples delivery on the GUI thread. Qt's scene graph logging measures the
+    // renderer separately, even if a blocked GUI thread delays frameSwapped delivery.
+    Timer {
+        id: traceBeat
+        interval: 16
+        repeat: true
+        property double until: 0
+        property double previous: 0
+        property double frame: 0
+        onTriggered: {
+            const now = Date.now();
+            if (previous && now - previous > 33)
+                console.info("qwb-thumb gui-gap", now, now - previous);
+            previous = now;
+            if (now >= until) {
+                stop();
+                previous = frame = 0;
+            }
+        }
+    }
+
+    Connections {
+        target: root.traceThumbnails && traceBeat.running ? root.Window.window : null
+        function onFrameSwapped() {
+            const now = Date.now();
+            const gap = now - traceBeat.frame;
+            if (zoomSettle.running && traceBeat.frame && gap > 33)
+                console.info("qwb-thumb frame-gap", now, gap);
+            traceBeat.frame = now;
+        }
+    }
+
+    Timer {
+        id: zoomSettle
+        interval: 125
+        onTriggered: {
+            if (root.traceThumbnails)
+                console.info("qwb-thumb settle", Date.now(), root.pendingThumbnails.size);
+            if (root.pendingThumbnails.size)
+                thumbnailPump.start();
+            root.app.prioritize();
+        }
+    }
+
+    function thumbnailRows() {
+        return zoomSettle.running ? [] : visibleRows();
+    }
+
     // The slides whose pictures are on screen or about to be; none below the scale that shows them.
     function visibleRows() {
         const result = [];
+        const neighbors = [];
         tracks.forEach((track, number) => {
             if (!inView(number))
                 return;
@@ -351,11 +460,15 @@ Item {
             const range = windowOf(number, axis);
             for (let i = range.first; i < range.first + range.count; ++i) {
                 const span = axis?.drawn[i];
-                if (!span || (span.to - span.from) * unit >= pictureUnit)
-                    result.push(track.cells[span?.spot ?? i]);
+                const left = (span?.from ?? i) * unit;
+                const right = (span?.to ?? i + 1) * unit;
+                if (!span || (span.to - span.from) * unit >= pictureUnit) {
+                    const list = right > scrollX && left < scrollX + laneWidth ? result : neighbors;
+                    list.push(track.cells[span?.spot ?? i]);
+                }
             }
         });
-        return result;
+        return result.concat(neighbors);
     }
 
     // The slide at the same place on the track above or under, else its last one.
@@ -419,7 +532,23 @@ Item {
     function wheel(event) {
         const delta = event.angleDelta.y || event.angleDelta.x;
         if (event.modifiers & Qt.ControlModifier) {
-            zoomTo(unit * Math.pow(1.2, delta / 120), event.x);
+            const next = Math.max(minimumUnit, Math.min(maximumUnit, unit * Math.pow(1.2, delta / 120)));
+            if (next === unit) {
+                if (zoomSettle.running)
+                    zoomSettle.restart();
+                return;
+            }
+            if (!zoomSettle.running) {
+                if (traceThumbnails)
+                    console.info("qwb-thumb zoom", Date.now(), pendingThumbnails.size);
+                app.prioritize();
+            }
+            if (traceThumbnails) {
+                traceBeat.until = Date.now() + 1000;
+                traceBeat.start();
+            }
+            zoomSettle.restart();
+            zoomTo(next, event.x);
             return;
         }
         const across = event.pixelDelta.x || event.angleDelta.x * 0.65;
@@ -702,6 +831,9 @@ Item {
                                 visible: !!row
                                 pictured: length >= root.pictureUnit
                                 onScreen: track.near
+                                thumbnailScheduler: root
+                                readonly property int thumbnailPriority: selected ? 0
+                                    : x + width > root.scrollX && x < root.scrollX + root.laneWidth ? 1 : 2
                                 ground: pictured ? Shared.Config.surfaceRaised
                                     : row?.within !== "" ? Qt.alpha(root.tint(row), 0.4)
                                     : Shared.Config.surfaceControl

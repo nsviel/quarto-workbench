@@ -16,6 +16,18 @@ Rectangle {
     readonly property var app: pane.app
     readonly property var row: pane.rows[at] ?? null
     readonly property var images: row?.slide ? pane.backend.thumbs[row.doc]?.[row.slide.hash] ?? [] : []
+    // Timeline admits sources progressively; the Contact Sheet loads directly as before.
+    property var thumbnailScheduler: null
+    property string admittedThumbnail: ""
+    readonly property string thumbnailFile: onScreen && images.length ? "file://" + images[0] : ""
+    readonly property bool needsThumbnail: pictured && thumbnailFile !== ""
+        && admittedThumbnail !== thumbnailFile
+    onThumbnailFileChanged: if (thumbnailScheduler && admittedThumbnail !== thumbnailFile)
+        admittedThumbnail = "";
+    onNeedsThumbnailChanged: thumbnailScheduler?.queueThumbnail(root)
+    Component.onCompleted: thumbnailScheduler?.queueThumbnail(root)
+    Component.onDestruction: thumbnailScheduler?.forgetThumbnail(root)
+
     readonly property bool selected: pane.isSelected(row)
     // Carried along by a selected section or block.
     readonly property bool covered: !selected && !!row && row.doc === app.doc && pane.covered[row.id] === true
@@ -32,16 +44,20 @@ Rectangle {
         visible: root.pictured
         anchors.fill: parent
         anchors.margins: root.border.width
-        source: root.pictured && root.onScreen && root.images.length ? "file://" + root.images[0] : ""
+        source: root.thumbnailScheduler ? root.admittedThumbnail : root.pictured ? root.thumbnailFile : ""
         asynchronous: true
         fillMode: Image.PreserveAspectFit
         sourceSize.width: 480
-        onStatusChanged: if (status === Image.Ready && implicitHeight > 0)
-            root.pane.shaped(root.row.doc, implicitWidth / implicitHeight)
+        onStatusChanged: {
+            if (status === Image.Ready && implicitHeight > 0 && root.row)
+                root.pane.shaped(root.row.doc, implicitWidth / implicitHeight);
+            root.thumbnailScheduler?.thumbnailStatus(root, status);
+        }
     }
     Shared.Caption {
         anchors.centerIn: parent
-        visible: root.pictured && !root.images.length
+        visible: root.pictured && (!root.images.length || (root.thumbnailScheduler !== null
+            && root.needsThumbnail))
         text: "…"
         color: Shared.Config.textMuted
     }
