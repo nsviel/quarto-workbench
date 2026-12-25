@@ -10,8 +10,8 @@ commit `e6c39fd4` :
 
 ```sh
 cd ../Dotfiles
-git apply --index --check ../quarto-workbench/docs/dotfiles-cleanup.patch
-git apply --index ../quarto-workbench/docs/dotfiles-cleanup.patch
+git apply --index --check ../quarto_workbench/docs/dotfiles-cleanup.patch
+git apply --index ../quarto_workbench/docs/dotfiles-cleanup.patch
 git commit -m "Move Quarto Workbench to its own repository"
 # Liens que l'installateur des dotfiles ne gère plus, et ancien plugin.
 rm ~/.local/bin/dotfiles-workbench ~/.local/share/applications/dotfiles-workbench.desktop
