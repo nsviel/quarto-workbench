@@ -8,6 +8,7 @@ quarto-workbench [dossier]
 ```
 
 Usage, installation, limites et tests : [docs/quarto-workbench.md](docs/quarto-workbench.md).
+Publication : [releases](docs/quarto-workbench.md#publier-une-version).
 
 ## Origine
 

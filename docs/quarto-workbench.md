@@ -769,14 +769,18 @@ neuve n'a pas été essayée. Les cours réels n'ont pas été rejoués.
 
 ## Publier une version
 
-Une release GitHub stable (ni brouillon ni préversion) est la seule chose que les machines consomment : les dotfiles
-installent la dernière publiée. Elle porte l’archive `quarto-workbench.tar.gz` produite par `scripts/package.sh` depuis le commit
-publié, à attacher sous ce nom exact.
+Les machines consomment uniquement la dernière release GitHub stable (ni brouillon ni préversion) : pousser sur `main`
+ne distribue rien. Il faut `gh` authentifié sur le poste de publication.
 
 ```sh
-scripts/package.sh
-gh release create vX.Y.Z dist/quarto-workbench.tar.gz --title vX.Y.Z    # ou par l’interface web de GitHub
+git push origin main
+scripts/release.sh vX.Y.Z                      # notes générées par GitHub
+scripts/release.sh vX.Y.Z --notes "Résumé."    # ou --notes-file FICHIER
 ```
 
-Contrat de l’archive : un dossier `quarto-workbench/` contenant `install` (copie tout sous `$XDG_DATA_HOME/quarto-workbench/` et bascule
+Le script exige un `main` propre et identique à `origin/main`, refuse un tag déjà placé ailleurs, lance
+`tests/install.sh`, construit `dist/quarto-workbench.tar.gz` depuis ce commit puis crée la release et son tag. Pour corriger
+une release publiée, publier une version supérieure sans déplacer le tag.
+
+Contrat de l'archive : un dossier `quarto-workbench/` contenant `install` (copie tout sous `$XDG_DATA_HOME/quarto-workbench/` et bascule
 `current`, sans dépendre des sources), `install --check` (lecture seule) et, au besoin, `packages.arch`.
