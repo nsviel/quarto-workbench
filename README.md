@@ -44,6 +44,10 @@ Overview is evolving toward a multi-document environment for organizing sections
 
 Both modes operate on the same Quarto sources.
 
+The opened folder is a project holding one or several independent Quarto
+presentations, found from their `_quarto.yml`: no manifest is added. Each keeps
+its own rendering, resources and place in the source.
+
 ## Installation
 
 ```sh
@@ -79,7 +83,7 @@ Native plugins provide QMD syntax highlighting and an integrated terminal based 
 ## Development
 
 - [Documentation and testing](docs/quarto-workbench.md)
-- [Release process](docs/quarto-workbench.md#publier-une-version)
+- [Release process](docs/quarto-workbench.md#publishing-a-release)
 
 ## Project history
 

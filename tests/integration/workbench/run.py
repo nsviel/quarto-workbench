@@ -1313,7 +1313,7 @@ def margin_scenario(session, shots=None):
     session.call("operate", "group", json.dumps({"value": "Part"}))
     session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Part"), "block shown")
     session.wait(lambda s: "slide" in guides(), "bracket of the slide")
-    assert "bloc · Part" not in guides(), guides()
+    assert "block · Part" not in guides(), guides()
     time.sleep(0.5)
     slide = guides()["slide"]
     point(slide["x"], slide["y"], LEFT_BUTTON)
@@ -1487,7 +1487,7 @@ def snippets_scenario(session):
     check(HEAD + "{{< video >}}")
     buffer(HEAD + "bloc")
     key(TAB)
-    session.call("complete", "frag")          # over the selected "contenu"
+    session.call("complete", "frag")          # over the selected "content"
     assert state()["completions"] == ["fragment"], state()
     key(TAB)
     check(HEAD + "::: {.fragment}\n\n:::", what="class inside the braces of a snippet")

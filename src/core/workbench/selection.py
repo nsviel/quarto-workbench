@@ -137,7 +137,7 @@ def structures(document, shown, count):
         if last > first:
             found[first, last] = {"kind": kind, "label": label(kind, structure.lines[first]), "node": ""}
     for node, first, last in structure.nodes:       # a slide comes after its section and wins
-        name = "bloc · " + node.title if node.kind == "block" else node.kind
+        name = "block · " + node.title if node.kind == "block" else node.kind
         found[first, last] = {"kind": node.kind, "label": name, "node": node.id}
     row = max(shown, document.body)
     while row <= min(end, len(structure.lines) - 1):

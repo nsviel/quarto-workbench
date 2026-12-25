@@ -1,12 +1,12 @@
-# Instructions pour les agents
+# Instructions for agents
 
-- Validation proportionnée : le test le plus ciblé pendant la mise au point, les
-  autres une fois à la fin si le diff touche leur périmètre. Commandes :
+- Proportionate validation: the most targeted test while working, the others once
+  at the end if the diff touches what they cover. Commands:
   [docs/quarto-workbench.md](docs/quarto-workbench.md#validation).
-- Une fenêtre sans plugins natifs est un mode dégradé : il ne qualifie rien.
-- Tests hors écran, `HOME` et XDG temporaires, cours synthétiques ou copies.
-  Jamais les cours originaux.
-- L'opérateur installe (`./install`) et réalise les essais en session graphique.
-- Code copié des dotfiles (voir README) : pas de bibliothèque commune.
-- Commit sur demande ou à la clôture d'un chantier ; aucune publication distante
-  sans demande explicite.
+- A window without the native plugins is a degraded mode: it qualifies nothing.
+- Offscreen tests, temporary `HOME` and XDG directories, synthetic courses or
+  copies. Never the original courses.
+- The operator installs (`./install`) and runs the trials in a graphical session.
+- Code copied from the dotfiles (see README): no shared library.
+- Commit when asked or when a piece of work is closed; no remote publication
+  without an explicit request.

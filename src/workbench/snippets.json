@@ -20,7 +20,7 @@
   "Generic Block": {
     "prefix": "bloc",
     "body": [
-      "::: {.${1:contenu}}",
+      "::: {.${1:content}}",
       "${0}",
       ":::"
     ],
@@ -131,7 +131,7 @@
       "<!-- /BLOC -->"
     ]
   },
-  "2 Colonnes": {
+  "2 Columns": {
     "prefix": "cols",
     "body": [
       ":::: {.columns}",
@@ -164,7 +164,7 @@
     "body": [
       "<!-- ${0} -->"
     ],
-    "description": "Commentaire"
+    "description": "Comment"
   },
   "Image": {
     "prefix": "image",
@@ -172,6 +172,6 @@
       "![](content/image/${1:image.png}){width=\"${2:80%}\"}",
       "${0}"
     ],
-    "description": "Insérer une image Quarto"
+    "description": "Insert a Quarto image"
   }
 }
