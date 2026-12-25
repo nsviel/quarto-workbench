@@ -218,10 +218,11 @@ class Renderer(threading.Thread):
             entry = self.decks.get(path)
             current = path == self.current
             # The document shown is rendered when the window asks: here only to refresh it. Another
-            # one is rendered when its slides come into view, but never runs its code unasked.
+            # one is rendered when its slides come into view. With Code: run, none is rendered here:
+            # code runs only for a render the window asks for.
             stale = entry is None or entry["generation"] != self.generation \
                 or not current and entry["key"] != (source, execute)
-            if stale and not (entry is None if current else execute) \
+            if stale and not execute and not (current and entry is None) \
                     and self.failed.get(path) != (source, execute):
                 if not self.attempt(self.render, Path(path), execute):
                     self.failed[path] = (source, execute)

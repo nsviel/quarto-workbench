@@ -133,12 +133,57 @@ function flatten(course, documents, trees, expanded) {
     return rows;
 }
 
-// The slides of the deck a presentation renders: its title slide included, hidden ones left out.
-// null while it could not be read.
-function slideCount(presentation, trees) {
+// --- Indicators -----------------------------------------------------------------------------------
+
+// Source slides under a node, as shown to an audience or hidden (commented out, or by Reveal).
+function counts(node) {
+    const slides = slidesOf(node);
+    const hidden = slides.filter(slide => slide.hidden).length;
+    return {count: slides.length - hidden, hidden};
+}
+
+// What a presentation holds, its title slide included: {visible, hidden, quizzes}, the quizzes being
+// those shown. null while it could not be read. Kept on the tree it is read from, which is replaced
+// whenever that presentation changes: the others are not counted again.
+function stats(presentation, trees) {
     const data = trees[presentation.path];
-    return data ? slidesOf(data.tree).filter(slide => !slide.commented).length + (data.hasTitle ? 1 : 0)
-        : null;
+    if (!data)
+        return null;
+    if (!data.stats) {
+        const found = counts(data.tree);
+        data.stats = {visible: found.count + (data.hasTitle ? 1 : 0), hidden: found.hidden,
+            quizzes: slidesOf(data.tree).filter(slide => slide.quiz && !slide.hidden).length};
+    }
+    return data.stats;
+}
+
+// The sums over a project; `largest` is what its biggest presentation shows.
+function totals(presentations, trees) {
+    const result = {presentations: presentations.length, visible: 0, hidden: 0, largest: 0};
+    for (const presentation of presentations) {
+        const found = stats(presentation, trees);
+        if (!found)
+            continue;
+        result.visible += found.visible;
+        result.hidden += found.hidden;
+        result.largest = Math.max(result.largest, found.visible);
+    }
+    return result;
+}
+
+function plural(number, one, many) {
+    return number + " " + (number === 1 ? one : many ?? one + "s");
+}
+
+// A bare number of slides counts those shown; hidden ones are always named.
+function slidesText(visible, hidden) {
+    return hidden ? visible + " visible · " + hidden + " hidden" : plural(visible, "slide");
+}
+
+// The indicator at the end of a row.
+function rowCount(row) {
+    const hidden = row?.hidden ? row.hidden + " hidden" : "";
+    return row?.count === undefined ? hidden : row.count + (hidden ? " · " + hidden : "");
 }
 
 // The rows of the Overview: those of the tree, one run per presentation. Each run starts with the
@@ -149,8 +194,19 @@ function overview(course, presentations, trees, expanded) {
         // A column always shows its document, whatever is folded in the tree.
         const open = Object.assign({}, expanded, {[presentation.path]: true});
         const run = flatten(course, [presentation], trees, open).slice(1);
+        const found = stats(presentation, trees);
         Object.assign(run[0], {expandable: false, column: true, heading: run[0].title,
-            detail: presentation.relative, slides: slideCount(presentation, trees)});
+            detail: presentation.relative, slides: found?.visible ?? null, hiddenSlides: found?.hidden ?? 0,
+            quizzes: found?.quizzes ?? 0});
+        const data = trees[presentation.path];
+        for (const row of run) {
+            if (row.kind === "section" || row.kind === "block")
+                Object.assign(row, counts(row.node));
+            else if (row.kind === "cover") {
+                const hidden = !data.hasTitle && data.tree.children[0].hidden ? 1 : 0;
+                Object.assign(row, {count: 1 - hidden, hidden});
+            }
+        }
         rows.push(...run);
     }
     return rows;
@@ -165,11 +221,13 @@ const LEVELS = ["presentations", "blocks", "slides", "previews"];
 function summary(course, presentations, trees, level, opened) {
     const rows = [];
     const isOpen = key => opened === null || opened[key] === true;
-    const counted = node => slidesOf(node).filter(slide => !slide.commented).length;
     for (const presentation of presentations) {
         const run = overview(course, [presentation], trees, {});
         const head = run[0];
         const data = trees[presentation.path];
+        const quizzes = head.quizzes ? plural(head.quizzes, "quiz", "quizzes") : "";
+        if (level === "blocks")
+            head.summary = quizzes;
         if (level === "presentations") {
             let sections = 0;
             let blocks = 0;
@@ -179,8 +237,8 @@ function summary(course, presentations, trees, level, opened) {
                     blocks += node.kind === "block" ? 1 : 0;
                 });
             Object.assign(head, {local: true, expandable: !!data, open: !!data && isOpen(head.key),
-                summary: !data ? "" : sections + (sections === 1 ? " section · " : " sections · ")
-                    + blocks + (blocks === 1 ? " block" : " blocks")});
+                summary: !data ? "" : plural(sections, "section") + " · " + plural(blocks, "block")
+                    + (quizzes && " · " + quizzes)});
         }
         rows.push(head);
         if (level === "presentations" && !head.open)
@@ -201,6 +259,7 @@ function summary(course, presentations, trees, level, opened) {
                 const open = isOpen(key);
                 const last = slides[slides.length - 1].last;
                 rows.push({key, doc: row.doc, id: "run:" + row.id, kind: "run", ids: slides.map(item => item.id),
+                    hidden: slides.filter(item => item.node.hidden).length,
                     title: slides.length + " slides", depth: 2, guides: row.guides, last, local: true,
                     expandable: true, open, node: null, slide: null});
                 if (open)
@@ -211,7 +270,7 @@ function summary(course, presentations, trees, level, opened) {
             }
             if (["cover", "section", "block"].includes(row.kind)) {
                 const open = row.expandable && isOpen(row.key);
-                rows.push(Object.assign(row, {local: true, open, count: row.node ? counted(row.node) : 1}));
+                rows.push(Object.assign(row, {local: true, open}));
                 if (!open)
                     closed = row.depth;
             } else {

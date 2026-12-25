@@ -14,7 +14,8 @@ Rectangle {
     required property var app
     readonly property var entries: app.presentations.map(item => ({path: item.path,
         label: Logic.title(item, backend.trees), relative: item.relative,
-        slides: Logic.slideCount(item, backend.trees)}))
+        slides: Logic.stats(item, backend.trees)?.visible ?? null}))
+    readonly property var totals: Logic.totals(app.presentations, backend.trees)
 
     color: Shared.Config.surfacePanel
 
@@ -45,10 +46,36 @@ Rectangle {
         }
     }
 
+    // The project as a whole, under its header.
+    Column {
+        id: summary
+        anchors.top: header.bottom
+        x: 12
+        width: parent.width - 24
+        topPadding: 4
+        bottomPadding: 4
+        Shared.Caption {
+            objectName: "projectTotal"
+            width: parent.width
+            text: Logic.plural(root.totals.presentations, "presentation") + " · "
+                + Logic.plural(root.totals.visible + root.totals.hidden, "slide")
+            color: Shared.Config.textSecondary
+            font.pixelSize: Shared.Config.popupFontMini
+        }
+        Shared.Caption {
+            objectName: "projectHidden"
+            visible: root.totals.hidden > 0
+            width: parent.width
+            text: root.totals.visible + " visible · " + root.totals.hidden + " hidden"
+            color: Shared.Config.textMuted
+            font.pixelSize: Shared.Config.popupFontMini
+        }
+    }
+
     ListView {
         id: list
         anchors.fill: parent
-        anchors.topMargin: header.height
+        anchors.topMargin: header.height + summary.height
         clip: true
         // A count, so that the scroll outlives a change of the entries; a changed count would still
         // start the list over, so it is put back where it was.
@@ -107,6 +134,17 @@ Rectangle {
                 text: line.entry.slides ?? ""
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
+            }
+            // How much it shows, beside the largest presentation of the project.
+            Rectangle {
+                objectName: "volumeBar"
+                x: 12
+                anchors.bottom: parent.bottom
+                width: root.totals.largest ? Math.round((parent.width - 24) * (line.entry.slides ?? 0)
+                    / root.totals.largest) : 0
+                height: 2
+                color: line.current ? Shared.Config.accent : Shared.Config.textMuted
+                opacity: 0.6
             }
             MouseArea {
                 id: pointer

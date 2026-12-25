@@ -163,8 +163,8 @@ the wheel:
 
 | Level | A column shows |
 |---|---|
-| **Presentations** | its header only: title, path, slide count, sections and blocks |
-| **Blocks** (default) | cover, sections and blocks, each with its slide count; loose slides in a row gathered as `N slides` |
+| **Presentations** | its header only: title, path, slides, sections, blocks and quizzes |
+| **Blocks** (default) | quizzes in the header; cover, sections and blocks, each with its slide count; loose slides in a row gathered as `N slides` |
 | **Slides** | every title in its hierarchy, a slide that renders several unfolding into them |
 | **Previews** | the same rows with thumbnails |
 
@@ -181,8 +181,8 @@ model: selection, menu, keys, drag and drop are the same everywhere.
 - A row `N slides` stands for those slides: it selects, moves and copies them all,
   and takes a drop before the first or after the last.
 
-- The header of a column gives the title and path of the presentation and counts
-  the slides of its deck (title slide included, hidden slides excluded). The
+- The header of a column gives the title and path of the presentation and its
+  [indicators](#indicators). The
   active one has an accented title and a line over its header. The header stands
   for the document: select it, its menu, drop on it to append at the end.
 - Each column scrolls on its own; when they do not all fit (at least 280 px each),
@@ -199,6 +199,41 @@ model: selection, menu, keys, drag and drop are the same everywhere.
 On the left, **Project** lists the presentations, by title and path, with their
 slide counts. Choosing one makes it active, where it was
 left, and brings its column into view; `↑` `↓` go from one to the next.
+
+#### Indicators
+
+They count the **source slides** of the structure, the title slide included. A
+quiz is one, although it renders to several. A slide is hidden when it is
+commented out or has `visibility="hidden"`. A bare number counts the slides
+shown; where some are hidden, they are named.
+
+| Where | Indicator |
+|---|---|
+| Top of **Project** | presentations and all their slides; then `N visible · M hidden` if any is hidden |
+| Entry of **Project** | slides shown, and a bar: its volume beside the largest presentation |
+| Header of a column | `N slides`, or `N visible · M hidden` |
+| Under it, in **Presentations** and **Blocks** | quizzes shown (with sections and blocks in **Presentations**) |
+| Cover, section and block rows | slides shown, then `· M hidden`; a section counts its title slide |
+| Row `N slides` | `M hidden` |
+
+The structure of Edit mode has none. They are read from the same trees as the
+rows, so they follow edits, undo, transfers and changes made outside; only the
+presentation that changed is counted again. A presentation that cannot be read
+is counted among the presentations, without slides. There is no estimate of
+duration and no score.
+
+#### Workflow
+
+1. Open the folder: its presentations are found and listed, and the list follows
+   files created, renamed and removed.
+2. `Ctrl+Shift+O`, then read the project at **Presentations**, its plan at
+   **Blocks**, its titles at **Slides**, its look in **Previews**.
+3. Select and reorganise at any level, within a presentation or across; a
+   transfer takes its resources. `Ctrl+Z` undoes it as one step.
+4. Double click a slide, or `Enter`, to write it; `Ctrl+Shift+O` comes back to
+   Overview as it was left.
+
+What Overview does not do is listed under [Limits](#limits).
 
 Selection, folds and scroll positions are kept when switching between modes, so
 Overview is found again as it was left. When columns appear or go, each keeps its
@@ -716,10 +751,15 @@ render writes nothing in the course.
 (with a few around them), in the tree or in **Previews**, and of the slide shown
 and its neighbours. Each request replaces the previous one, so what has been
 scrolled past is given up. A presentation shown in **Previews** that is not the
-active one is rendered when its slides come into view; with **Code: run**, it
-never is until chosen, and shows what the cache has. Entering **Previews**, or
+active one is rendered when its slides come into view. Entering **Previews**, or
 `F5`, renders the presentations in view again, which takes up a changed image,
-style or configuration. The cache is keyed by rendered content and the size and
+style or configuration.
+
+**Thumbnails never run code.** With **Code: run**, nothing is rendered for them:
+they are captured from the deck of the last render asked for (choosing the
+presentation, saving or editing it, `F5`, **Present**), else taken from the
+cache. Entering **Previews** therefore does not refresh such a presentation:
+`F5` does, on the active one. The cache is keyed by rendered content and the size and
 date of the resources; it keeps 4,000 images and 256 MB at most, the least
 recently asked for going first. After an error, the last valid thumbnails remain
 shown, else `…`. Code cells are not executed by default (**Code: skip/run** toggle of the toolbar). The "live"
@@ -943,8 +983,8 @@ and a copy of the four Big Data lectures (293 slides):
 | Measure | 800 slides | Big Data |
 |---|---|---|
 | Columns shown after opening the folder | 120 to 170 ms | |
-| Change of level, rows rebuilt | 10 to 30 ms | 4 to 15 ms |
-| Change of level, laid out | 15 to 51 ms | 6 to 40 ms |
+| Change of level, rows rebuilt | 10 to 30 ms | 3 to 19 ms |
+| Change of level, laid out | 15 to 51 ms | 5 to 45 ms |
 | First preview | 35 to 40 ms | 37 ms |
 | The 24 previews on screen | 2 to 4 s | 4 s |
 | Longest interface gap, scrolling / changing level | 28 / 104 ms | 26 ms / — |
@@ -960,6 +1000,13 @@ Synthetic slides are a few lines of text; real ones weigh about 25 KB each.
 - A column is a list: **Previews** shows one slide per line, and titles are cut
   short when several columns share a narrow window.
 - A folder with many presentations creates one column for each, on screen or not.
+- [Indicators](#indicators) count source slides, not the pages of the deck: a
+  quiz counts once, and slides written in an included fragment or produced by
+  code are not counted.
+- With **Code: run**, choosing or editing a presentation, in Overview too, renders
+  it and so runs its code; only thumbnails never do.
+- Typing in the name of a row is not covered by the offscreen tests; real mouse,
+  touchpad and screen are to be tried in a graphical session.
 - No interactive preview built into the window (Qt WebEngine unavailable).
 - References to files outside the Quarto context (without `_quarto.yml`, outside
   the folder of the document) are not followed by the render copy. Nor is, in
@@ -1047,7 +1094,11 @@ once what it changed is laid out, so the next one may click on it.
 renders and failures per presentation, transfers and restoration. `discovery`
 covers the changes made under an open window, and the way from Overview to a
 slide and back. `zoom` covers the levels of Overview and the invalidation of
-previews; `scale` generates 800 slides and prints startup, level switching,
+previews; `indicators` covers the counts at each level, after edits, undo, outside
+changes and transfers. With `--project`, Overview is also qualified on the copy:
+counts checked against the files, sections restructured and restored, a block
+transferred with its resources, undone and redone, a presentation added and
+removed, a slide opened in the editor. `scale` generates 800 slides and prints startup, level switching,
 memory, capture and scrolling figures.
 
 Profiles and selections add up: `--profile full --project <folder>`, and the

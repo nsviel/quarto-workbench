@@ -42,7 +42,7 @@ A workspace dedicated to higher-level presentation organization.
 
 It lays out the presentations of a project side by side, one structural column each, with a project panel to move between them. Four levels of semantic zoom go from presentation summaries to blocks, slide titles and slide previews. Presentations created, renamed or removed appear at once, and a double click on a slide opens it in the editor.
 
-Overview is evolving toward a multi-document environment for organizing sections, presentations and complete courses, with structural navigation and reorganization across documents.
+Compact counts of slides, hidden slides and quizzes show the size of the project, of each presentation and of its blocks and sections. The [workflow and its limits](docs/quarto-workbench.md#overview) are documented.
 
 Both modes operate on the same Quarto sources.
 

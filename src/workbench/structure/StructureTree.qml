@@ -123,11 +123,12 @@ Item {
         }
         Shared.Caption {
             id: total
+            objectName: "columnCount"
             anchors.right: parent.right
             anchors.rightMargin: 10
             y: 4
             text: root.headRow?.slides === null || root.headRow?.slides === undefined ? ""
-                : root.headRow.slides + (root.headRow.slides === 1 ? " slide" : " slides")
+                : Logic.slidesText(root.headRow.slides, root.headRow.hiddenSlides)
             color: Shared.Config.textMuted
             font.pixelSize: Shared.Config.popupFontMini
         }
@@ -257,12 +258,14 @@ Item {
 
             Shared.Caption {
                 id: name
+                objectName: "rowLabel"
                 visible: root.pane.renamingIndex !== line.at
                 anchors.left: fold.right
                 anchors.leftMargin: 3
                 height: parent.height
                 width: Math.max(0, Math.min(implicitWidth,
-                    line.width - x - (line.illustrated ? root.thumbWidth + 34 : total.visible ? 48 : 8)))
+                    line.width - x - (line.illustrated ? root.thumbWidth + 34 : 8)
+                        - (total.visible ? total.implicitWidth + 24 : 0)))
                 text: line.row?.title ?? ""
                 color: ["block", "cover"].includes(line.row?.kind) ? Shared.Config.structureBlock
                     : line.row?.untitled || line.row?.kind === "part" ? Shared.Config.textSecondary : Shared.Config.textPrimary
@@ -275,11 +278,11 @@ Item {
             Shared.Caption {
                 id: total
                 objectName: "rowCount"
-                visible: !line.illustrated && line.row?.count !== undefined
-                anchors.right: parent.right
+                visible: text !== ""
+                anchors.right: line.illustrated ? preview.left : parent.right
                 anchors.rightMargin: 12
                 height: parent.height
-                text: line.row?.count ?? ""
+                text: Logic.rowCount(line.row)
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
             }
@@ -289,7 +292,7 @@ Item {
                 visible: line.illustrated
                 anchors.left: name.right
                 anchors.leftMargin: 8
-                anchors.right: preview.left
+                anchors.right: total.visible ? total.left : preview.left
                 anchors.rightMargin: 4
                 y: Math.round(line.height / 2)
                 height: 1

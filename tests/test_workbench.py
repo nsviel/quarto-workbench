@@ -826,6 +826,46 @@ class Thumbnails(unittest.TestCase):
             self.assertEqual(left(), ["0", "1"])
 
 
+class BackgroundExecution(unittest.TestCase):
+    """Thumbnails never run code: only a render the window asks for may, with Code: run."""
+
+    def setUp(self):
+        self.renderer = backend.Renderer()
+        self.renders = []       # (path, execute) of what the thumbnails had rendered
+
+        def rendered(path, execute):
+            self.renders.append((str(path), execute))
+            self.renderer.decks[str(path)] = self.deck(("source", execute))
+
+        self.renderer.render = rendered
+        self.renderer.capture = mock.Mock()
+
+    def deck(self, key, generation=None):
+        return {"key": key, "generation": self.renderer.generation if generation is None else generation,
+                "indexes": {}, "planned": {}}
+
+    def serve(self, execute, refresh=False, source="source"):
+        self.renderer.want([(path, ["slide.1"], execute, source) for path in ("/open.qmd", "/other.qmd")],
+                           refresh)
+        for _ in range(8):
+            self.renderer.serve()
+
+    def test_code_run_presentations_are_never_executed_for_thumbnails(self):
+        self.renderer.current = "/open.qmd"
+        # Nothing rendered yet, then a refresh (Previews chosen), then a changed source.
+        self.serve(True)
+        self.renderer.decks.update({path: self.deck(("source", True)) for path in ("/open.qmd", "/other.qmd")})
+        self.serve(True, refresh=True)
+        self.serve(True, source="changed")
+        self.assertEqual(self.renders, [])
+
+    def test_code_skip_presentations_are_still_refreshed_without_executing(self):
+        self.renderer.current = "/open.qmd"
+        self.renderer.decks["/open.qmd"] = self.deck(("source", False))
+        self.serve(False, refresh=True)
+        self.assertEqual(self.renders, [("/open.qmd", False), ("/other.qmd", False)])
+
+
 class Saving(unittest.TestCase):
     """The edit command of the backend: what the editor relies on to lose nothing."""
 
@@ -1504,8 +1544,12 @@ class Watched(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired):
                 render.watched(["sh", "-c", 'sleep 60 & echo $! > child; wait'], directory, 0.5)
             stat = Path(f"/proc/{child.read_text().strip()}/stat")
-            # Killed; it may still wait to be collected.
-            self.assertTrue(not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z")
+            # Killed; it may still wait to be collected, or be collected while it is looked at.
+            try:
+                state = stat.read_text().rsplit(")", 1)[1].split()[0]
+            except (FileNotFoundError, ProcessLookupError):
+                return
+            self.assertEqual(state, "Z")
 
 
 class PreviewImages(unittest.TestCase):

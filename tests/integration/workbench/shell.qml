@@ -156,6 +156,44 @@ ShellRoot {
                         title: row.title, count: row.count ?? null, open: row.open,
                         selected: board.isSelected(row)}))}))});
         }
+        // The indicators as they are written: the project, each column header and each row.
+        function indicators(): string {
+            const board = named(window.contentItem, "overview");
+            const project = find(window.contentItem, "ProjectPane");
+            const bars = {};
+            const collect = item => {
+                if (item.objectName === "volumeBar" && item.parent.visible)
+                    bars[item.parent.entry.relative] = Math.round(100 * item.width / (item.parent.width - 24));
+                item.children.forEach(collect);
+            };
+            collect(project);
+            const hidden = named(project, "projectHidden");
+            const total = named(project, "projectTotal");
+            return JSON.stringify({project: total.text,
+                truncated: total.truncated || hidden.truncated
+                    || board.views().some(view => named(view, "columnCount").truncated
+                        || named(view, "columnCount").x < 0),
+                // The counts kept on the trees they were read from, not yet asked for again.
+                kept: Object.keys(project.backend.trees).filter(path => project.backend.trees[path].stats)
+                    .map(path => path.split("/").slice(-2)[0]).sort(),
+                hidden: hidden.visible ? hidden.text : "", bars,
+                columns: board.views().map(view => {
+                    const rows = [], overlaps = [];
+                    for (let i = view.first; i < view.first + view.count; ++i) {
+                        const item = view.view.itemAtIndex(i - view.first);
+                        if (!item)
+                            continue;
+                        const total = named(item, "rowCount"), label = named(item, "rowLabel");
+                        if (!total.visible)
+                            continue;
+                        rows.push([board.rows[i].title, total.text]);
+                        if (label.x + label.width > total.x)
+                            overlaps.push(board.rows[i].title);
+                    }
+                    return {head: named(view, "columnCount").text, summary: board.rows[view.head]?.summary ?? "",
+                        rows, overlaps};
+                })});
+        }
         // The pictures of the rows on screen: how many there should be, and how many are shown.
         function pictures(): string {
             const board = named(window.contentItem, "overview");

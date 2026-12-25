@@ -3289,6 +3289,91 @@ def restructure(session, path):
     print(f"project: {path}: restructured and restored ({len(blocks)} blocks)", flush=True)
 
 
+def independent_counts(path):
+    """(visible, hidden) of a presentation, counted from its file apart from the window."""
+    sys.path.insert(0, str(CONFIG / "src/workbench/backend"))
+    import qmd
+
+    document = qmd.parse(path.read_text())
+    slides = document.slides()
+    hidden = sum(slide.hidden for slide in slides)
+    titled = bool(qmd.front_matter_value(document.lines, document.body, "title"))
+    return len(slides) - hidden + titled, hidden
+
+
+def qualify_overview(session, paths):
+    """On the real project, in Overview: counts, navigation, a transfer and live discovery."""
+    def shown():
+        return json.loads(session.call("indicators"))
+
+    def counted(extra, what):
+        files = [session.course / path for path in paths] + extra
+        counts = [independent_counts(file) for file in files]
+        heads = [f"{visible} visible · {hidden} hidden" if hidden else f"{visible} slides"
+                 for visible, hidden in counts]
+        total = f"{len(files)} presentations · {sum(map(sum, counts))} slides"
+        found = session.until(lambda: (lambda now: now if sorted(c["head"] for c in now["columns"]) == sorted(heads)
+                                       and now["project"] == total else None)(shown()), what, 60, shown)
+        assert not any(column["overlaps"] for column in found["columns"]), (what, found)
+        return found
+
+    found = counted([], "counts of the real project")
+    print("project: indicators", found["project"], [column["head"] for column in found["columns"]],
+          found["bars"], flush=True)
+
+    # A block with pictures goes to another presentation, with its files; undo, redo, undo.
+    source, destination = paths[0], paths[1]
+    originals = digests(session.course)
+    blocks = [node for node in json.loads(session.call("treeText", session.course / source))["tree"]["children"]
+              if node["kind"] == "block"]
+    block = blocks[min(2, len(blocks) - 1)]["title"]
+
+    def moved():
+        session.call("click", "Keep both")
+        now = digests(session.course)
+        return all(now.get(session.course / path) != originals[session.course / path]
+                   for path in (source, destination))
+
+    session.call("pointerDrag", source, block, destination, destination, 0.5)
+    session.until(moved, "block transferred", 60)
+    session.wait(lambda s: not s["inFlight"], "written")
+    after = digests(session.course)
+    counted([], "counts after the transfer")
+    session.call("undo", "false")
+    session.until(lambda: digests(session.course) == originals, "transfer undone, files withdrawn", 60)
+    counted([], "counts after undo")
+    session.call("undo", "true")
+    session.until(lambda: digests(session.course) == after, "transfer redone", 60)
+    session.call("undo", "false")
+    session.until(lambda: digests(session.course) == originals, "undone again", 60)
+    print(f"project: “{block}” transferred with {len(after) - len(originals)} files, undone and redone",
+          flush=True)
+
+    # A presentation created and removed outside is listed and counted, then no longer.
+    added = session.course / "src/QualificationOnly/fr.qmd"
+    added.parent.mkdir()
+    added.write_text("---\nformat: revealjs\n---\n\n## One\n\n## Two\n")
+    counted([added], "presentation discovered")
+    shutil.rmtree(added.parent)
+    counted([], "presentation gone")
+
+    # The selection survives the levels, and a double click opens a slide in the editor.
+    node = next(node for node in blocks[1]["children"] if node["kind"] == "slide" and node["title"]
+                and not node["quiz"] and not node["name"]) if len(blocks) > 1 else None
+    if node:
+        session.call("pressRow", source, node["title"], "false")
+        session.wait(lambda s: s["doc"] == str(session.course / source) and len(s["selection"]) == 1, "selected")
+        selected = session.state()["selection"]
+        for level in ("presentations", "blocks", "previews", "slides"):
+            session.call("level", level)
+            session.settle()
+            assert session.state()["selection"] == selected, level
+        session.call("doubleRow", source, node["title"], "false")
+        session.wait(lambda s: node["title"] in s["editor"] and not zoomed_overview(session), "slide in the editor")
+        session.call("set", "overview", "true")
+        session.settle()
+
+
 def project_scenario(session, project):
     """A copy of a real project: every presentation renders, both modes, narrow window, restart."""
     start = time.monotonic()
@@ -3347,6 +3432,8 @@ def project_scenario(session, project):
         session.call("chooseEntry", view()["all"][paths.index(path)])
         rendered(path)
         restructure(session, path)
+    if len(paths) > 1:
+        qualify_overview(session, paths)
     session.call("chooseEntry", view()["all"][paths.index(Path(active).relative_to(session.course).as_posix())])
     session.wait(lambda s: s["doc"] == active and s["render"] == "ok", "back", 180)
     session.call("set", "toolsOpen", "true")
@@ -4057,6 +4144,119 @@ def zoom_scenario(session):
     assert view()["level"] == "previews", view()["level"]
 
 
+COUNTED = """---
+format: revealjs
+---
+
+## Welcome
+
+<!-- BLOC: Intro -->
+
+## Alpha
+
+a
+
+## Beta {visibility="hidden"}
+
+b
+
+<!-- /BLOC -->
+
+## Check
+
+::: {.quiz}
+
+- a
+- [b]{.correct .fragment}
+
+:::
+"""
+
+
+def indicators_scenario(session):
+    """The counts of Overview: at each level, after edits, undo, outside changes and transfers."""
+    third = session.course / "CM/CM3/index.qmd"
+    third.parent.mkdir()
+    session.first.write_text(COUNTED)
+    session.second.write_text("---\nformat: revealjs\n---\n\n# Part\n\n## One\n\n## Two\n")
+    third.write_text("---\ntitle: Titled\nformat: revealjs\n---\n\n## Only\n")
+    original = {path: path.read_text() for path in (session.first, session.second, third)}
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["doc"] == str(session.first) and s["render"] == "ok", "first render")
+    session.call("set", "overview", "true")
+
+    def shown():
+        return json.loads(session.call("indicators"))
+
+    def counted(heads, project, hidden, what):
+        found = session.until(lambda: (lambda now: now if [column["head"] for column in now["columns"]] == heads
+                                       and (now["project"], now["hidden"]) == (project, hidden) else None)(shown()),
+                              what, 20, shown)
+        assert not any(column["overlaps"] for column in found["columns"]), (what, found)
+        assert not found["truncated"], (what, found)
+        return found
+
+    def unchanged(what):
+        session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), what)
+
+    initial = (["3 visible · 1 hidden", "3 slides", "2 slides"], "3 presentations · 9 slides",
+               "8 visible · 1 hidden")
+    found = counted(*initial, "first counts")
+    assert found["kept"] == ["CM1", "CM2", "CM3"], found["kept"]
+    assert found["bars"] == {"CM/CM1/index.qmd": 100, "CM/CM2/index.qmd": 100, "CM/CM3/index.qmd": 67}, found["bars"]
+    first, second, _ = found["columns"]
+    assert first["rows"] == [["Cover", "1"], ["Intro", "1 · 1 hidden"]] and first["summary"] == "1 quiz", first
+    assert second["rows"] == [["Part", "3"]] and second["summary"] == "", second
+
+    # A structural edit, undone and done again.
+    session.call("pressRow", "CM1", "Intro", "false")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro -->"), "block")
+    session.call("operate", "hide", "{}")
+    hidden = (["2 visible · 2 hidden", "3 slides", "2 slides"], "3 presentations · 9 slides",
+              "7 visible · 2 hidden")
+    assert counted(*hidden, "block hidden")["columns"][0]["rows"][1] == ["Intro", "0 · 2 hidden"]
+    session.call("undo", "false")
+    counted(*initial, "undone")
+    session.call("undo", "true")
+    counted(*hidden, "redone")
+    session.call("undo", "false")
+    unchanged("restored")
+
+    # A change made outside.
+    session.second.write_text(original[session.second] + "\n## Three\n")
+    found = counted(["3 visible · 1 hidden", "4 slides", "2 slides"], "3 presentations · 10 slides",
+                    "9 visible · 1 hidden", "slide added outside")
+    assert found["bars"]["CM/CM1/index.qmd"] == 75 and found["columns"][1]["rows"] == [["Part", "4"]], found
+    session.second.write_text(original[session.second])
+    counted(*initial, "outside change reverted")
+
+    # A transfer between presentations counts in both, and back.
+    session.call("pointerDrag", "CM1", "Intro", "CM3", "Titled", "0.5")
+    moved = (["2 slides", "3 slides", "3 visible · 1 hidden"], "3 presentations · 9 slides", "8 visible · 1 hidden")
+    counted(*moved, "block moved across")
+    session.call("undo", "false")
+    counted(*initial, "transfer undone")
+    unchanged("files after the transfer")
+
+    # Each level says what suits it.
+    session.call("level", "presentations")
+    found = counted(*initial, "presentations level")
+    assert [column["summary"] for column in found["columns"]] == [
+        "0 sections · 1 block · 1 quiz", "1 section · 0 blocks", "0 sections · 0 blocks"], found
+    session.call("level", "slides")
+    found = counted(*initial, "slides level")
+    assert found["columns"][0]["rows"] == [["Cover", "1"], ["Intro", "1 · 1 hidden"]], found
+    assert found["columns"][0]["summary"] == "", found
+    session.call("level", "previews")
+    found = counted(*initial, "previews level")
+    assert found["columns"][1]["rows"] == [["Part", "3"]], found
+
+    # A presentation gone from the project leaves its sums.
+    third.unlink()
+    counted(initial[0][:2], "2 presentations · 7 slides", "6 visible · 1 hidden", "presentation removed")
+
+
 def zoomed_overview(session):
     return json.loads(session.call("workState"))["overview"]
 
@@ -4179,7 +4379,7 @@ SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function 
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
     interrupted_presentations_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
-    structure_scenario, zoom_scenario, scale_scenario)}
+    structure_scenario, zoom_scenario, indicators_scenario, scale_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding", "signin")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.
 PROFILES = {"smoke": ["smoke"], "full": [name for name in SCENARIOS if name != "smoke"]}
