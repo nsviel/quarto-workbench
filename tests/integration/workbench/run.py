@@ -4340,6 +4340,26 @@ def sheet_scenario(session):
     for title in ("First", "Part", "Second"):
         assert rows[title][5:7] == [26, False], (title, rows[title])
 
+    # Numbers of the deck under the titles, open blocks on their own ground, rounded highlights.
+    def looks(overview_):
+        def read():
+            return json.loads(session.call("structureLook"))
+
+        session.until(lambda: any(row["number"] for row in read()), "numbered", 30, read)
+        found = {row["title"]: row for row in session.stable(read)}
+        numbers = [found[title]["number"] for title in ("Lead", "A1", "A2", "Between", "B1", "Last")]
+        assert numbers == ["2", "3", "4", "5", "7", "8"], (overview_, numbers)
+        assert all(row["below"] and row["radius"] > 0 and row["inset"] for row in found.values()), found
+        assert all(found[title]["bold"] for title in ("First", "Part", "Second")), found
+        assert found["First"]["area"][0] > 0 and found["First"]["area"][1] == 0, found["First"]
+        assert found["A1"]["area"] == [0, 0] and found["A2"]["area"][1] > 0, (found["A1"], found["A2"])
+        assert found["Lead"]["area"] is None and found["Between"]["area"] is None, found
+
+    looks(True)
+    session.call("set", "overview", "false")
+    looks(False)
+    session.call("set", "overview", "true")
+
     def sheet():
         return json.loads(session.call("sheetLayout"))
 

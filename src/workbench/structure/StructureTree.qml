@@ -173,8 +173,36 @@ Item {
                 }
             }
 
+            // The open blocks around a row of the structure, each a lighter area from its header to
+            // its last row shown.
+            Repeater {
+                model: root.pane.planning ? 0 : line.row?.areas?.length ?? 0
+                delegate: Rectangle {
+                    required property int index
+                    readonly property var area: line.row?.areas?.[index] ?? ({depth: 0})
+                    readonly property int round: Shared.Config.secondaryTabRadius
+                    objectName: "groupArea"
+                    x: 2 + Math.max(0, area.depth - root.lifted) * root.pane.indent
+                    y: area.top ? 1 : 0
+                    width: line.width - x - 4
+                    height: line.height - y - (area.bottom ? 1 : 0)
+                    color: Shared.Config.surfaceRaised
+                    topLeftRadius: area.top ? round : 0
+                    topRightRadius: area.top ? round : 0
+                    bottomLeftRadius: area.bottom ? round : 0
+                    bottomRightRadius: area.bottom ? round : 0
+                }
+            }
+
+            // What is selected or pointed at: in the structure, a rounded area from the row's indentation.
             Rectangle {
-                anchors.fill: parent
+                objectName: "rowHighlight"
+                readonly property bool rounded: !root.pane.planning
+                x: rounded ? 2 + line.depth * root.pane.indent : 0
+                y: rounded ? 1 : 0
+                width: line.width - x - (rounded ? 4 : 0)
+                height: line.height - 2 * y
+                radius: rounded ? Shared.Config.secondaryTabRadius : 0
                 color: line.selected ? Shared.Config.accentSurface
                     : line.target && root.pane.dropWhere === "inside" ? Shared.Config.buttonHover
                     : line.covered || line.holding ? Shared.Config.surfaceHover
@@ -237,6 +265,20 @@ Item {
                 font.bold: ["course", "document", "block", "cover", "section"].includes(line.row?.kind)
                 font.italic: line.row?.untitled === true || line.row?.kind === "title"
                     || line.row?.node?.hidden === true
+                opacity: line.cut ? 0.45 : 1
+            }
+
+            // The place of the slide in the presentation, as under the preview.
+            Shared.Caption {
+                objectName: "rowNumber"
+                readonly property var position: line.illustrated && !root.pane.planning && line.row.kind !== "section"
+                    ? root.pane.backend.positions[line.row.doc]?.[line.row.slide.hash] : undefined
+                visible: position !== undefined && root.pane.renamingIndex !== line.at
+                x: name.x
+                y: Math.round(line.height / 2) + 9
+                text: position === undefined ? "" : position + (line.row.kind === "part" ? line.row.part : 0)
+                color: Shared.Config.textMuted
+                font.pixelSize: Shared.Config.popupFontMini
                 opacity: line.cut ? 0.45 : 1
             }
 

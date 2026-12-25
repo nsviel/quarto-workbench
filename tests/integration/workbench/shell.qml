@@ -279,6 +279,29 @@ ShellRoot {
                     .mapToItem(window.contentItem, 0, 0).x),
                 resources: named(named(window.contentItem, "resourcesHeader"), "headerDetail").text});
         }
+        // The refinements of the rows drawn by the Structure view of the mode shown.
+        function structureLook(): string {
+            const board = named(window.contentItem, window.overview ? "overview" : "tree");
+            const views = window.overview ? board.views() : [board];
+            const found = [];
+            for (const view of views) {
+                for (let i = view.first; i < view.first + view.count; ++i) {
+                    const item = view.view.itemAtIndex(i - view.first);
+                    if (!item)
+                        continue;
+                    const number = named(item, "rowNumber"), label = named(item, "rowLabel");
+                    const highlight = named(item, "rowHighlight"), area = named(item, "groupArea");
+                    found.push({title: item.row.title, kind: item.row.kind, height: item.height,
+                        number: number.visible ? number.text : "",
+                        below: !number.visible || number.y >= label.y + (label.height + label.contentHeight) / 2 - 1
+                            && number.y + number.height <= item.height,
+                        area: area ? [area.topLeftRadius, area.bottomLeftRadius] : null,
+                        radius: highlight.radius, inset: highlight.x > 0 && highlight.width < item.width,
+                        bold: label.font.bold});
+                }
+            }
+            return JSON.stringify(found);
+        }
         // The indicators as they are written: the project, each column header and each row.
         function indicators(): string {
             const board = named(window.contentItem, "overview");

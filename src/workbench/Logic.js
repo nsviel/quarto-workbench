@@ -131,7 +131,22 @@ function flatten(course, documents, trees, expanded) {
         }
         visit(rest, document.path, 2, [!last]);
     });
+    enclose(rows);
     return rows;
+}
+
+// Every row of an open block, its header included, is given the blocks around it: `areas`, the outer
+// one first, with whether the row begins or ends each. For the drawing alone.
+function enclose(rows) {
+    rows.forEach((head, start) => {
+        if (head.kind !== "block" || !head.open)
+            return;
+        let end = start;
+        while (rows[end + 1]?.doc === head.doc && rows[end + 1].depth > head.depth)
+            end++;
+        for (let i = start; i <= end; ++i)
+            (rows[i].areas || (rows[i].areas = [])).push({depth: head.depth, top: i === start, bottom: i === end});
+    });
 }
 
 // --- Indicators -----------------------------------------------------------------------------------

@@ -176,6 +176,9 @@ drop, undo and transfers between presentations are the same in all.
 
 - In **Structure**, the headers of sections and blocks stay compact, without a
   thumbnail.
+- There and in the tree of Editor, the number of a slide in the deck, the one
+  under the preview, is under its title; a slide the deck does not hold has none.
+  An open block stands on a lighter ground with what it shows.
 - In **Blocks**, `▶` (or a double click, or `←` `→`) opens a block, a section or
   the cover on its content; loose slides in a row are gathered as `N slides`,
   which selects, moves and copies them all. A selection inside a closed row marks

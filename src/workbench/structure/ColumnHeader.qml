@@ -19,9 +19,20 @@ Rectangle {
     readonly property bool selected: header.pane.isSelected(header.headRow)
     readonly property bool target: header.pane.dragging && header.pane.dropIndex === header.head
         && !header.pane.dropProblem
-    color: selected ? Shared.Config.accentSurface
+    // In the Structure mode, what is selected or pointed at is a rounded area of the header.
+    readonly property bool rounded: header.pane.mode === "structure"
+    readonly property color state: selected ? Shared.Config.accentSurface
         : target ? Shared.Config.buttonHover
         : header.pane.hoverIndex === header.head ? Shared.Config.surfaceHover : Shared.Config.surfaceHeader
+    color: rounded ? Shared.Config.surfaceHeader : state
+
+    Rectangle {
+        visible: header.rounded
+        anchors.fill: parent
+        anchors.margins: 2
+        radius: Shared.Config.secondaryTabRadius
+        color: header.state
+    }
 
     readonly property bool active: !!header.headRow && header.headRow.doc === header.app.doc
 
