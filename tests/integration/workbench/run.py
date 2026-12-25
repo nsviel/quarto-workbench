@@ -3223,7 +3223,13 @@ exec /bin/sh "$@"
 
     session.wait(lambda s: True, "empty window")
     # The model list finds no login: the assistant offers to sign in.
-    session.until(lambda: session.call("click", "Sign in").strip() == "true", "sign-in offered", 30)
+    # The button becomes visible before the assistant dock finishes laying it out.
+    def sign_in_geometry():
+        return session.call("controlGeometry", "Sign in").strip()
+
+    session.until(sign_in_geometry, "sign-in offered", 30)
+    assert session.stable(sign_in_geometry), "sign-in button disappeared"
+    assert session.call("click", "Sign in").strip() == "true", "sign-in button missing"
     reached("browser", "browser sign-in")
     assert state()["tabs"] == [], "no terminal before it is asked for"
     session.accepted("click", "Continue in Terminal")

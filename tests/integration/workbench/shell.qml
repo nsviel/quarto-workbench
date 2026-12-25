@@ -429,6 +429,14 @@ ShellRoot {
                 view.restore(fraction * view.view.contentHeight);
         }
 
+        function controlGeometry(label: string): string {
+            const item = control(window.contentItem, label);
+            if (!item || !item.enabled || item.width <= 0 || item.height <= 0)
+                return "";
+            const at = item.mapToItem(window.contentItem, 0, 0);
+            return JSON.stringify([at.x, at.y, item.width, item.height]);
+        }
+
         function click(label: string): bool {
             const item = control(window.contentItem, label) ?? control(mouse.Window.window?.contentItem ?? window.contentItem, label);
             if (!item)
