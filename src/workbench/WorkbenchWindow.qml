@@ -1771,8 +1771,12 @@ FloatingWindow {
             id: presentationMenu
             implicitWidth: Math.min(440, content.width)
             height: Math.min(implicitHeight, content.height)
-            entries: window.presentations.map(item => ({text: window.documentTitle(item.path),
-                shortcut: window.shortNames[item.path] ?? "", glyph: item.path === window.doc ? "\ueab2" : " ",
+            // The short name is only added to tell apart presentations titled alike.
+            readonly property var titles: window.presentations.map(item => window.documentTitle(item.path))
+            entries: window.presentations.map((item, at) => ({text: titles[at],
+                shortcut: titles.indexOf(titles[at]) === titles.lastIndexOf(titles[at]) ? ""
+                    : window.shortNames[item.path] ?? "",
+                glyph: item.path === window.doc ? "\ueab2" : " ",
                 run: () => window.switchPresentation(item.path)}))
         }
 

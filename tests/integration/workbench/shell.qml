@@ -519,25 +519,36 @@ ShellRoot {
                 notice: named(window.contentItem, "notice").text, overview: window.overview,
                 columns: named(window.contentItem, "overview").columns.length});
         }
-        // The entry of the presentation menu, by its title or its path: not a row of the tree
-        // bearing the same name.
+        // The entry of the presentation menu, by its path, short name or title: not a row of the tree
+        // bearing the same name. The entries are in the order of the presentations.
         function choosePresentation(label: string): bool {
-            const named_ = window.presentations.find(item => item.relative === label);
-            const short = named_ ? window.shortNames[named_.path] : label;
-            const entry = item => {
-                if (item.visible && item.hasOwnProperty("shortcut") && (item.text === label || item.shortcut === short))
-                    return item;
-                for (const child of item.children) {
-                    const found = entry(child);
-                    if (found)
-                        return found;
-                }
-                return null;
+            const all = window.presentations;
+            const index = all.findIndex(item => [item.relative, window.shortNames[item.path],
+                window.documentTitle(item.path)].includes(label));
+            const titles = all.map(item => window.documentTitle(item.path));
+            const entries = [];
+            const visit = item => {
+                if (item.visible && item.hasOwnProperty("shortcut") && titles.includes(item.text))
+                    entries.push(item);
+                item.children.forEach(visit);
             };
-            const found = entry(mouse.Window.window.contentItem);
-            if (found)
-                mouse.mouseClick(found);
-            return !!found;
+            visit(mouse.Window.window.contentItem);
+            if (index < 0 || entries.length !== all.length)
+                return false;
+            mouse.mouseClick(entries[index]);
+            return true;
+        }
+        // What the menu of the presentations writes on the right of each entry.
+        function presentationHints(): string {
+            const titles = window.presentations.map(item => window.documentTitle(item.path));
+            const hints = [];
+            const visit = item => {
+                if (item.visible && item.hasOwnProperty("shortcut") && titles.includes(item.text))
+                    hints.push(item.shortcut);
+                item.children.forEach(visit);
+            };
+            visit(mouse.Window.window.contentItem);
+            return JSON.stringify(hints);
         }
 
         // The window closed as by the user: what it remembers is written on the way out.

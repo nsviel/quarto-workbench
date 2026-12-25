@@ -4049,6 +4049,9 @@ def modes_scenario(session):
     session.until(lambda: fills() == [0, 0], "transparent selectors", 10, fills)
     session.call("click", "Presentation")
     session.until(lambda: fills()[1] > 0, "open menu told", 10, fills)
+    # Titles that differ say it all: nothing is repeated beside them.
+    session.until(lambda: json.loads(session.call("presentationHints")) == [""] * 4, "no hint beside the titles",
+                  10, lambda: session.call("presentationHints"))
     session.call("key", 0x01000000)     # Qt.Key_Escape
     session.call("hover", "modeSwitch")
     session.until(lambda: fills() == [0, 0], "transparent again", 10, fills)
