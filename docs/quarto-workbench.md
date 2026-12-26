@@ -1479,6 +1479,26 @@ deferred work to individual bindings. Swap delivery measures Qt events.
 Physical presentation and time spent before the input reached Qt are
 outside this trace.
 
+#### O.12a extended-session check
+
+Eight 17-second passes on the same Big Data copy repeated horizontal jumps,
+Ctrl+wheel bursts and Slides/Time switches. The browser stayed in the same
+backend throughout. The three-second intervals allowed thumbnail work to
+continue. End-of-pass Chromium PSS was 502, 820, 1,027, 478, 522, 508, 343 and
+361 MiB. Window PSS stayed at 163–172 MiB, and backend PSS at 23–24 MiB.
+Chromium settled at 13 processes after the first pass. The last two samples
+were below the initial sample. A fixed plateau was not established.
+An offscreen run cannot attribute memory to desktop textures.
+
+The worker uses a single DevTools capture target, navigating it between
+decks. Chromium may retain renderer processes and decoded media after a
+navigation. PSS does not distinguish those from caches or allocator
+retention. The observed drop shows that the original cold-to-warm increase
+was not sufficient evidence for sustained growth. Project reset now
+navigates the capture page to blank and browser shutdown closes its pipes.
+There is no periodic restart. A browser allocation breakdown and longer
+desktop measurement remain open.
+
 ### What a change needs
 
 While working, the most targeted row; before closing, everything in the second
