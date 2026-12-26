@@ -28,6 +28,123 @@ class Preservation(unittest.TestCase):
         path.write_text(text)
         return path
 
+    def test_identical_commits_do_not_undo_the_winner(self):
+        deck = self.put("a.qmd", "base")
+        changes = {deck: ("base", "winner")}
+        real = project.write
+
+        def interleave(*args, **kwargs):
+            with patch.object(project, "write", real):
+                project.commit(changes)
+                real(*args, **kwargs)
+
+        with patch.object(project, "write", interleave), self.assertRaises(qmd.EditError):
+            project.commit(changes)
+        self.assertEqual(deck.read_text(), "winner")
+        with self.assertRaises(qmd.EditError):
+            project.commit(changes)
+        self.assertEqual(deck.read_text(), "winner")
+
+    def test_partial_rollback_does_not_restore_over_replaced_inode(self):
+        first = self.put("a.qmd", "old")
+        second = self.put("b.qmd", "old")
+        real = project.write
+        changes = {first: ("old", "new text"), second: ("old", "b")}
+
+        def write(path, text, **kwargs):
+            if path == second:
+                replacement = self.put("replacement", "new text")
+                os.replace(replacement, first)
+                raise OSError("second write failed")
+            real(path, text, **kwargs)
+
+        with patch.object(project, "write", write), self.assertRaises(project.RecoveryRequired):
+            project.commit(changes)
+        self.assertEqual(first.read_text(), "new text")
+        self.assertEqual(second.read_text(), "old")
+        self.assertEqual(sorted(p.read_text() for p in (self.root / ".qwb-recovery").iterdir()),
+                         ["old", "old"])
+
+    def test_rollback_claim_rechecks_the_actual_occupant(self):
+        deck = self.put("a.qmd", "base")
+        receipt = []
+        project.write(deck, "published", expected="base", publication=receipt)
+        real = project.rename_at
+
+        def replace_before_claim(*args):
+            os.replace(self.put("incoming", "external"), deck)
+            real(*args)
+
+        with patch.object(project, "rename_at", replace_before_claim):
+            with self.assertRaises(project.RecoveryRequired):
+                project.write(deck, "base", expected="published", owner=receipt[0])
+        self.assertEqual(deck.read_text(), "external")
+        with self.assertRaises(qmd.EditError):
+            project.write(deck, "base", expected="published", owner=receipt[0])
+        self.assertEqual(deck.read_text(), "external")
+
+    def test_interruption_after_rollback_claim_leaves_both_revisions(self):
+        deck = self.put("a.qmd", "base")
+        receipt = []
+        project.write(deck, "published", expected="base", publication=receipt)
+        real = project.rename_at
+
+        def interrupt_after_claim(*args):
+            real(*args)
+            raise KeyboardInterrupt
+
+        with patch.object(project, "rename_at", interrupt_after_claim):
+            with self.assertRaises(project.RecoveryRequired):
+                project.write(deck, "base", expected="published", owner=receipt[0])
+        self.assertEqual(sorted(p.read_text() for p in self.root.iterdir()), ["base", "published"])
+
+    def test_unsafe_recovery_uses_isolated_state_and_is_reported_on_open(self):
+        course = self.root / "course"
+        first = self.put("course/a.qmd", "## First")
+        second = self.put("course/b.qmd", "## Second")
+        outside = self.root / "other"
+        outside.mkdir()
+        recovery = course / ".qwb-recovery"
+        changes = {first: ("## First", "new"), second: ("## Second", "new")}
+        with patch.dict(os.environ, XDG_STATE_HOME=str(self.root / "state")):
+            fallback = project.recovery_fallback(course)
+            for target in (outside, outside / "missing"):
+                with self.subTest(target=target):
+                    recovery.symlink_to(target)
+                    with self.assertRaisesRegex(project.RecoveryRequired, "Before images preserved"):
+                        project.History(owner=course).apply(changes, "move")
+                    recovery.unlink()
+            self.assertEqual(list(outside.iterdir()), [])
+            self.assertEqual(sorted(p.read_text() for p in fallback.iterdir()),
+                             ["## First", "## First", "## Second", "## Second"])
+            with patch.object(backend, "emit") as emit:
+                workbench = backend.Workbench()
+                workbench.command_open(str(course))
+                emit.assert_any_call("recovery", path=str(fallback))
+
+    def test_recover_rejects_linked_parent_and_replaced_directory(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        linked = self.root / "linked"
+        linked.symlink_to(outside)
+        path = self.root / "a.qmd"
+        with self.assertRaises(OSError):
+            project.recover(linked / "recovery", path, "before")
+        recovery = self.root / "recovery"
+        recovery.mkdir()
+        real = project.recovery_directory
+
+        def open_directory(directory, create=False):
+            fd = real(directory, create=create)
+            if create:
+                recovery.rename(self.root / "displaced")
+                recovery.symlink_to(outside)
+            return fd
+
+        with patch.object(project, "recovery_directory", open_directory), self.assertRaises(OSError):
+            project.recover(recovery, path, "before")
+        self.assertEqual(list(outside.iterdir()), [])
+
     def test_interrupt_immediately_after_source_publication(self):
         source = self.put("a.qmd", "only slide")
         destination = self.put("b.qmd", "destination")

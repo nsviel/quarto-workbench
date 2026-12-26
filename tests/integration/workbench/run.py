@@ -11,7 +11,7 @@ is degraded and qualifies nothing.
     run.py --plugins DIR --project FOLDER        a copy of a real project; FOLDER is only read
 
 Profiles and selections add up. A successful run takes no screenshot unless a directory for them is
-given; a failure keeps one, with the log, in a directory whose path is printed.
+given; a failure keeps its traceback and log in a directory whose path is printed.
 """
 
 import argparse
@@ -3387,6 +3387,8 @@ def qualify_overview(session, paths):
     # A block with pictures goes to another presentation, with its files; undo, redo, undo.
     source, destination = paths[0], paths[1]
     originals = digests(session.course)
+    settings = {path: path.read_text() for path in originals
+                if path.name in ("_metadata.yml", "_quarto.yml")}
     blocks = [node for node in json.loads(session.call("treeText", session.course / source))["tree"]["children"]
               if node["kind"] == "block"]
     block = blocks[min(2, len(blocks) - 1)]["title"]
@@ -3402,13 +3404,33 @@ def qualify_overview(session, paths):
     session.wait(lambda s: not s["inFlight"], "written")
     after = digests(session.course)
     counted([], "counts after the transfer")
+    decks = {session.course / source, session.course / destination}
+    added = after.keys() - originals.keys()
+    for path in added:
+        assert after[path] in originals.values(), path
+    changed_settings = []
+    for path in originals.keys() - decks:
+        if after[path] == originals[path]:
+            continue
+        assert path in settings, path
+        assert path.parent in (session.course / destination).parents, path
+        changed_settings.append(path)
+    assert len(changed_settings) <= 1, changed_settings
+    for path in changed_settings:
+        import project
+        entries = project.yaml_list(path.read_text().splitlines(), "resources")
+        old_entries = project.yaml_list(settings[path].splitlines(), "resources")
+        declared = [entry for entry in entries if entry not in old_entries]
+        assert declared and all(path.parent / entry in added for entry in declared), declared
+        assert path.read_text() == project.declare_resources(settings[path], declared), path
+    retained = after | {path: originals[path] for path in decks}
     session.call("undo", "false")
-    session.until(lambda: digests(session.course) == originals, "transfer undone, files withdrawn", 60)
+    session.until(lambda: digests(session.course) == retained, "transfer undone with resources retained", 60)
     counted([], "counts after undo")
     session.call("undo", "true")
     session.until(lambda: digests(session.course) == after, "transfer redone", 60)
     session.call("undo", "false")
-    session.until(lambda: digests(session.course) == originals, "undone again", 60)
+    session.until(lambda: digests(session.course) == retained, "undone again", 60)
     print(f"project: “{block}” transferred with {len(after) - len(originals)} files, undone and redone",
           flush=True)
 
@@ -3435,6 +3457,7 @@ def qualify_overview(session, paths):
         session.wait(lambda s: node["title"] in s["editor"] and not zoomed_overview(session), "slide in the editor")
         session.call("set", "overview", "true")
         session.settle()
+    return retained
 
 
 def qualify_timeline(session, paths):
@@ -3524,7 +3547,7 @@ def project_scenario(session, project):
         rendered(path)
         restructure(session, path)
     if len(paths) > 1:
-        qualify_overview(session, paths)
+        sources = qualify_overview(session, paths)
     session.call("chooseEntry", view()["all"][paths.index(Path(active).relative_to(session.course).as_posix())])
     session.wait(lambda s: s["doc"] == active and s["render"] == "ok", "back", 180)
     session.call("set", "toolsOpen", "true")
@@ -3674,8 +3697,9 @@ def central_scenario(session):
     session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 3, "render with the picture", 60)
     session.call("undo", "false")
     copied = course / "src/CM2/content/pixel.png"
+    original[course / "_quarto.yml"] += "  - src/CM2/content/pixel.png\n"
     session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), "undone")
-    session.until(lambda: not copied.exists(), "the copy goes with its step", 10)
+    assert copied.read_bytes() == (course / "src/CM1/content/pixel.png").read_bytes()
     session.call("undo", "true")
     session.wait(lambda s: "## Alpha" in other.read_text() and copied.is_file(), "redone")
     session.call("undo", "false")
@@ -3702,8 +3726,9 @@ def central_scenario(session):
     assert "  - src/CM2/content/pixel-2.png\n" in (course / "_quarto.yml").read_text()
     session.wait(lambda s: s["render"] == "ok" and s["thumbs"] >= 3, "render with both", 60)
     session.call("undo", "false")
+    original[course / "_quarto.yml"] += "  - src/CM2/content/pixel-2.png\n"
     session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), "undone")
-    session.until(lambda: not copied.with_name("pixel-2.png").exists(), "its copy too", 10)
+    assert copied.with_name("pixel-2.png").read_bytes() == (course / "src/CM1/content/pixel.png").read_bytes()
     assert copied.read_bytes() == b"another picture"
     copied.unlink()
 
@@ -4976,10 +5001,6 @@ def keep_failure(session, name):
     kept = Path(tempfile.mkdtemp(prefix=f"qwb-failed-{name}-"))
     (kept / "traceback.txt").write_text(traceback.format_exc())
     shutil.copy(session.directory / "quickshell.log", kept)
-    try:
-        session.grab(kept / "window.png")
-    except Exception:       # The window may be what failed.
-        pass
     return kept
 
 

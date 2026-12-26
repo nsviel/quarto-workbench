@@ -1227,8 +1227,7 @@ sign-in scenarios do not run: that is not a qualification.
 
 `run.py` runs each scenario in its own window and temporary directory, several at
 a time: a quarter of the CPU threads, 6 at most (`--jobs`). One line per scenario;
-a failure also gives a directory holding the traceback, the log and one
-screenshot. On 25 December 2026 (32 threads) the full profile took 24 s with 6,
+a failure also gives a directory holding the traceback and the log. On 25 December 2026 (32 threads) the full profile took 24 s with 6,
 8 or 12 at once, 33 s with 4, 63 s with 2 and 2 min with 1: beyond 6 it is the
 length of the longest scenario, `main`.
 

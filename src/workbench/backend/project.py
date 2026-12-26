@@ -323,13 +323,44 @@ def sync_directory(path):
 
 def exchange(directory, temporary, name):
     """Atomically publish and capture the actual displaced file on Linux."""
+    rename_at(directory, temporary, name, 2)
+
+
+def rename_at(directory, source, destination, flags):
     libc = ctypes.CDLL(None, use_errno=True)
-    if libc.renameat2(directory, os.fsencode(temporary), directory, os.fsencode(name), 2):
+    if libc.renameat2(directory, os.fsencode(source), directory, os.fsencode(destination), flags):
         error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), name)
+        raise OSError(error, os.strerror(error), destination)
 
 
-def write(path, text, expected=None):
+def file_identity(info):
+    return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def rollback_write(directory, path, temporary, expected, owner):
+    # Capture the actual occupant before publishing the before image. An
+    # independent writer may replace the name even while we hold the lock.
+    aside = f".qwb-write-{uuid.uuid4().hex}.tmp"
+    captured = Path(f"/proc/self/fd/{directory}") / aside
+    try:
+        rename_at(directory, path.name, aside, 1)
+        os.fsync(directory)
+        if (captured.is_symlink() or not captured.is_file()
+                or file_identity(captured.stat())[:2] != owner[:2]
+                or captured.read_bytes() != expected.encode("utf-8")):
+            os.link(aside, path.name, src_dir_fd=directory, dst_dir_fd=directory,
+                    follow_symlinks=False)
+            os.fsync(directory)
+            raise EditError("A different revision occupied the rollback target.")
+        os.link(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+        os.fsync(directory)
+        os.unlink(aside, dir_fd=directory)
+    except BaseException as error:
+        raise RecoveryRequired(f"Rollback interrupted or conflicted at {path}. "
+                               f"Inspect {path.parent / aside} and {path.parent / temporary}.") from error
+
+
+def write(path, text, expected=None, *, publication=None, owner=None):
     """Publish exclusively or exchange, keeping unexpected displaced bytes."""
     path = Path(path).absolute()
     directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -341,6 +372,8 @@ def write(path, text, expected=None):
         target = pinned / path.name
         if expected is not None and (target.is_symlink() or read(target) != expected):
             raise EditError("The file changed on disk; nothing was overwritten.")
+        if owner is not None and file_identity(target.lstat()) != owner:
+            raise EditError(f"Publication ownership changed at {path}.")
         mode = target.stat().st_mode & 0o777 if expected is not None else 0o644
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode,
                              dir_fd=directory)
@@ -348,17 +381,31 @@ def write(path, text, expected=None):
             stream.write(text.encode("utf-8"))
             stream.flush()
             os.fsync(stream.fileno())
-        if expected is None:
+        if owner is not None:
+            preserve = True
+            rollback_write(directory, path, temporary, expected, owner)
+        elif expected is None:
             os.link(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
         else:
             preserve = True
-            exchange(directory, temporary, path.name)
+            staged = (pinned / temporary).stat()
+            try:
+                exchange(directory, temporary, path.name)
+            except BaseException as error:
+                raise RecoveryRequired(f"Publication uncertain at {path}. Inspect "
+                                       f"{path.parent / temporary}.") from error
             displaced = pinned / temporary
             if (displaced.is_symlink() or not displaced.is_file()
                     or displaced.read_bytes() != expected.encode("utf-8")):
                 os.fsync(directory)
                 raise RecoveryRequired(f"Concurrent replacement at {path}. "
                                        f"Displaced revision preserved at {path.parent / temporary}.")
+            published = target.lstat()
+            if file_identity(published)[:2] != file_identity(staged)[:2]:
+                os.fsync(directory)
+                raise RecoveryRequired(f"Publication replaced at {path}. Inspect {path.parent / temporary}.")
+            if publication is not None:
+                publication.append(file_identity(published))
         try:
             sync_directory(pinned)
         except (OSError, KeyboardInterrupt) as error:
@@ -375,22 +422,59 @@ def write(path, text, expected=None):
             os.close(directory)
 
 
-def recover(directory, path, text):
-    """Keep a copy of text that could not be saved."""
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{path.parent.name}"
-    descriptor, target = tempfile.mkstemp(dir=directory, prefix=f"{stamp}-", suffix=f"-{path.name}")
-    with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
-        stream.write(text)
-        stream.flush()
-        os.fsync(stream.fileno())
-    for folder in (directory, directory.parent):
-        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
+def recovery_directory(directory, create=False):
+    """Open every component without following links."""
+    directory = Path(directory).absolute()
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open("/", flags)
+    try:
+        for part in directory.parts[1:]:
+            if create:
+                try:
+                    os.mkdir(part, mode=0o700, dir_fd=descriptor)
+                except FileExistsError:
+                    pass
+                else:
+                    os.fsync(descriptor)
+            child = os.open(part, flags, dir_fd=descriptor)
             os.close(descriptor)
-    return Path(target)
+            descriptor = child
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def recovery_fallback(course):
+    import app_paths
+    identity = hashlib.sha256(os.fsencode(Path(course).absolute())).hexdigest()
+    return app_paths.state_dir() / "quickshell/workbench/transaction-recovery" / identity
+
+
+def recover(directory, path, text):
+    """Keep a synced copy in a verified directory."""
+    descriptor = recovery_directory(directory, create=True)
+    name = f"{uuid.uuid4().hex}-{path.name}"
+    try:
+        def verify():
+            current = recovery_directory(directory)
+            try:
+                if not os.path.samestat(os.fstat(descriptor), os.fstat(current)):
+                    raise OSError(f"Recovery directory replaced: {directory}")
+            finally:
+                os.close(current)
+
+        verify()
+        target = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=descriptor)
+        with os.fdopen(target, "wb") as stream:
+            stream.write(text.encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.fsync(descriptor)
+        verify()
+        return Path(directory) / name
+    finally:
+        os.close(descriptor)
 
 
 def digest(path):
@@ -433,7 +517,7 @@ def remove_empty(folders):
             break
 
 
-def commit(changes, create_files=None, remove_files=None):
+def commit(changes, create_files=None, remove_files=None, *, course=None):
     """Sync copies before text, then retire unused resources.
 
     Roll back in reverse order on a reported failure. Stop rollback if an
@@ -444,19 +528,26 @@ def commit(changes, create_files=None, remove_files=None):
     for path, (before, _) in changes.items():
         if read(path) != before:
             raise EditError("The file changed on disk; nothing was overwritten.")
-    made, written, removed = {}, [], []
+    made, written, removed = {}, {}, []
     snapshots = []
     if len(changes) > 1:
         for path, (before, _) in changes.items():
             path = Path(path)
-            snapshots.append(recover(path.parent / ".qwb-recovery", path, before))
+            try:
+                snapshots.append(recover(path.parent / ".qwb-recovery", path, before))
+            except OSError as error:
+                fallback = recovery_fallback(course or path.parent)
+                copies = [recover(fallback, Path(doc), original)
+                          for doc, (original, _) in changes.items()]
+                raise RecoveryRequired(f"Unsafe recovery directory for {path}: {error}. "
+                                       f"Before images preserved at {copies}.") from error
     try:
         for target, source in create_files.items():
             made[target] = create(Path(target), source)
         for path, (before, after) in sorted(changes.items(),
                                             key=lambda item: len(item[1][0]) - len(item[1][1])):
-            written.append(path)
-            write(path, after, expected=before)
+            receipt = written[path] = []
+            write(path, after, expected=before, publication=receipt)
         for target, aside in remove_files.items():
             Path(aside).unlink()
             create(Path(aside), target)
@@ -474,11 +565,8 @@ def commit(changes, create_files=None, remove_files=None):
                 create(Path(name), remove_files[name])
             for name in reversed(written):
                 before, after = changes[name]
-                actual = read(name)
-                if actual == after:
-                    write(name, before, expected=after)
-                elif actual != before:
-                    raise EditError(f"Unexpected revision at {name}")
+                if written[name]:
+                    write(name, before, expected=after, owner=written[name][0])
             if made:
                 raise EditError("Published resources retained because ownership is uncertain.")
         except BaseException as rollback:
@@ -490,7 +578,11 @@ def commit(changes, create_files=None, remove_files=None):
             raise EditError(f"{error} The original state was restored and synced.") from error
         raise
     for snapshot in snapshots:
-        snapshot.unlink(missing_ok=True)
+        directory = recovery_directory(snapshot.parent)
+        try:
+            os.unlink(snapshot.name, dir_fd=directory)
+        finally:
+            os.close(directory)
     return made
 
 
@@ -552,7 +644,7 @@ class History:
         if configuration:
             writes[configuration["path"]] = (configuration["before"], configuration["after"])
         self.verify_paths([*writes, *(copies or {})])
-        made = commit(writes, copies)
+        made = commit(writes, copies, course=self.owner)
         files = [{"path": str(target), "digest": digest(target), "made": made[target], "aside": None}
                  for target in copies or {}]
         now = time.monotonic()
@@ -600,7 +692,7 @@ class History:
             if pair[0] != pair[1]:
                 writes[configuration["path"]] = pair
         try:
-            made = commit(writes, restore, remove)
+            made = commit(writes, restore, remove, course=self.owner)
         except RecoveryRequired:
             self.preserve = True
             raise

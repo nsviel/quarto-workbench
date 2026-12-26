@@ -598,12 +598,24 @@ class Workbench:
             snapshots = folder / ".qwb-recovery"
             paths = sorted(folder.glob(".qwb-write-*.tmp"))
             try:
-                if snapshots.is_dir() and any(snapshots.iterdir()):
+                if not snapshots.is_symlink() and snapshots.is_dir() and any(snapshots.iterdir()):
                     paths.insert(0, snapshots)
             except OSError:
                 paths.insert(0, snapshots)
             for path in paths:
                 emit("recovery", path=str(path))
+
+        fallback = project.recovery_fallback(directory)
+        try:
+            descriptor = project.recovery_directory(fallback)
+        except OSError:
+            pass
+        else:
+            try:
+                if os.listdir(descriptor):
+                    emit("recovery", path=str(fallback))
+            finally:
+                os.close(descriptor)
 
     def command_render(self, doc, execute=False, rev=""):
         """`execute` runs the code cells this once, of the revision `rev` the window showed."""

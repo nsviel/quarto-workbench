@@ -760,10 +760,10 @@ class Files(unittest.TestCase):
         # A write that fails leaves nothing behind, neither text nor file nor folder.
         real = project.write
 
-        def failing(path, text, expected=None):
+        def failing(path, text, expected=None, **options):
             if Path(path) == first:
                 raise OSError("disk full")
-            real(path, text, expected)
+            real(path, text, expected, **options)
 
         with mock.patch.object(project, "write", failing), self.assertRaises(project.RecoveryRequired):
             history.apply(changes, "move", copies={copy: picture},
@@ -1546,8 +1546,8 @@ class Writing(unittest.TestCase):
         source, destination = self.files(a="kept\nmoved\n", b="other\n")
         real, order = project.write, []
 
-        def write(path, text, expected=None):
-            real(path, text, expected)
+        def write(path, text, expected=None, **options):
+            real(path, text, expected, **options)
             order.append(str(path))
             if len(order) == 1:
                 raise KeyboardInterrupt
@@ -1561,10 +1561,10 @@ class Writing(unittest.TestCase):
         source, destination = self.files(a="one two\n", b="x\n")
         real = project.write
 
-        def write(path, text, expected=None):
+        def write(path, text, expected=None, **options):
             if str(path) == source:
                 raise qmd.EditError("changed meanwhile")
-            real(path, text, expected)
+            real(path, text, expected, **options)
 
         history = project.History()
         with mock.patch.object(project, "write", write), self.assertRaises(qmd.EditError):
