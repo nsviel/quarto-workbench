@@ -1,0 +1,71 @@
+    Connections {
+        target: mouse.Window.window
+        function onVisibleChanged() { Zoom.Probe.attach(mouse.Window.window); }
+    }
+    Timer {
+        id: zoomBench
+        interval: 16
+        repeat: true
+        property string scenario
+        property real finish
+        property real due
+        property int tick
+        property bool held: false
+        property point origin
+        property point cursor
+        property int verticalStep
+        property var timeline
+        onTriggered: {
+            const now = Zoom.Probe.milliseconds();
+            Zoom.Probe.mark("heartbeat");
+            if (now >= finish) {
+                if (held) mouse.mouseRelease(window.contentItem, cursor.x, cursor.y, Qt.LeftButton, Qt.NoModifier, 0);
+                held = false;
+                Zoom.Probe.mark("end", timeline.unit, timeline.height);
+                Zoom.Probe.flush();
+                stop();
+                return;
+            }
+            if (now < due)
+                return;
+            const target = due;
+            const missed = Math.floor((now - due) / 40);
+            due += (1 + missed) * 40;
+            if (missed) Zoom.Probe.mark("missed_slots", missed);
+            const i = tick++;
+            const vertical = scenario === "vertical" || scenario === "combined";
+            if (vertical && (scenario === "vertical" || i % 2 === 0)) {
+                if (!held) {
+                    const splitter = named(window.contentItem, "workSplitter");
+                    origin = splitter.mapToItem(window.contentItem, splitter.width / 2, splitter.height / 2);
+                    mouse.mousePress(window.contentItem, origin.x, origin.y, Qt.LeftButton, Qt.NoModifier, 0);
+                    held = true;
+                }
+                const phase = verticalStep++ % 48;
+                const move = scenario === "combined" ? (phase < 24 ? 5 : -5)
+                    : (phase <= 24 ? phase : 48 - phase) * 5;
+                cursor = Qt.point(origin.x, origin.y + move);
+                Zoom.Probe.begin(target, cursor.y, 2);
+                mouse.mouseMove(window.contentItem, cursor.x, cursor.y, 0, Qt.LeftButton);
+                Zoom.Probe.mark("dispatch_end", timeline.height);
+                return;
+            }
+            if (held) {
+                mouse.mouseRelease(window.contentItem, cursor.x, cursor.y, Qt.LeftButton, Qt.NoModifier, 0);
+                held = false;
+            }
+            const n = scenario === "combined" ? Math.floor(i / 2) : i;
+            const scroll = scenario === "scroll" && n % 3 === 1;
+            if (scenario === "loading" && n % 48 >= 32)
+                return;
+            let delta = scenario === "in" ? 4 : scenario === "out" ? -4
+                : scenario === "rapid" ? (n % 2 ? -120 : 120)
+                : n % 24 < 12 ? 120 : -120;
+            if (scroll) delta = n % 96 < 48 ? -240 : 240;
+            Zoom.Probe.begin(target, delta, scroll ? 3 : 1);
+            mouse.mouseWheel(timeline, timeline.headerWidth + timeline.laneWidth * 0.60,
+                timeline.rulerHeight + 20, 0, delta, Qt.NoButton,
+                scroll ? Qt.ShiftModifier : Qt.ControlModifier, 0);
+            Zoom.Probe.mark("dispatch_end", timeline.unit, timeline.scrollX);
+        }
+    }
