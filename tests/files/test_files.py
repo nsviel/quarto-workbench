@@ -177,7 +177,7 @@ class Operations(Temporary):
         self.assertEqual(list((self.root / "b").iterdir()), [])
         self.assertTrue(self.transfer("copy", [self.root / "b"], source.parent)["errors"])
 
-    def test_move_across_filesystems_deletes_only_after_a_complete_copy(self):
+    def test_move_across_filesystems_retains_source_after_copy(self):
         real = files.rename_noreplace
 
         def rename(source, target):
@@ -190,8 +190,8 @@ class Operations(Temporary):
             with mock.patch.object(files, "copy_entry", side_effect=OSError(errno.ENOSPC, "No space left")):
                 self.assertTrue(self.transfer("move", [source], self.folder("b"))["errors"])
             self.assertEqual((source / "f").read_text(), "data")
-            self.assertEqual(self.transfer("move", [source], self.root / "b")["errors"], [])
-        self.assertFalse(source.exists())
+            self.assertIn("original retained", self.transfer("move", [source], self.root / "b")["errors"][0])
+        self.assertTrue(source.exists())
         self.assertEqual((self.root / "b/tree/f").read_text(), "data")
 
     def test_move_into_the_same_folder_does_nothing(self):

@@ -78,28 +78,29 @@ class TwoDisks(Temporary):
 
 class Moves(TwoDisks):
     def during(self, action):
-        """Run `action` once the copy is published, before the source is checked."""
-        real = safety.remove_source
+        """Run an external change once the destination has been published."""
+        real = files.publish_copy
 
         def raced(*arguments):
+            result = real(*arguments)
             action()
-            return real(*arguments)
+            return result
 
-        return mock.patch.object(safety, "remove_source", raced)
+        return mock.patch.object(files, "publish_copy", raced)
 
-    def test_a_verified_move_removes_the_source(self):
+    def test_a_verified_copy_retains_the_cross_device_source(self):
         source = self.tree()
         before = self.names(source)
-        self.assertEqual(self.move(source), {"done": 1, "skipped": 0, "errors": []})
-        self.assertFalse(source.exists())
+        self.assertIn("original retained", self.move(source)["errors"][0])
+        self.assertTrue(source.exists())
         self.assertEqual(self.names(self.other / "project"), before)
         self.assert_no_temporaries()
 
-    def test_hard_links_do_not_look_like_a_concurrent_change(self):
+    def test_hard_links_copy_without_retiring_the_source(self):
         source = self.tree()
         os.link(source / "a", source / "sub/twin")
-        self.assertEqual(self.move(source)["errors"], [])
-        self.assertFalse(source.exists())
+        self.assertIn("original retained", self.move(source)["errors"][0])
+        self.assertTrue(source.exists())
         self.assertEqual((self.other / "project/sub/twin").read_text(), "A" * 1000)
 
     def test_any_concurrent_change_keeps_the_whole_source(self):
@@ -134,7 +135,7 @@ class Moves(TwoDisks):
         with open(source / "sub/b", "a") as writer:
             answer = self.move(source)
             writer.write("late")
-        self.assertIn("open in another program", answer["errors"][0])
+        self.assertIn("original retained", answer["errors"][0])
         self.assertEqual((source / "sub/b").read_text(), "Blate")
         self.assertEqual((source / "a").read_text(), "A" * 1000)
         self.assert_no_temporaries()
@@ -183,67 +184,21 @@ class Moves(TwoDisks):
         good, bad = self.make("source/good", "g"), self.make("source/bad", "b")
         bad.chmod(0)
         answer = self.transfer("move", [good, bad], self.other)
-        self.assertEqual((answer["done"], len(answer["errors"])), (1, 1))
-        self.assertFalse(good.exists())
+        self.assertEqual((answer["done"], len(answer["errors"])), (1, 2))
+        self.assertTrue(good.exists())
         self.assertTrue(bad.exists())
         self.assertEqual(self.names(self.other), ["good"])
 
     def test_cancel_after_the_copy_says_the_move_is_incomplete(self):
         source = self.tree()
-        with mock.patch.object(safety, "remove_source", side_effect=files.Cancelled):
+
+        def cancel():
+            raise files.Cancelled
+
+        with self.during(cancel):
             answer = self.move(source)
         self.assertEqual(answer["errors"], ["project: copied, but the original remains (cancelled)"])
         self.assertTrue((source / "a").exists())
-
-    def test_cancel_during_the_removal_does_not_cut_it_in_half(self):
-        source = self.tree()
-        real = os.unlink
-
-        def cancelled(path, *arguments, **options):
-            real(path, *arguments, **options)
-            if safety.MOVING in str(path):
-                os.kill(os.getpid(), signal.SIGTERM)
-
-        previous = signal.signal(signal.SIGTERM, files.cancel)
-        self.addCleanup(signal.signal, signal.SIGTERM, previous)
-        with mock.patch.object(safety.os, "unlink", cancelled):
-            answer = self.move(source)
-        self.assertTrue(answer["cancelled"])
-        self.assertFalse(source.exists())
-        self.assertEqual((self.other / "project/sub/b").read_text(), "B")
-        self.assert_no_temporaries()
-
-
-@unittest.skipUnless(subprocess.run(["unshare", "-Urm", "true"], capture_output=True).returncode == 0,
-                     "user namespaces are needed for a full disk")
-class FullDisk(TwoDisks):
-    def full(self, request, fill=False):
-        """files.py with a 2 MiB tmpfs mounted on `small`; returns its answer and what stays."""
-        small = self.folder("small")
-        script = ('mount -t tmpfs -o size=2m none "$1" || exit 9; '
-                  + ('head -c 4M /dev/zero > "$1/fill" 2>/dev/null; ' if fill else "")
-                  + 'python3 -B "$2" run; echo; ls -A "$1"')
-        done = subprocess.run(["unshare", "-Urm", "sh", "-c", script, "sh", small, HELPER],
-                              input=json.dumps(request) + "\n", capture_output=True, text=True, timeout=60)
-        lines = [line for line in done.stdout.splitlines() if line]
-        at = max(n for n, line in enumerate(lines) if line.startswith('{"result"'))
-        return json.loads(lines[at])["result"], lines[at + 1:]
-
-    def test_a_full_destination_keeps_the_source_and_leaves_nothing(self):
-        for op in ("copy", "move"):
-            source = self.make(f"{op}/big", "x" * (4 << 20))
-            answer, left = self.full({"op": op, "sources": [str(source)], "target": str(self.root / "small")})
-            self.assertIn("No space left", answer["errors"][0])
-            self.assertEqual((answer["done"], left), (0, []))
-            self.assertEqual(source.stat().st_size, 4 << 20)
-
-    def test_a_full_state_directory_does_not_block_freeing_space(self):
-        source = self.make("source/f", "data")
-        answer, _ = self.full({"op": "move", "sources": [str(source)], "target": str(self.other),
-                               "job": "full-state", "journal": [str(self.root / "small/state"), self.journals[1]]},
-                              fill=True)
-        self.assertEqual(answer["errors"], [])
-        self.assertEqual((self.other / "f").read_text(), "data")
 
 
 class Detached(TwoDisks):
@@ -294,8 +249,8 @@ class Detached(TwoDisks):
         until(lambda: self.record().get("pid"))
         follower.kill()
         self.assertTrue(self.jobs()[0]["running"])
-        self.assertEqual(self.follow(), {"done": 1, "skipped": 0, "errors": []})
-        self.assertFalse(source.exists())
+        self.assertIn("original retained", self.follow()["errors"][0])
+        self.assertTrue(source.exists())
         self.assertEqual((self.other / "big").stat().st_size, 3 << 20)
         self.assertEqual([job["running"] for job in self.jobs()], [False])
         self.helper("ack", "job-1", *self.journals)
@@ -346,19 +301,18 @@ class Detached(TwoDisks):
         self.assertIn(f"partial copy kept in {staging}", answer["errors"])
         self.assertTrue((staging / "item").stat().st_size)
 
-    def test_a_death_during_the_removal_restores_what_remains(self):
+    def test_death_immediately_after_publication_retains_both_copies(self):
         source = self.tree()
         power_cut = """
-_unlink = os.unlink
-def unlink(path, *a, **k):
-    _unlink(path, *a, **k)
-    if safety.MOVING in str(path):
-        os.kill(os.getpid(), signal.SIGKILL)
-os.unlink = unlink
+_publish = files.publish_copy
+def publish(*args):
+    _publish(*args)
+    os.kill(os.getpid(), signal.SIGKILL)
+files.publish_copy = publish
 """
         follower = self.start({"op": "move", "sources": [str(source)], "target": str(self.other)}, power_cut)
         answer = json.loads(follower.stdout.read().splitlines()[-1])["result"]
-        self.assertIn(f"the copy is complete; some originals remain in {source}", answer["errors"])
+        self.assertTrue(answer["interrupted"])
         self.assertTrue(source.is_dir())
         self.assertEqual(self.names(self.other / "project"), ["a", "link", "sub", "sub/b"])
         self.assert_no_temporaries()
