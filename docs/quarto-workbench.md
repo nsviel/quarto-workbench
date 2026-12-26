@@ -1207,6 +1207,9 @@ Synthetic slides are a few lines of text; real ones weigh about 25 KB each.
 
 ## Validation
 
+See the [data preservation contract and production acceptance](data-preservation.md)
+for recovery instructions and open preservation work.
+
 Tests, from the root of the repository:
 
 ```sh

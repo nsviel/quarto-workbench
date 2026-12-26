@@ -1,6 +1,6 @@
 # Data preservation contract
 
-The O.S audit inventories the UI paths. The filesystem owners are:
+The filesystem owners are:
 
 - Backend project.write publishes editor, structural and history writes through commit. Missing-document restore also calls write.
 - project.create publishes copied transfer resources. import_files owns resource imports.
@@ -33,3 +33,14 @@ Immediate window closure flushes an edit when the backend responds. If the edito
 Killing the window and backend before an autosave reaches disk can lose the pending buffer. The qualification reproduced this limit while preserving the previous file byte for byte. Closing during a structural operation can interrupt it. In the tested transfer, the destination had been published and the source remained intact. Reopening reported the locations of retained recovery data. Review current files alongside those copies before retrying.
 
 In the restricted test environment, both Quickshell's IPC server and a plain Python Unix socket bind failed. With Unix socket access enabled, the existing IPC regression and all four desktop recovery scenarios passed.
+
+
+## Production acceptance
+
+Independent O.FINAL.b acceptance qualified Workbench commit `60391510198f82757f5b350f5b68370284652344` for normal intensive pedagogical production. It found no new P0 or production-blocking P1. The review used the final full profile (32/32 scenarios, 50 launches), desktop recovery results and preservation results. A fresh preservation suite passed 15/15 at the qualified revision. This superseded O.FINAL's hold on rollback ownership and recovery isolation. No new performance qualification was performed.
+
+### Open preservation work
+
+- **P2 — Recovery cleanup identity.** An external process that replaces the private `.qwb-recovery` directory during publication and reuses active snapshot basenames can lose its replacement files during cleanup. The moved original snapshots survive. Pause external restore or synchronization of that directory during editing. Cleanup should verify directory and file identity, retain uncertain entries and report the change.
+- **P3 — Exact transfer assertions.** Add a deterministic fixture that asserts the exact source-to-destination digest and declaration mapping and checks unrelated paths. The project scenario compares complete digest maps across undo and redo but derives retained additions from the transfer. Keep the central collision and declaration checks.
+- **P3 — Dormant retirement bookkeeping.** Review and remove unreachable resource retirement paths in `History.step` after confirming callers. Update the history and cross-filesystem move descriptions to match the retention contract.

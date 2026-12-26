@@ -45,6 +45,67 @@ class Preservation(unittest.TestCase):
             project.commit(changes)
         self.assertEqual(deck.read_text(), "winner")
 
+    def test_partial_commit_rolls_back_only_its_own_publication(self):
+        real_write = project.write
+        for winner_text in ("proposed", "different"):
+            with self.subTest(winner_text=winner_text):
+                first = self.put("a.qmd", "base")
+                second = self.put("b.qmd", "base")
+                third = self.put("c.qmd", "base")
+
+                def interleave(path, text, **kwargs):
+                    if path == second:
+                        self.assertEqual(first.read_text(), "proposed")
+                        with patch.object(project, "write", real_write):
+                            project.commit({second: ("base", winner_text), third: ("base", "winner")})
+                    real_write(path, text, **kwargs)
+
+                with patch.object(project, "write", interleave), self.assertRaises(qmd.EditError):
+                    project.commit({first: ("base", "proposed"), second: ("base", "proposed")})
+                self.assertEqual(first.read_text(), "base")
+                self.assertEqual(second.read_text(), winner_text)
+                self.assertEqual(third.read_text(), "winner")
+
+    def test_kill_at_rollback_publication_leaves_recoverable_revisions(self):
+        for after_link in (False, True):
+            with self.subTest(after_link=after_link):
+                course = self.root / str(after_link)
+                deck = self.put(f"{after_link}/a.qmd", "base")
+                pid = os.fork()
+                if pid == 0:
+                    try:
+                        receipt = []
+                        project.write(deck, "published", expected="base", publication=receipt)
+                        real_link = os.link
+
+                        def interrupt(*args, **kwargs):
+                            if after_link:
+                                real_link(*args, **kwargs)
+                            os.kill(os.getpid(), signal.SIGKILL)
+
+                        with patch.object(os, "link", interrupt):
+                            project.write(deck, "base", expected="published", owner=receipt[0])
+                    finally:
+                        os._exit(1)
+
+                _, status = os.waitpid(pid, 0)
+                self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
+                self.assertEqual(deck.exists(), after_link)
+                copies = sorted(course.glob(".qwb-write-*.tmp"))
+                self.assertEqual(sorted(copy.read_text() for copy in copies), ["base", "published"])
+                for _ in range(2):
+                    with patch.object(backend, "emit") as emit:
+                        backend.Workbench().command_open(str(course))
+                        for copy in copies:
+                            emit.assert_any_call("recovery", path=str(copy))
+
+                if not after_link:
+                    project.write(deck, "restored")
+                with self.assertRaises(FileExistsError):
+                    project.write(deck, "another restore")
+                self.assertEqual(deck.read_text(), "base" if after_link else "restored")
+                self.assertEqual(sorted(copy.read_text() for copy in copies), ["base", "published"])
+
     def test_partial_rollback_does_not_restore_over_replaced_inode(self):
         first = self.put("a.qmd", "old")
         second = self.put("b.qmd", "old")
@@ -121,6 +182,32 @@ class Preservation(unittest.TestCase):
                 workbench = backend.Workbench()
                 workbench.command_open(str(course))
                 emit.assert_any_call("recovery", path=str(fallback))
+
+    def test_snapshot_directory_redirect_during_sync_preserves_before_images(self):
+        first = self.put("course/a.qmd", "first")
+        second = self.put("course/b.qmd", "second")
+        course = first.parent
+        recovery = course / ".qwb-recovery"
+        outside = self.root / "outside"
+        outside.mkdir()
+        real_sync = os.fsync
+
+        def redirect_after_snapshot_sync(fd):
+            real_sync(fd)
+            if recovery.is_dir() and not recovery.is_symlink() and list(recovery.iterdir()):
+                recovery.rename(course / "displaced")
+                recovery.symlink_to(outside)
+
+        with patch.dict(os.environ, XDG_STATE_HOME=str(self.root / "state")):
+            fallback = project.recovery_fallback(course)
+            with patch.object(os, "fsync", redirect_after_snapshot_sync):
+                with self.assertRaises(project.RecoveryRequired):
+                    project.commit({first: ("first", "new"), second: ("second", "new")})
+            self.assertTrue(recovery.is_symlink())
+            self.assertEqual(list(outside.iterdir()), [])
+            self.assertEqual(first.read_text(), "first")
+            self.assertEqual(second.read_text(), "second")
+            self.assertEqual(sorted(copy.read_text() for copy in fallback.iterdir()), ["first", "second"])
 
     def test_recover_rejects_linked_parent_and_replaced_directory(self):
         outside = self.root / "outside"
