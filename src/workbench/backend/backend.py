@@ -971,9 +971,11 @@ class Workbench:
         self.history.verify_paths([doc])
         base = Path(doc).parent
         target = Path(directory) if directory else base / "content" / "image"
-        if not target.resolve().is_relative_to(project.project_root(Path(doc)).resolve()):
-            raise qmd.EditError("Resources can only be imported inside the course project.")
-        imported = project.import_files(files, target, project.project_root(Path(doc)))
+        root = project.project_root(Path(doc)).resolve()
+        if self.course and self.course.is_relative_to(root):
+            root = self.course
+        self.history.verify_paths([target])
+        imported = project.import_files(files, target, root)
         self.command_resources(doc, self.wide)
         if token:
             emit("markup", doc=doc, token=token,
