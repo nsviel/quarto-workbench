@@ -302,6 +302,22 @@ def read(path):
     return Path(path).read_bytes().decode("utf-8")
 
 
+class DurabilityError(EditError):
+    """The mutation happened, but its directory entry may not survive a crash."""
+
+
+class RecoveryRequired(EditError):
+    """Rollback stopped before it could safely remove recovery copies."""
+
+
+def sync_directory(path):
+    folder = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
 def write(path, text, expected=None):
     """Replace a file atomically, refusing when it no longer holds the expected text."""
     path = Path(path).resolve()
@@ -316,11 +332,10 @@ def write(path, text, expected=None):
             os.fsync(stream.fileno())
         os.chmod(temporary, mode)
         os.replace(temporary, path)
-        folder = os.open(path.parent, os.O_RDONLY)
         try:
-            os.fsync(folder)
-        finally:
-            os.close(folder)
+            sync_directory(path.parent)
+        except OSError as error:
+            raise DurabilityError(f"{path} was replaced but durability is uncertain: {error}") from error
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -361,8 +376,11 @@ def create(target, source):
                 with copy:
                     shutil.copyfileobj(stream, copy)
                     copy.flush()
+                    shutil.copystat(source, target)
                     os.fsync(copy.fileno())
-                shutil.copystat(source, target)
+                sync_directory(target.parent)
+                for folder in made:
+                    sync_directory(folder.parent)
             except BaseException:
                 target.unlink(missing_ok=True)
                 raise
@@ -381,13 +399,11 @@ def remove_empty(folders):
 
 
 def commit(changes, create_files=None, remove_files=None):
-    """One transaction over texts and files: all of it is done, or none keeps its change.
+    """Sync copies before text, then retire unused resources.
 
-    `changes` maps a path to (before, after); `create_files` a new file to what it is a copy of;
-    `remove_files` a file to where it is set aside. Files come first and the documents that gain
-    text before those that lose it: should the process die in between, what moves from one
-    document to another is found twice, never nowhere, and no document names a missing file.
-    Returns the folders made for each file created.
+    Roll back in reverse order on a reported failure. Stop rollback if an
+    earlier state cannot be restored durably. Multi-file changes are not
+    atomic across process or machine failure.
     """
     create_files, remove_files = create_files or {}, remove_files or {}
     for path, (before, _) in changes.items():
@@ -399,24 +415,34 @@ def commit(changes, create_files=None, remove_files=None):
             made[target] = create(Path(target), source)
         for path, (before, after) in sorted(changes.items(),
                                             key=lambda item: len(item[1][0]) - len(item[1][1])):
-            write(path, after, expected=before)
+            try:
+                write(path, after, expected=before)
+            except DurabilityError:
+                written.append(path)
+                raise
             written.append(path)
         for target, aside in remove_files.items():
-            shutil.move(target, aside)
+            Path(aside).unlink()
+            create(Path(aside), target)
+            Path(target).unlink()
             removed.append(target)
+            sync_directory(Path(target).parent)
     except BaseException as error:
-        left = []
-        for undo, name in [(lambda name=name: shutil.move(remove_files[name], name), name)
-                           for name in reversed(removed)] \
-                + [(lambda name=name: write(name, changes[name][0], expected=changes[name][1]), name)
-                   for name in reversed(written)] \
-                + [(lambda name=name: (os.unlink(name), remove_empty(made[name])), name) for name in made]:
-            try:
-                undo()
-            except (OSError, UnicodeError, EditError):
-                left.append(str(name))
-        if left:
-            raise EditError(f"{error} These could not be restored, check them: {', '.join(left)}.")
+        try:
+            for name in reversed(removed):
+                create(Path(name), remove_files[name])
+            for name in reversed(written):
+                write(name, changes[name][0], expected=changes[name][1])
+            for name in made:
+                os.unlink(name)
+                remove_empty(made[name])
+        except (OSError, UnicodeError, EditError) as rollback:
+            paths = [*written, *made, *remove_files.values()]
+            raise RecoveryRequired(
+                f"{error} Rollback stopped: {rollback}. Check recovery paths: {', '.join(map(str, paths))}."
+            ) from error
+        if isinstance(error, DurabilityError):
+            raise EditError(f"{error} The original text was restored and synced.") from error
         raise
     return made
 
@@ -428,8 +454,10 @@ class History:
     declared in a _quarto.yml, which are withdrawn without touching the rest of that file.
     """
 
-    def __init__(self, limit=200, stash=None):
+    def __init__(self, limit=200, stash=None, owner=None):
         self.limit = limit
+        self.owner = owner
+        self.preserve = False
         self.done = []
         self.undone = []
         self.stash = stash          # where files of undone steps wait, made when first needed
@@ -445,9 +473,15 @@ class History:
         return name
 
     def close(self):
-        if self.folder:
+        if self.folder and not self.preserve:
             shutil.rmtree(self.folder, ignore_errors=True)
             self.folder = None
+
+    def verify_paths(self, paths):
+        if self.owner is not None and any(
+            not Path(path).resolve().is_relative_to(self.owner) for path in paths
+        ):
+            raise EditError("This transaction writes outside the open course.")
 
     def apply(self, changes, label, merge="", copies=None, declare=None):
         """changes maps a path to (before, after), copies a new file to its source, declare is
@@ -464,6 +498,7 @@ class History:
         writes = dict(changes)
         if configuration:
             writes[configuration["path"]] = (configuration["before"], configuration["after"])
+        self.verify_paths([*writes, *(copies or {})])
         made = commit(writes, copies)
         files = [{"path": str(target), "digest": digest(target), "made": made[target], "aside": None}
                  for target in copies or {}]
@@ -490,6 +525,8 @@ class History:
         entry = source[-1]
         changes = entry["changes"] if redo else \
             {path: (after, before) for path, (before, after) in entry["changes"].items()}
+        self.verify_paths([*changes, *(item["path"] for item in entry["files"]),
+                           *([entry["declared"]["path"]] if entry["declared"] else [])])
         writes, restore, remove, kept = dict(changes), {}, {}, []
         if redo:
             for item in entry["files"]:
@@ -525,7 +562,10 @@ class History:
                 writes[configuration["path"]] = pair
         try:
             made = commit(writes, restore, remove)
-        except EditError as error:
+        except RecoveryRequired:
+            self.preserve = True
+            raise
+        except (EditError, OSError) as error:
             for aside in remove.values():
                 Path(aside).unlink(missing_ok=True)
             if str(error).startswith("The file changed on disk"):

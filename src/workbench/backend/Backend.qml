@@ -78,7 +78,8 @@ Item {
     function receive(event) {
         switch (event.type) {
         case "course":
-            course = {path: event.path, name: event.name};
+            course = {path: event.path, name: event.name, generation: event.generation};
+            canUndo = canRedo = false;
             courseTitle = event.title;
             trees = {};
             thumbs = {};

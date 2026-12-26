@@ -384,6 +384,7 @@ class Workbench:
         self.presentation = None    # the Chromium process of Present
         self.highlighter = syntax.Highlighter(emit)
         self.course = None
+        self.course_generation = 0
         self.files = {}             # path -> [stat signature, text]
         self.seen = {}              # path -> revision the editor's lines were last taken from
         self.current = None
@@ -553,6 +554,9 @@ class Workbench:
         documents = project.documents(directory, DOCUMENT_LIMIT)
         if len(documents) > DOCUMENT_LIMIT:
             raise qmd.EditError("Too many .qmd files in this folder. Choose a course folder.")
+        self.history.close()
+        self.history = project.History(stash=CACHE / "undo", owner=directory)
+        self.course_generation += 1
         self.course, self.files = directory, {}
         self.renderer.reset()
         self.current = self.detached = self.clipboard = None
@@ -561,7 +565,7 @@ class Workbench:
         documents = project.presentations(project.documents(directory, DOCUMENT_LIMIT))
         self.listed = self.listing(documents)
         self.title = project.course_title(directory, documents)
-        emit("course", path=str(directory), name=directory.name, title=self.title, documents=self.listed)
+        emit("course", generation=self.course_generation, path=str(directory), name=directory.name, title=self.title, documents=self.listed)
         for path in documents:
             self.load(path)
 
@@ -895,7 +899,9 @@ class Workbench:
         if self.current in self.files:
             self.command_resources(self.current, self.wide)
 
-    def command_undo(self, redo=False):
+    def command_undo(self, redo=False, generation=None):
+        if generation is not None and generation != self.course_generation:
+            raise qmd.EditError("The project changed; this history request expired.")
         self.watch()
         entry = self.history.step(redo, self.used_resources)
         for path in entry["changes"]:
@@ -1028,8 +1034,6 @@ class Workbench:
 
 def main():
     CACHE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # What a killed backend had set aside: its history went with it.
-    shutil.rmtree(CACHE / "undo", ignore_errors=True)
     workbench = Workbench()
     workbench.renderer.start()
     workbench.highlighter.start()

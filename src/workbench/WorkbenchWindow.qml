@@ -1090,7 +1090,8 @@ FloatingWindow {
     }
 
     function undo(redo) {
-        editor.whenSaved(() => backend.send("undo", {redo: !!redo}));
+        const generation = backend.course?.generation;
+        editor.whenSaved(() => backend.send("undo", {redo: !!redo, generation}));
     }
 
     // From the first slide, in a window; the layout and the selection stay as they are.

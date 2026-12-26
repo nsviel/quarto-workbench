@@ -1454,6 +1454,59 @@ class Writing(unittest.TestCase):
             (self.root / name).write_text(text)
         return [str(self.root / name) for name in contents]
 
+    def test_transfer_sync_faults_restore_both_documents(self):
+        for failure in range(1, 5):
+            with self.subTest(failure=failure):
+                source, destination = self.files(a="moved", b="original")
+                sync = os.fsync
+                calls = 0
+
+                def fail_once(fd):
+                    nonlocal calls
+                    calls += 1
+                    if calls == failure:
+                        raise OSError("injected sync failure")
+                    sync(fd)
+
+                with mock.patch("os.fsync", fail_once), self.assertRaises((OSError, qmd.EditError)):
+                    project.commit({source: ("moved", ""), destination: ("original", "original moved")})
+                self.assertEqual(project.read(source), "moved")
+                self.assertEqual(project.read(destination), "original")
+
+    def test_unsynced_rollback_keeps_destination(self):
+        source, destination = self.files(a="moved", b="original")
+        with mock.patch.object(project, "sync_directory",
+                               side_effect=[None, OSError("source sync"), OSError("rollback sync")]):
+            with self.assertRaises(project.RecoveryRequired):
+                project.commit({source: ("moved", ""), destination: ("original", "original moved")})
+        self.assertEqual(project.read(destination), "original moved")
+
+    def test_project_switch_discards_history_and_rejects_pending_undo(self):
+        a, b = self.root / "a", self.root / "b"
+        a.mkdir()
+        b.mkdir()
+        path = a / "deck.qmd"
+        path.write_text(DECK)
+        workbench = backend.Workbench()
+        with mock.patch.object(backend, "emit"):
+            workbench.command_open(a)
+            workbench.history.apply({path: (DECK, DECK + "\nchanged\n")}, "edit")
+            generation = workbench.course_generation
+            with self.assertRaises(qmd.EditError):
+                workbench.command_open(a / "missing")
+            self.assertTrue(workbench.history.done)
+            workbench.command_open(b)
+            with self.assertRaisesRegex(qmd.EditError, "expired"):
+                workbench.command_undo(generation=generation)
+            with self.assertRaisesRegex(qmd.EditError, "Nothing"):
+                workbench.command_undo()
+            with self.assertRaisesRegex(qmd.EditError, "outside"):
+                workbench.history.apply({path: (project.read(path), DECK)}, "edit")
+            workbench.command_open(a)
+            with self.assertRaisesRegex(qmd.EditError, "Nothing"):
+                workbench.command_undo(redo=True)
+        self.assertEqual(project.read(path), DECK + "\nchanged\n")
+
     def test_a_death_between_two_files_duplicates_and_never_loses(self):
         source, destination = self.files(a="kept\nmoved\n", b="other\n")
         real, order = project.write, []
