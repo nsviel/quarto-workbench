@@ -501,11 +501,25 @@ function mark(node) {
         : node.kind + ":" + (node.kind === "block" ? "" : node.title) + "[" + node.children.map(mark).join(",") + "]";
 }
 
-// The ids and kinds in order: unchanged, every id still names the node it named.
+// A positional outline used to keep the visual selection during typing.
 function shape(tree) {
     const parts = [];
     walk(tree, node => parts.push(node.id + node.kind));
     return parts.join(" ");
+}
+
+// A save can change one slide's content while keeping every positional target.
+function sameStructureAfterTyping(before, after) {
+    let changed = 0;
+    function same(a, b) {
+        if (a.id !== b.id || a.kind !== b.kind || a.title !== b.title || a.name !== b.name
+                || a.children.length !== b.children.length)
+            return false;
+        if (a.kind === "slide" && a.hash !== b.hash && ++changed > 1)
+            return false;
+        return a.children.every((child, index) => same(child, b.children[index]));
+    }
+    return !!before && !!after && same(before, after);
 }
 
 // The ids, in `tree`, of the nodes marked so; a mark given twice takes two nodes.

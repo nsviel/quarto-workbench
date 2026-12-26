@@ -935,7 +935,10 @@ FloatingWindow {
         // Fixed now: the selection may move on before the file is written.
         const source = args.doc || doc;
         const ids = (args.ids || selection).filter(id => id !== "doc" && id !== "title");
-        const rev = args.rev ?? backend.trees[source]?.rev;
+        const original = backend.trees[source];
+        const rev = args.rev ?? original?.rev;
+        const waitingForSource = args.rev === undefined && editor.doc === source
+            && (editor.dirty || editor.inFlight);
         const dstRev = args.dstDoc ? backend.trees[args.dstDoc]?.rev : "";
         const generation = backend.course?.generation;
         // Unsaved typing goes first: structural edits work on the file.
@@ -944,7 +947,11 @@ FloatingWindow {
             if (!data || (!ids.length && !["new", "ungroup", "rename", "paste", "describe"].includes(op)))
                 return;
             // Saving may have renumbered the nodes: what was asked would then reach others.
-            if (backend.course?.generation !== generation || data.rev !== rev
+            const saved = editor.lastSave;
+            const ownSave = waitingForSource && saved?.doc === source
+                && saved.baseRev === rev && saved.rev === data.rev
+                && Logic.sameStructureAfterTyping(original?.tree, data.tree);
+            if (backend.course?.generation !== generation || (data.rev !== rev && !ownSave)
                     || (args.dstDoc && backend.trees[args.dstDoc]?.rev !== dstRev)) {
                 notify("The document changed meanwhile: select again.", true);
                 return;
@@ -953,7 +960,7 @@ FloatingWindow {
             folded = Object.keys(keys).filter(id => expanded[keys[id]] === false)
                 .map(id => Logic.mark(Logic.find(data.tree, id)));
             backend.send("op", Object.assign({op, doc: source}, args,
-                {ids, rev, dstRev, generation}));
+                {ids, rev: data.rev, dstRev, generation}));
         });
     }
 
@@ -964,10 +971,11 @@ FloatingWindow {
         if (!ids.length)
             return;
         const source = doc;
-        const named = Logic.shape(backend.trees[source].tree);
+        const rev = backend.trees[source]?.rev;
+        const generation = backend.course?.generation;
         editor.whenSaved(() => {
             const data = backend.trees[source];
-            if (!data || Logic.shape(data.tree) !== named)
+            if (!data || data.rev !== rev || backend.course?.generation !== generation)
                 notify("The document changed meanwhile: select again.", true);
             else
                 backend.send("clip", {doc: source, ids, cut: !!cut, rev: data.rev});

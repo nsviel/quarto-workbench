@@ -26,6 +26,7 @@ Item {
     property var sent: null             // the text on its way to the file
     property var unanswered: null       // the same, when the backend stopped before answering
     property var afterSave: []
+    property var lastSave: null
     property var conflict: null
     // {recovery} while the file of the document is gone and the buffer is not in it: nothing is
     // saved, the recovery copy follows the typing.
@@ -529,6 +530,7 @@ Item {
     function orphan() {
         saveTimer.stop();
         afterSave = [];
+        lastSave = null;
         conflict = null;
         gone = {recovery: ""};
         hold("orphan");
@@ -619,6 +621,7 @@ Item {
             Qt.callLater(updateGutter);
         } else if (event.type === "saved" && event.token === token) {
             inFlight = false;
+            lastSave = event;
             base = event.text;
             startLine = event.start;
             if (afterSave.length)

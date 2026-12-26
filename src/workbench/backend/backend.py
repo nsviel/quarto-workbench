@@ -679,6 +679,7 @@ class Workbench:
         `sent` is what a backend that stopped was asked to write: the file may hold it already.
         """
         self.watch()
+        base_revision = self.document(doc).revision
         if sent is not None:
             written = [line.rstrip("\r\n") for line in qmd.split_lines(sent)]
             held = [line.rstrip("\r\n") for line in self.document(doc).lines]
@@ -693,6 +694,7 @@ class Workbench:
         if start is None:
             return
         emit("saved", doc=doc, token=token, start=start, end=start + len(qmd.split_lines(text)),
+             baseRev=base_revision, rev=self.document(doc).revision,
              text=text if not text or text.endswith("\n") else text + "\n")
         self.changed(doc)
 
