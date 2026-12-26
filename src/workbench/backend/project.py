@@ -336,7 +336,7 @@ def write(path, text, expected=None):
         os.replace(temporary, path)
         try:
             sync_directory(path.parent)
-        except OSError as error:
+        except (OSError, KeyboardInterrupt) as error:
             raise DurabilityError(f"{path} was replaced but durability is uncertain: {error}") from error
     finally:
         if os.path.exists(temporary):
@@ -430,7 +430,7 @@ def commit(changes, create_files=None, remove_files=None):
             removed.append(target)
             try:
                 sync_directory(Path(target).parent)
-            except OSError as sync:
+            except (OSError, KeyboardInterrupt) as sync:
                 raise DurabilityError(f"{target} was set aside but durability is uncertain: {sync}") from sync
     except BaseException as error:
         try:

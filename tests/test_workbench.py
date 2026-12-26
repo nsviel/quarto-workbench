@@ -1483,6 +1483,15 @@ class Writing(unittest.TestCase):
                 self.assertEqual(project.read(source), "moved")
                 self.assertEqual(project.read(destination), "original")
 
+    def test_interrupt_after_source_replace_preserves_the_transfer(self):
+        source, destination = self.files(a="moved", b="original")
+        with mock.patch.object(project, "sync_directory",
+                               side_effect=[None, KeyboardInterrupt, None, None]):
+            with self.assertRaisesRegex(qmd.EditError, "restored and synced"):
+                project.commit({source: ("moved", ""), destination: ("original", "original moved")})
+        self.assertEqual(project.read(source), "moved")
+        self.assertEqual(project.read(destination), "original")
+
     def test_unsynced_rollback_keeps_destination(self):
         source, destination = self.files(a="moved", b="original")
         with mock.patch.object(project, "sync_directory",
