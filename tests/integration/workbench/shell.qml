@@ -328,6 +328,31 @@ ShellRoot {
                 && entry.item.admittedThumbnail === entry.source);
             return JSON.stringify({retained: retained.length, requested: line.thumbnailRows().length});
         }
+        function timelineDensityWheel(document: string, title: string): string {
+            const line = named(window.contentItem, "timeline");
+            const before = rowItem(document, title).item.pictured;
+            timelineWheel(400, 120, Qt.ControlModifier);
+            const after = rowItem(document, title).item.pictured;
+            return JSON.stringify({before, after, unit: line.unit});
+        }
+
+        function resizeBlockHold(document: string, title: string, dx: real): string {
+            const line = named(window.contentItem, "timeline");
+            const header = rowItem(document, title).item;
+            if (!header)
+                return "";
+            const at = header.mapToItem(window.contentItem, header.width + 2, header.height / 2);
+            mouse.mouseMove(window.contentItem, at.x, at.y);
+            const handle = named(line, "durationHandle");
+            const target = handle.visible && handle.block ? line.pane.rows[handle.at].title : "";
+            if (target !== title)
+                return target;
+            mouse.mousePress(window.contentItem, at.x, at.y);
+            shell.held = Qt.point(at.x + dx, at.y);
+            mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
+            return target;
+        }
+
         function resizeSlideHold(dx: real): void {
             const handle = named(window.contentItem, "durationHandle");
             const at = handle.mapToItem(window.contentItem, handle.width / 2, handle.height / 2);

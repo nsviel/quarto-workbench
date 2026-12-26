@@ -37,9 +37,59 @@ Item {
     property var resizeDraft: null
     readonly property int selectedIndex: pane.indexOfSelection()
 
-    function canResize(index) {
-        const slide = pane.rows[index]?.slide;
-        return !!slide?.id && !slide.hidden;
+    property real zoomDensityUnit: unit
+    readonly property real densityUnit: zoomSettle.running ? zoomDensityUnit : unit
+    readonly property int boundaryHit: 5
+
+    function detailed(number, spot) {
+        const edges = timed ? timeAxes[number]?.edges : null;
+        return (timed ? (edges?.[spot + 1] ?? 0) - (edges?.[spot] ?? 0) : 1)
+            * densityUnit >= pictureUnit;
+    }
+
+    function canResizeSlide(index) {
+        const row = pane.rows[index];
+        return !!row?.slide?.id && !row.slide.hidden && detailed(trackOf(index), row.number - 1);
+    }
+
+    function blockColor(row) {
+        const palette = Shared.Config.timelineBlockHeaders;
+        return palette[(row?.tint ?? 0) % palette.length];
+    }
+
+    function blockBoundaryAt(x, y) {
+        if (!timed || pane.dragging || x < headerWidth || x >= width
+                || y < rulerHeight || y >= rulerHeight + bodyHeight)
+            return -1;
+        const at = y - rulerHeight + scrollY;
+        const number = layout.findIndex(place => at >= place.y && at < place.y + place.height - pad);
+        if (number < 0)
+            return -1;
+        const track = tracks[number];
+        const drawn = axisOf(number).drawn;
+        let candidate = -1;
+        let bestDistance = boundaryHit;
+        let bestLevel = -1;
+        for (const block of track.blocks) {
+            if (at < layout[number].y + pad + block.level * barHeight)
+                continue;
+            const end = edge(number, block.to);
+            const distance = Math.abs(headerWidth + end * unit - scrollX - x);
+            if (distance > bestDistance || (distance === bestDistance && block.level <= bestLevel)
+                    || end <= edge(number, block.from))
+                continue;
+            const last = drawn[lowerBound(drawn, end) - 1];
+            const row = pane.rows[block.index];
+            if (!last || detailed(number, last.spot) || !plans[number].blocks[row.id]?.adjustable)
+                continue;
+            if (!track.blocks.some(next => next.from === block.to && next.level === block.level
+                    && pane.rows[next.index]?.within === row.within && edge(number, next.to) > end))
+                continue;
+            candidate = block.index;
+            bestDistance = distance;
+            bestLevel = block.level;
+        }
+        return candidate;
     }
 
     function planText(plan) {
@@ -461,7 +511,7 @@ Item {
         tracks.forEach((track, number) => {
             if (!inView(number))
                 return;
-            if (!timed && unit < pictureUnit)
+            if (!timed && !detailed(number, 0))
                 return;
             const axis = timed ? axisOf(number) : null;
             const range = windowOf(number, axis);
@@ -469,7 +519,7 @@ Item {
                 const span = axis?.drawn[i];
                 const left = (span?.from ?? i) * unit;
                 const right = (span?.to ?? i + 1) * unit;
-                if (!span || (span.to - span.from) * unit >= pictureUnit) {
+                if (detailed(number, span?.spot ?? i)) {
                     const list = right > scrollX && left < scrollX + laneWidth ? result : neighbors;
                     list.push(track.cells[span?.spot ?? i]);
                 }
@@ -530,6 +580,13 @@ Item {
         scrollX = clampX(place * next - (anchor - headerWidth));
     }
 
+    // Keep the density stable for a burst of interactive zoom, using the existing thumbnail settle timer.
+    function deferZoom() {
+        if (!zoomSettle.running)
+            zoomDensityUnit = unit;
+        zoomSettle.restart();
+    }
+
     // The longest presentation as a whole.
     function fit() {
         zoomTo((laneWidth - 48) / Math.max(1, longest));
@@ -559,7 +616,7 @@ Item {
             }
             if (traceThumbnails && !traceBeat.wheel)
                 traceBeat.wheel = started;
-            zoomSettle.restart();
+            deferZoom();
             zoomTo(next, event.x);
             if (traceThumbnails)
                 console.info("qwb-thumb wheel-geometry", Date.now(), Date.now() - started,
@@ -739,8 +796,7 @@ Item {
                                 height: root.barHeight - 2
 
                                 z: 1
-                                readonly property var palette: Shared.Config.timelineBlockHeaders
-                                readonly property color headerColor: palette[(row?.tint ?? 0) % palette.length]
+                                readonly property color headerColor: root.blockColor(row)
                                 Rectangle {
                                     objectName: "blockBoundary"
                                     visible: segment.width > width && block.from < block.to
@@ -839,12 +895,14 @@ Item {
                                 pane: root.pane
                                 at: inRange ? track.entry.cells[span?.spot ?? slot] ?? -1 : -1
                                 visible: !!row
-                                pictured: length >= root.pictureUnit
+                                pictured: root.detailed(track.index, span?.spot ?? slot)
                                 onScreen: track.near
                                 thumbnailScheduler: root
                                 readonly property int thumbnailPriority: selected ? 0
                                     : x + width > root.scrollX && x < root.scrollX + root.laneWidth ? 1 : 2
-                                ground: Shared.Config.surfaceRaised
+                                ground: !pictured && row?.within
+                                    ? Qt.tint(Shared.Config.surfaceRaised, Qt.alpha(root.blockColor(row), 0.22))
+                                    : Shared.Config.surfaceRaised
                                 border.color: selected ? Shared.Config.accent : covered ? Shared.Config.accentHover
                                     : Shared.Config.textMuted
                                 x: (inRange ? from : 0) * root.unit
@@ -1025,6 +1083,11 @@ Item {
         }
     }
 
+    HoverHandler {
+        id: durationHover
+        blocking: false
+    }
+
     MouseArea {
         id: durationHandle
         objectName: "durationHandle"
@@ -1036,51 +1099,62 @@ Item {
         property string revision
         property string path
         property var generation
-        property string slideId
-        readonly property int candidate: root.canResize(root.pane.hoverIndex)
-            ? root.pane.hoverIndex : root.selectedIndex
+        property string nodeId
+        property real minimumSeconds
+        readonly property int boundary: durationHover.hovered
+            ? root.blockBoundaryAt(durationHover.point.position.x, durationHover.point.position.y) : -1
+        readonly property int hoveredSlide: durationHover.hovered
+            ? root.indexAt(durationHover.point.position.x, durationHover.point.position.y) : -1
+        readonly property int candidate: boundary >= 0 ? boundary
+            : root.canResizeSlide(hoveredSlide) ? hoveredSlide
+            : root.canResizeSlide(root.selectedIndex) ? root.selectedIndex : -1
         readonly property int at: pressed && heldIndex >= 0 ? heldIndex : candidate
-        readonly property var span: root.timed && root.canResize(at) ? root.placeOf(at) : null
-        readonly property var place: span ? root.layout[root.trackOf(at)] : null
-        readonly property bool marker: !!span && span.to === span.from
-        readonly property real cellY: place ? root.rulerHeight + place.y - root.scrollY
-            + (marker ? place.height - root.pad - 10 : place.slideY) : 0
-        readonly property real edgeX: span ? root.headerWidth + span.from * root.unit - root.scrollX
-            + ((span.to - span.from) * root.unit || 3) : 0
-        x: edgeX - width
+        readonly property int track: root.trackOf(at)
+        readonly property bool block: !!root.pane.rows[at]?.group
+        readonly property var span: root.timed && at >= 0 ? root.placeOf(at) : null
+        readonly property var place: span ? root.layout[track] : null
+        readonly property real resizeTop: block
+            ? root.pad + (root.tracks[track]?.blocks.find(item => item.index === at)?.level ?? 0) * root.barHeight
+            : place?.slideY ?? 0
+        readonly property real cellY: place ? root.rulerHeight + place.y - root.scrollY + resizeTop : 0
+        readonly property real edgeX: span ? root.headerWidth + span.to * root.unit - root.scrollX : 0
+        x: block ? edgeX - root.boundaryHit : edgeX - width
         y: Math.max(root.rulerHeight, cellY)
-        width: span ? Math.min(9, (span.to - span.from) * root.unit * 0.4 || 3) : 0
-        height: place ? Math.max(0, Math.min(root.rulerHeight + root.bodyHeight, cellY + (marker ? 10 : place.slideHeight)) - y) : 0
+        width: !span ? 0 : block ? root.boundaryHit * 2 : Math.min(9, (span.to - span.from) * root.unit * 0.4)
+        height: place ? Math.max(0, Math.min(root.rulerHeight + root.bodyHeight,
+            cellY + place.slideY + place.slideHeight - resizeTop) - y) : 0
         visible: root.timed && (pressed || (!!span && x >= root.headerWidth && edgeX <= root.width
             && height > 0 && !root.pane.dragging))
         cursorShape: Qt.SizeHorCursor
         preventStealing: true
 
         Rectangle {
-            anchors.right: parent.right
+            x: durationHandle.block ? (parent.width - width) / 2 : parent.width - width
             width: Math.min(3, parent.width)
             height: parent.height
             color: Shared.Config.accent
         }
         Shared.StatusTooltip {
             enabled: false
+            delay: 0
             visible: durationHandle.pressed && !!root.resizeDraft
             text: root.resizeDraft ? Logic.clock(root.resizeDraft.seconds) : ""
         }
 
         onPressed: mouse => {
             const row = root.pane.rows[candidate];
-            if (!row || !root.canResize(candidate)) {
+            if (!row || (!row.group && !root.canResizeSlide(candidate))) {
                 mouse.accepted = false;
                 return;
             }
             keys.forceActiveFocus();
             heldIndex = candidate;
             originX = mapToItem(root, mouse.x, mouse.y).x;
-            initialSeconds = root.slideInfo(heldIndex)?.seconds ?? 0;
+            initialSeconds = row.group ? (span.to - span.from) * 60 : root.slideInfo(heldIndex)?.seconds ?? 0;
+            minimumSeconds = row.group ? Math.max(1, Math.ceil(root.plans[track].blocks[row.id].fixed)) : 1;
             pixelsPerMinute = root.unit;
             path = row.doc;
-            slideId = row.slide.id;
+            nodeId = row.id;
             revision = root.pane.backend.trees[path]?.rev ?? "";
             generation = root.pane.backend.course?.generation;
         }
@@ -1090,16 +1164,16 @@ Item {
             const delta = mapToItem(root, mouse.x, mouse.y).x - originX;
             if (!root.resizeDraft && Math.abs(delta) < 3)
                 return;
-            const seconds = Math.max(1, Math.round(initialSeconds + delta * 60 / pixelsPerMinute));
+            const seconds = Math.max(minimumSeconds, Math.round(initialSeconds + delta * 60 / pixelsPerMinute));
             if (seconds !== (root.resizeDraft?.seconds ?? initialSeconds))
-                root.resizeDraft = {doc: path, id: slideId, seconds};
+                root.resizeDraft = {doc: path, id: nodeId, seconds};
         }
         onReleased: {
             const draft = root.resizeDraft;
             root.resizeDraft = null;
             heldIndex = -1;
             if (draft && generation === root.pane.backend.course?.generation && draft.seconds !== initialSeconds)
-                root.app.operate("duration", {doc: path, ids: [slideId], target: slideId,
+                root.app.operate("duration", {doc: path, ids: [nodeId], target: nodeId,
                     value: Logic.clock(draft.seconds), rev: revision});
         }
         onCanceled: {
@@ -1120,7 +1194,8 @@ Item {
         Shared.StatusTooltip {
             // The popup can overlap the pointer and consume wheel events.
             enabled: false
-            visible: !!hotspot.row && !root.pane.dragging && text !== ""
+            visible: !!hotspot.row && durationHandle.boundary < 0 && !durationHandle.pressed
+                && !root.pane.dragging && text !== ""
             text: {
                 const row = hotspot.row;
                 if (!row)

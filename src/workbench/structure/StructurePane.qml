@@ -727,7 +727,10 @@ Item {
                     stepSize: 0
                     value: Math.log(timeline.item?.timed ? root.app.timelineTimeZoom : root.app.timelineZoom)
                     Accessible.name: "Horizontal zoom"
-                    onMoved: timeline.item?.zoomTo(Math.exp(value))
+                    onMoved: {
+                        timeline.item?.deferZoom();
+                        timeline.item?.zoomTo(Math.exp(value));
+                    }
                 },
                 Shared.PopupActionButton {
                     objectName: "timelineFit"

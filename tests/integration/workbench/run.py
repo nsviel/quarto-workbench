@@ -4858,6 +4858,38 @@ def time_scenario(session):
     session.call("set", "timelineTimeZoom", str(timed["unit"]))
     wait(lambda line: line["unit"] == timed["unit"] and fills(line, 2), "zoom restored")
 
+    path = "CM/CM1/index.qmd"
+    session.call("set", "timelineTimeZoom", "23")
+    wait(lambda line: not cell(line, 0, "Beta").get("pictured", True), "cell just below the density threshold")
+    density = json.loads(session.call("timelineDensityWheel", path, "Beta"))
+    assert density["unit"] > 24 and not density["before"] and not density["after"], density
+    wait(lambda line: cell(line, 0, "Beta").get("pictured"), "density updates after zoom settles")
+
+    session.call("set", "timelineTimeZoom", "20")
+    compact = wait(lambda line: not cell(line, 0, "Beta").get("pictured", True), "compact block cells")
+    compact_alpha = cell(compact, 0, "Alpha")
+    assert compact_alpha["ground"] == cell(compact, 0, "Beta")["ground"] != alpha["ground"]
+    assert compact_alpha["width"] == compact["unit"] and compact_alpha["selected"]
+    assert compact["tracks"][0]["blocks"][0]["fill"] == "#6d94bb"
+    assert session.call("resizeBlockHold", path, "Intro", compact["unit"]).strip() == "Intro"
+    block_draft = wait(lambda line: line["draft"] == 240, "live compact block resize")
+    assert not block_draft["dragging"] and session.first.read_text() == first
+    assert cell(block_draft, 0, "Alpha")["time"]["seconds"] == 60
+    assert cell(block_draft, 0, "Beta")["time"]["seconds"] == 180
+    assert block_draft["tracks"][0]["blocks"][1]["x"] > compact["tracks"][0]["blocks"][1]["x"]
+    session.call("release", 0)
+    resized_block = first.replace("<!-- duration: 3min -->", "<!-- duration: 4:00 -->")
+    session.wait(lambda s: session.first.read_text() == resized_block, "block metadata committed")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == first, "block duration undone")
+    session.call("undo", "true")
+    session.wait(lambda s: session.first.read_text() == resized_block, "block duration redone")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == first, "original block duration restored")
+    session.call("set", "timelineTimeZoom", str(timed["unit"]))
+    session.call("pressRow", path, "Alpha", "false")
+    wait(lambda line: cell(line, 0, "Alpha").get("pictured"), "detailed mode restored")
+
     session.call("resizeSlideHold", timed["unit"])
     draft = wait(lambda line: line["draft"] == 120, "live duration from the handle")
     assert not draft["dragging"] and session.first.read_text() == first

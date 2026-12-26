@@ -1096,30 +1096,35 @@ def describe(document, identifier, text):
 
 
 def set_duration(document, identifier, value):
-    """Change only the duration comments of one source slide."""
+    """Change only the duration metadata of one block or source slide."""
     ensure_safe(document)
-    slide = document.nodes().get(identifier)
-    if slide is None or slide.kind != "slide":
-        raise EditError("Select a source slide.")
+    node = document.nodes().get(identifier)
+    if node is None or node.kind not in ("slide", "block"):
+        raise EditError("Select a block or source slide.")
     value = value.strip()
     seconds = duration_seconds(value) if value else None
     if value and seconds is None:
         raise EditError("Enter a positive duration such as 90s, 2min or 1:30, or leave it empty.")
     newline = newline_of(document.text)
-    fields = slide.fields.get("duration", ())
-    at = fields[0] if fields else slide.start if slide.marker == "implicit" else slide.line + 1
+    block = node.kind == "block"
+    if block:
+        fields = sorted(first for name, (first, _) in node.fields.items() if name.startswith("duration"))
+        at = fields[0] if fields else node.head_end
+    else:
+        fields = node.fields.get("duration", ())
+        at = fields[0] if fields else node.start if node.marker == "implicit" else node.line + 1
     lines = list(document.lines)
     for index in reversed(fields):
         del lines[index]
     if seconds is not None:
         label = f"{seconds // 60}:{seconds % 60:02d}"
         written = f"<!-- duration: {label} -->"
-        if slide.opening is not None:
+        if not block and node.opening is not None:
             written = written.replace("<!--", "<!~~").replace("-->", "~~>")
         if at and not lines[at - 1].endswith(("\n", "\r")):
             lines[at - 1] += newline
         lines.insert(at, written + newline)
-        if slide.marker == "implicit" and any(n.kind == "block" and n.head_end == at
+        if not block and node.marker == "implicit" and any(n.kind == "block" and n.head_end == at
                                                for n in document.root.walk()):
             lines.insert(at, newline)
     result = "".join(lines)
@@ -1131,10 +1136,14 @@ def set_duration(document, identifier, value):
         return [(n.id, n.kind, n.hidden, n.quiz, n.duration, n.duration_problem)
                 for n in doc.root.walk() if n.id != identifier]
 
-    if (changed.problem or not updated or updated.kind != "slide" or updated.duration != seconds
-            or updated.duration_problem or (updated.hidden, updated.quiz) != (slide.hidden, slide.quiz)
+    def slide_sources(doc):
+        return [doc.source(slide.start, slide.end) for slide in doc.slides()]
+
+    if (changed.problem or not updated or updated.kind != node.kind or updated.duration != seconds
+            or updated.duration_problem or (updated.hidden, updated.quiz) != (node.hidden, node.quiz)
             or others(changed) != others(document)
-            or fingerprints(document, True) != fingerprints(changed, True)
+            or (slide_sources(document) != slide_sources(changed) if block
+                else fingerprints(document, True) != fingerprints(changed, True))
             or section_paths(document, document.slides()) != section_paths(changed, changed.slides())):
         raise EditError("The duration cannot be written safely; the document was left as is.")
     return result, [identifier]

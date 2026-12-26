@@ -207,8 +207,9 @@ editor on it.
 - The scale goes from 3 to 240 pixels per slide in Slides or per minute in Time.
   Zoom with `Ctrl`+wheel, the slider of the
   header, or the button beside it, which shows the longest presentation whole. It
-  is kept around the selected slide when that one is in sight. Under 48 pixels a
-  slide is a plain cell; from there it shows its picture.
+  is kept around the selected slide when that one is in sight. Slides under
+  48 pixels wide use muted block colors. At 48 pixels and above they show their
+  pictures. The display switches after interactive zoom settles.
 - A section is told by its title slide, marked at its left, which selects and
   moves the whole of it.
 - The wheel scrolls the tracks; with `Shift`, or when they all fit, it goes along
@@ -268,9 +269,13 @@ any unplanned slides. Hover over the header for block budget warnings. Hidden
 and unplanned slides take no time. A thin mark represents zero-time slides
 at a shared position, and Slides mode gives each source slide its own cell.
 
-In Time mode, drag the accented right edge of a visible source slide to
-change its duration in whole seconds. The selected slide's header shows its
-planned start and duration, with `≈` for an estimated allocation.
+In Time mode, drag the accented right edge of a detailed slide to change its
+duration in whole seconds. At the end of a compact block, hover over the
+boundary with the next block and drag to adjust the preceding block's budget.
+The Timeline shows the new duration while you drag. A block can resize when
+it has slides eligible for allocation by its budget. Its explicit slide
+durations are preserved. The selected slide's header shows its planned start
+and duration, with `≈` for an estimated allocation.
 **Edit planned duration…** on the slide's context menu accepts precise input.
 Clear it to return the slide to budget allocation. Duration edits use the
 same undo and redo history as structural edits. The QMD stores the duration

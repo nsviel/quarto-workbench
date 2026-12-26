@@ -944,6 +944,20 @@ class Blocks(unittest.TestCase):
 
 
 class Durations(unittest.TestCase):
+    def test_block_duration_preserves_the_source(self):
+        for marker in ("<!-- BLOC: Lab -->", "<!-- BLOC -->\r\n<!-- title: Lab -->"):
+            with self.subTest(marker=marker):
+                source = ("## Start\r\n\r\n" + marker + "\r\n<!-- description: Discuss. -->"
+                          "\r\n\r\n## First\r\n<!-- duration: 30s -->\r\n\r\nwork"
+                          "\r\n\r\n## Second\r\n\r\nmore\r\n\r\n<!-- /BLOC -->")
+                written, selection = qmd.set_duration(qmd.parse(source), "b1", "2min")
+                self.assertEqual(selection, ["b1"])
+                self.assertEqual(written, source.replace("<!-- description: Discuss. -->",
+                                 "<!-- description: Discuss. -->\r\n<!-- duration: 2:00 -->"))
+                updated, _ = qmd.set_duration(qmd.parse(written), "b1", "90s")
+                self.assertEqual(updated, written.replace("duration: 2:00", "duration: 1:30"))
+                self.assertEqual(qmd.set_duration(qmd.parse(updated), "b1", "")[0], source)
+
     def test_scopes_and_invalid_values(self):
         text = """---
 format: revealjs

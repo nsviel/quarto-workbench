@@ -426,6 +426,7 @@ function rulerStep(unit, room) {
 // unless it has its own budget. Hidden slides and rendered quiz parts never enter the pool.
 function timePlan(tree, draft) {
     const slides = {};
+    const blocks = {};
     const issues = [];
     let configured = !!draft;
     function allocate(node) {
@@ -449,8 +450,11 @@ function timePlan(tree, draft) {
             for (const slide of part.pending)
                 pending.push(slide);
         }
-        if (node.duration != null) {
-            const remaining = node.duration - total;
+        const duration = draft?.id === node.id ? draft.seconds : node.duration;
+        if (node.kind === "block")
+            blocks[node.id] = {fixed: total, adjustable: pending.length > 0};
+        if (duration != null) {
+            const remaining = duration - total;
             if (remaining < 0)
                 issues.push(label + " · over by " + clock(-remaining));
             if (pending.length && remaining > 0) {
@@ -459,7 +463,7 @@ function timePlan(tree, draft) {
                     slide.seconds = share;
                     slide.status = "estimated";
                 }
-                total = node.duration;
+                total = duration;
                 pending = [];
             } else if (node.kind === "block") {
                 if (pending.length)
@@ -476,10 +480,10 @@ function timePlan(tree, draft) {
         return node.title || (node.kind === "slide" ? "Slide " : "Block ") + node.id.slice(1);
     }
     if (!tree)
-        return {slides, total: 0, target: null, issues, configured, unresolved: 0};
+        return {slides, blocks, total: 0, target: null, issues, configured, unresolved: 0};
     const plan = allocate(tree);
     const unresolved = Object.values(slides).filter(slide => slide.status === "unresolved").length;
-    return {slides, total: plan.total, target: tree.duration, issues, configured, unresolved};
+    return {slides, blocks, total: plan.total, target: tree.duration, issues, configured, unresolved};
 }
 
 function clock(seconds) {
