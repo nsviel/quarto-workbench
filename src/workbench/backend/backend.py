@@ -671,7 +671,7 @@ class Workbench:
                 copy = ""
             emit("unsaved", doc=doc, token=token, message=str(error), recovery=copy)
 
-    def save(self, doc, start, base, text, token, before=None, whole=False, sent=None):
+    def save(self, doc, start, base, text, token, before=None, whole=False, sent=None, rev=None):
         """Replace the lines that held `base` by `text`.
 
         `before` is the buffer a snippet replaced: what was typed up to there is one undo step, the
@@ -680,6 +680,10 @@ class Workbench:
         """
         self.watch()
         base_revision = self.document(doc).revision
+        if rev and rev != base_revision:
+            copy = project.recover(STATE / "recovery", Path(doc), text)
+            emit("conflict", doc=doc, token=token, recovery=str(copy), text=text)
+            return
         if sent is not None:
             written = [line.rstrip("\r\n") for line in qmd.split_lines(sent)]
             held = [line.rstrip("\r\n") for line in self.document(doc).lines]
@@ -760,7 +764,7 @@ class Workbench:
         project.write(path, self.whole(doc, start, base, text))
         self.refresh(doc)
         self.seen[doc] = self.document(doc).revision
-        emit("restored", doc=doc, token=token, text=text if not text or text.endswith("\n") else text + "\n")
+        emit("restored", doc=doc, token=token, rev=self.document(doc).revision, text=text if not text or text.endswith("\n") else text + "\n")
         self.watcher.mark()
         self.changed(doc)
 

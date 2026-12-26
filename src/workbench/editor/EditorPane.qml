@@ -20,6 +20,7 @@ Item {
     readonly property real headerHeight: toolbar.height
     onOpenChanged: if (!open) search.visible = false
     property string base: ""
+    property string baseRevision: ""
     property bool loading: false
     property bool inFlight: false
     property bool saveFailed: false     // the last write failed: tried again at the next change
@@ -510,7 +511,7 @@ Item {
         const text = current();
         inFlight = true;
         // With a snippet, the backend keeps the expansion as an undo step of its own.
-        const request = {doc, start: startLine, base, text, token};
+        const request = {doc, start: startLine, base, text, token, rev: baseRevision};
         if (unanswered !== null)
             request.sent = unanswered;
         unanswered = null;
@@ -592,6 +593,7 @@ Item {
             field.text = padded.text;
             shownText = field.text;
             gaps = padded.gaps;
+            baseRevision = event.rev;
             base = event.text === "" ? "" : text + "\n";
             startLine = event.start;
             loading = false;
@@ -622,6 +624,7 @@ Item {
         } else if (event.type === "saved" && event.token === token) {
             inFlight = false;
             lastSave = event;
+            baseRevision = event.rev;
             base = event.text;
             startLine = event.start;
             if (afterSave.length)
@@ -633,6 +636,7 @@ Item {
         } else if (event.type === "restored" && event.token === token && gone) {
             gone = null;
             saveFailed = false;
+            baseRevision = event.rev;
             base = event.text;
             if (dirty)
                 saveTimer.restart();

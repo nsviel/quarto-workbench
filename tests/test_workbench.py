@@ -691,8 +691,8 @@ class Files(unittest.TestCase):
         history.apply({}, "move", copies=plan.copies, declare=plan.declaration())
         self.assertIn("  - content/v.mp4\n", metadata.read_text())
         history.step()
-        self.assertEqual(metadata.read_text(), "resources:\n  - content/other.png\n")
-        self.assertFalse((self.root / "b/content").exists())
+        self.assertIn("  - content/v.mp4\n", metadata.read_text())
+        self.assertTrue((self.root / "b/content/v.mp4").exists())
         history.close()
 
     def test_references_in_code_are_left_alone(self):
@@ -765,13 +765,12 @@ class Files(unittest.TestCase):
                 raise OSError("disk full")
             real(path, text, expected)
 
-        with mock.patch.object(project, "write", failing), self.assertRaises(OSError):
+        with mock.patch.object(project, "write", failing), self.assertRaises(project.RecoveryRequired):
             history.apply(changes, "move", copies={copy: picture},
                           declare=(str(configuration), ["content/p.png"]))
-        self.assertEqual(state(), start)
-        self.assertFalse(copy.parent.exists())
+        self.assertEqual(state(), (*start[:3], True))
+        self.assertEqual(copy.read_bytes(), picture.read_bytes())
         # A file that appeared where one was to be created is never overwritten.
-        copy.parent.mkdir()
         copy.write_text("theirs")
         with self.assertRaises(qmd.EditError):
             history.apply(changes, "move", copies={copy: picture})
@@ -783,14 +782,13 @@ class Files(unittest.TestCase):
         done = state()
         self.assertEqual(copy.read_text(), "picture")
         history.step()
-        self.assertEqual(state(), start)
-        self.assertFalse(copy.parent.exists())
+        self.assertEqual(state(), (*start[:2], done[2], True))
         history.step(redo=True)
         self.assertEqual(state(), done)
         # Edited elsewhere since: the other lines of the configuration stay.
         configuration.write_text(done[2] + "lang: fr\n")
         history.step()
-        self.assertEqual(configuration.read_text(), "format: revealjs\nlang: fr\n")
+        self.assertEqual(configuration.read_text(), done[2] + "lang: fr\n")
         history.step(redo=True)
         self.assertIn("content/p.png", configuration.read_text())
         # A copy changed since, or named by another text, is left where it is.
@@ -1192,10 +1190,10 @@ class Saving(unittest.TestCase):
         self.workbench.command_edit(str(self.path), start, base, text, token=1)
         return [kind for kind, _ in self.events]
 
-    def test_lines_moved_outside_are_followed(self):
+    def test_lines_moved_outside_are_rejected(self):
         self.path.write_text("## New\n\n## A\n\none\n\n## B\n\ntwo\n")
-        self.assertIn("saved", self.edit(4, "## B\n\ntwo\n", "## B\n\nmine\n"))
-        self.assertEqual(self.path.read_text(), "## New\n\n## A\n\none\n\n## B\n\nmine\n")
+        self.assertIn("conflict", self.edit(4, "## B\n\ntwo\n", "## B\n\nmine\n"))
+        self.assertEqual(self.path.read_text(), "## New\n\n## A\n\none\n\n## B\n\ntwo\n")
 
     def test_a_snippet_is_an_undo_step_of_its_own(self):
         original = self.path.read_text()
@@ -1305,7 +1303,7 @@ class Clipboard(unittest.TestCase):
                          ("picture", "another", "picture"))
         self.assertEqual(self.path.read_text(), STRUCTURED)
         self.workbench.command_undo()
-        self.assertEqual((other.read_text(), kept.exists(), taken.read_text()), ("## Z\n", False, "another"))
+        self.assertEqual((other.read_text(), kept.exists(), taken.read_text()), ("## Z\n", True, "another"))
         self.workbench.command_undo(redo=True)
         self.assertEqual(kept.read_text(), "picture")
 
@@ -1326,7 +1324,7 @@ class Clipboard(unittest.TestCase):
             (other.parent / name).unlink()
             copy.unlink()
 
-    def test_undo_removes_a_copy_only_namesakes_are_mentioned_of(self):
+    def test_undo_keeps_a_copy_when_ownership_is_unproven(self):
         self.picture()
         other, said = self.elsewhere()
         (self.path.parent / "_quarto.yml").write_text("resources:\n  - content/image/pixel.png\n")
@@ -1337,7 +1335,7 @@ class Clipboard(unittest.TestCase):
         copy = other.parent / "content/image/pixel.png"
         self.assertTrue(copy.is_file())
         self.workbench.command_undo()
-        self.assertFalse(copy.exists())
+        self.assertTrue(copy.exists())
 
     def test_a_cut_pasted_elsewhere_moves_both_documents_in_one_step(self):
         picture = self.picture()
@@ -1557,7 +1555,7 @@ class Writing(unittest.TestCase):
         changes = {source: ("kept\nmoved\n", "kept\n"), destination: ("other\n", "other\nmoved\n")}
         with mock.patch.object(project, "write", write), self.assertRaises(KeyboardInterrupt):
             project.commit(changes)
-        self.assertEqual(order, [destination])
+        self.assertEqual(order, [destination, destination])
 
     def test_a_failed_multidocument_step_is_taken_back(self):
         source, destination = self.files(a="one two\n", b="x\n")

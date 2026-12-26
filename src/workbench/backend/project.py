@@ -354,7 +354,8 @@ def write(path, text, expected=None):
             preserve = True
             exchange(directory, temporary, path.name)
             displaced = pinned / temporary
-            if displaced.is_symlink() or not displaced.is_file() or read(displaced) != expected:
+            if (displaced.is_symlink() or not displaced.is_file()
+                    or displaced.read_bytes() != expected.encode("utf-8")):
                 os.fsync(directory)
                 raise RecoveryRequired(f"Concurrent replacement at {path}. "
                                        f"Displaced revision preserved at {path.parent / temporary}.")
@@ -405,27 +406,22 @@ def create(target, source):
             break
         made.append(folder)
     target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=".qwb-copy-", suffix=".tmp")
     try:
-        with open(source, "rb") as stream:
-            try:
-                copy = open(target, "xb")
-            except FileExistsError:
-                raise EditError(f"{target.name} appeared meanwhile; nothing was changed.")
-            try:
-                with copy:
-                    shutil.copyfileobj(stream, copy)
-                    copy.flush()
-                    shutil.copystat(source, target)
-                    os.fsync(copy.fileno())
-                sync_directory(target.parent)
-                for folder in made:
-                    sync_directory(folder.parent)
-            except BaseException:
-                target.unlink(missing_ok=True)
-                raise
-    except BaseException:
-        remove_empty(made)
-        raise
+        with os.fdopen(descriptor, "wb") as copy, open(source, "rb") as stream:
+            shutil.copyfileobj(stream, copy)
+            copy.flush()
+            shutil.copystat(source, temporary)
+            os.fsync(copy.fileno())
+        try:
+            os.link(temporary, target)
+        except FileExistsError as error:
+            raise EditError(f"{target.name} appeared meanwhile; nothing was changed.") from error
+        sync_directory(target.parent)
+        for folder in made:
+            sync_directory(folder.parent)
+    finally:
+        os.unlink(temporary)
     return made
 
 
@@ -750,7 +746,10 @@ def import_files(files, directory, root=None):
             target = free_path(pinned / source.name, source)
             if target.is_symlink():
                 raise EditError(f"{target.name} is a symbolic link.")
-            if not target.exists():
+            if target.exists():
+                if not target.is_file() or digest(target) != digest(source):
+                    raise EditError(f"{target.name} appeared meanwhile; nothing was changed.")
+            else:
                 temporary = f".qwb-import-{uuid.uuid4().hex}.tmp"
                 with source.open("rb") as reader, (pinned / temporary).open("xb") as writer:
                     try:
