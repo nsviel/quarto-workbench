@@ -43,7 +43,16 @@ and repeat after thumbnails load. Close the window to flush the trace.
 The command prints the CSV path. Keep its `.csv.worker`, `.csv.qt.jsonl`
 and `.log` companions if present. Reuse the output directory on a second launch
 to keep the disk cache. Hand the analyzer the printed CSV path in place of
-a benchmark directory to summarize a complete manual capture.
+a benchmark directory to summarize the flushed capture. The summary records
+whether the shutdown marker was present.
+
+For the desktop input-routing investigation, keep the pointer over the
+Timeline slide body and repeat the same Ctrl+wheel gesture during the
+unresponsive and fluid phases. The probe records window coordinates,
+platform event time and scroll phase, Ctrl transitions, and candidate
+regions under the pointer. Candidate regions can overlap. Timeline and
+Contact Sheet handler records show actual delivery to those handlers.
+See [the Big Data desktop trace findings](desktop-findings.md).
 
 ## Trace format
 

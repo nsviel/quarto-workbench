@@ -15,12 +15,21 @@ def read(path):
     events = []
     with path.open() as stream:
         for row in csv.reader(stream):
-            if len(row) not in (6, 7):
+            if len(row) not in (6, 7, 8, 9):
                 continue
             try:
-                ns, tid, ident, event, a, b, *cpu = row
-                events.append((int(ns), int(tid), int(ident), event, float(a), float(b),
-                               int(cpu[0]) if cpu else None))
+                ns, tid, ident, event, *values = row
+                cpu = int(values.pop()) if len(row) >= 7 else None
+                if len(values) == 4:
+                    # Older probes formatted both values in the desktop locale.
+                    a, b = map(float, (".".join(values[:2]), ".".join(values[2:])))
+                elif len(values) == 3:
+                    # The column with the decimal separator is ambiguous.
+                    # Keep clock and input boundaries without guessing the values.
+                    a = b = None
+                else:
+                    a, b = map(float, values)
+                events.append((int(ns), int(tid), int(ident), event, a, b, cpu))
             except ValueError:
                 continue
     return events
@@ -34,7 +43,7 @@ def distribution(values):
                 thresholds={f">{ms}": sum(value > ms for value in values) for ms in THRESHOLDS})
 
 
-def windows(path):
+def windows(path, *, allow_partial=False):
     events = read(path)
     worker = path.with_suffix(".csv.worker")
     if worker.is_file():
@@ -47,12 +56,15 @@ def windows(path):
         if row[3] == "end" and start is not None:
             yield events[start:i + 1]
             start = None
+    if allow_partial and start is not None:
+        yield events[start:]
 
 
 def analyze(events):
     pass_start = events[0][0]
     opening = next((row[0] for row in events if row[3] == "overview_open"), pass_start)
-    first = next((i for i, row in enumerate(events) if row[3] == "dispatch"), None)
+    first = next((i for i, row in enumerate(events)
+                  if row[3] in ("dispatch", "wheel_arrive", "pointer_arrive")), None)
     if first is not None:
         events = events[first:]
     by_type = defaultdict(list)
@@ -93,17 +105,19 @@ def analyze(events):
         labels = defaultdict(list)
         for row in group:
             labels[row[3]].append(row)
-        if not labels["dispatch"]:
+        arrivals = labels["wheel_arrive"] or labels["pointer_arrive"]
+        dispatch = labels["dispatch"][0] if labels["dispatch"] else None
+        if not arrivals and dispatch is None:
             continue
-        dispatch = labels["dispatch"][0]
-        lateness = max(0, dispatch[0] / 1e6 - dispatch[4])
-        hist["scheduler_lateness"].append(lateness)
-        due = (round(dispatch[4] * 1e6), dispatch[1], ident, "scheduled", 0, 0, None)
-        spans["scheduler_lateness"].append((lateness, due, dispatch))
-        arrival = (labels["wheel_arrive"] or labels["pointer_arrive"] or [dispatch])[0]
+        if dispatch is not None and dispatch[4] is not None:
+            lateness = max(0, dispatch[0] / 1e6 - dispatch[4])
+            hist["scheduler_lateness"].append(lateness)
+            due = (round(dispatch[4] * 1e6), dispatch[1], ident, "scheduled", 0, 0, None)
+            spans["scheduler_lateness"].append((lateness, due, dispatch))
+        arrival = arrivals[0] if arrivals else dispatch
         if labels["handler_begin"]:
             span("arrival_to_handler", arrival, labels["handler_begin"][0])
-        if labels["dispatch_end"]:
+        if dispatch is not None and labels["dispatch_end"]:
             span("dispatch_processing", dispatch, labels["dispatch_end"][0])
         # Applied geometry changes are a subset of delivered events. The swap has
         # synchronized at least that input sequence, and can represent several inputs.
@@ -117,6 +131,18 @@ def analyze(events):
     result = {name: distribution(values) for name, values in sorted(hist.items())}
     result["counts"] = dict(Counter(row[3] for row in events))
     result["counts"]["missed_input_slots"] = int(sum(row[4] for row in by_type["missed_slots"]))
+    ctrl_wheels = [row for row in by_type["wheel_arrive"]
+                   if row[5] is not None and int(row[5]) & 0x04000000]
+    if ctrl_wheels:
+        routed = Counter()
+        for row in ctrl_wheels:
+            labels = {event[3] for event in by_id[row[2]]}
+            routed["arrived"] += 1
+            routed["timeline_handler"] += "handler_begin" in labels
+            routed["sheet_handler"] += "sheet_wheel" in labels
+            routed["scale_changed"] += "unit" in labels
+            routed.update(label for label in labels if label.startswith("wheel_region_"))
+        result["ctrl_wheel"] = dict(routed)
     result["counts"]["actual_wheel_changes"] = len(by_type["unit"])
     result["threads"] = {key: sorted({row[1] for row in by_type[key]})
                          for key in ("dispatch", "sync_begin", "render_begin", "swap", "capture_begin")}
@@ -162,9 +188,13 @@ def main():
     records, stalls = [], []
     for root in args.roots:
         if root.is_file():
-            for events in windows(root):
+            for events in windows(root, allow_partial=True):
                 result, worst = analyze(events)
-                descriptor = dict(case=root.stem, cache="manual")
+                descriptor = dict(case=root.stem, cache="manual", complete=events[-1][3] == "end")
+                if not any(row[3] == "wheel_position" for row in events):
+                    # Legacy manual captures used dispatch as another arrival marker.
+                    result.pop("scheduler_lateness", None)
+                    worst = [row for row in worst if row["metric"] != "scheduler_lateness"]
                 qt_path = root.with_suffix(".csv.qt.jsonl")
                 if qt_path.is_file():
                     uploads = []
@@ -175,8 +205,8 @@ def main():
                             continue
                         if entry["category"] != "qt.scenegraph.time.texture" or "upload" not in entry["message"].lower():
                             continue
-                        matches = re.findall(r"([0-9.]+)\s*ms\b", entry["message"])
-                        if len(matches) == 1:
+                        matches = re.findall(r"(-?[0-9.]+)\s*ms\b", entry["message"])
+                        if len(matches) == 1 and float(matches[0]) >= 0:
                             duration = float(matches[0])
                             uploads.append(duration)
                             if duration > 33:

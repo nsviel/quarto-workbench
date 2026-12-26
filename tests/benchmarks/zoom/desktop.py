@@ -16,8 +16,9 @@ def main():
     course = args.temporary_course.resolve(strict=True)
     root = args.output.resolve() if args.output else Path(tempfile.mkdtemp(prefix="qwb-desktop-zoom-"))
     root.mkdir(exist_ok=True, parents=True)
-    if not (root / "code").exists():
-        run.prepare(root)
+    # Reuse disk caches, but compile current instrumentation on every launch.
+    capture = Path(tempfile.mkdtemp(prefix="capture-", dir=root))
+    run.prepare(capture)
     source = (run.REPO / "shell.qml").read_text().replace(
         "import QtQuick", "import QtQuick\nimport QwbZoom 1.0 as Zoom", 1)
     source = source.replace("    WorkbenchWindow {}", """    WorkbenchWindow {
@@ -36,7 +37,7 @@ def main():
         running: true
         onTriggered: Zoom.Probe.flush()
     }""")
-    config = root / "code/desktop.qml"
+    config = capture / "code/desktop.qml"
     config.write_text(source)
     fd, name = tempfile.mkstemp(prefix="desktop-", suffix=".csv", dir=root)
     os.close(fd)
@@ -47,7 +48,7 @@ def main():
     ).strip()
     env = dict(os.environ, QWB_ZOOM_MANUAL="1", QWB_ZOOM_DETAIL="1", QWB_THUMB_TRACE="1",
                QWB_ZOOM_RAW=str(raw), QWB_COURSE=str(course),
-               QML_IMPORT_PATH=f"{root}/qml:{build}/terminal-resources:{build}/qml",
+               QML_IMPORT_PATH=f"{capture}/qml:{build}/terminal-resources:{build}/qml",
                XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"),
                QT_LOGGING_RULES="qt.scenegraph.general=true;qt.scenegraph.time.texture=true;"
                                 "qt.scenegraph.time.renderloop=true;qt.scenegraph.time.renderer=true")

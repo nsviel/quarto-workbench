@@ -2,8 +2,11 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QMutex>
+#include <QtCore/QPointer>
+#include <QtCore/QList>
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtQuick/QQuickWindow>
+#include <QtQuick/QQuickItem>
 #include <QtGui/QWheelEvent>
 #include <atomic>
 #include <cstdio>
@@ -49,6 +52,12 @@ class Probe : public QObject {
     bool detailed = qEnvironmentVariableIntValue("QWB_ZOOM_DETAIL");
     QQuickWindow *window = nullptr;
 
+    struct Region {
+        QByteArray event;
+        QPointer<QQuickItem> item;
+    };
+    QList<Region> regions;
+
     bool manual = qEnvironmentVariableIntValue("QWB_ZOOM_MANUAL");
 
     void record(const char *event, int id, double a = 0, double b = 0) {
@@ -57,8 +66,9 @@ class Probe : public QObject {
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
         QMutexLocker lock(&mutex);
         if (stream)
-            fprintf(stream, "%lld,%ld,%d,%s,%.17g,%.17g,%lld\n", static_cast<long long>(timestamp),
-                    syscall(SYS_gettid), id, event, a, b,
+            fprintf(stream, "%lld,%ld,%d,%s,%s,%s,%lld\n", static_cast<long long>(timestamp),
+                    syscall(SYS_gettid), id, event, QByteArray::number(a, 'g', 17).constData(),
+                    QByteArray::number(b, 'g', 17).constData(),
                     static_cast<long long>(cpu.tv_sec) * 1000000000 + cpu.tv_nsec);
     }
 public:
@@ -103,6 +113,12 @@ public:
             });
         }
     }
+    Q_INVOKABLE void watchRegion(const QString &name, QQuickItem *item) {
+        if (manual && item) {
+            regions.removeIf([](const Region &region) { return region.item.isNull(); });
+            regions.append({QByteArray("wheel_region_") + name.toLatin1(), item});
+        }
+    }
     Q_INVOKABLE void begin(double due, double delta, int kind) {
         record("dispatch", ++sequence, due, delta);
         if (detailed)
@@ -125,15 +141,35 @@ public:
         if (event->type() == QEvent::Wheel) {
             auto *wheel = static_cast<QWheelEvent *>(event);
             if (manual)
-                begin(monotonicNs() / 1000000.0, wheel->angleDelta().y(), 1);
-            record("wheel_arrive", sequence.load(), wheel->angleDelta().y(), wheel->modifiers().toInt());
+                ++sequence;
+            const auto id = sequence.load();
+            record("wheel_arrive", id, wheel->angleDelta().y(), wheel->modifiers().toInt());
+            if (manual) {
+                record("wheel_position", id, wheel->position().x(), wheel->position().y());
+                record("wheel_platform", id, wheel->timestamp(), wheel->phase());
+                record("wheel_horizontal", id, wheel->angleDelta().x(), wheel->source());
+                record("wheel_pixels", id, wheel->pixelDelta().x(), wheel->pixelDelta().y());
+                for (const auto &region : regions) {
+                    const auto *item = region.item.data();
+                    if (!item || item->window() != window || !item->isVisible())
+                        continue;
+                    const auto point = item->mapFromScene(wheel->position());
+                    if (item->contains(point))
+                        record(region.event.constData(), id, point.x(), point.y());
+                }
+            }
         } else if (event->type() == QEvent::MouseMove) {
             auto *mouse = static_cast<QMouseEvent *>(event);
             if (manual && !(mouse->buttons() & Qt::LeftButton))
                 return false;
             if (manual)
-                begin(monotonicNs() / 1000000.0, mouse->position().y(), 2);
-            record("pointer_arrive", sequence.load());
+                ++sequence;
+            record("pointer_arrive", sequence.load(), mouse->position().x(), mouse->position().y());
+        } else if (manual && (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease)) {
+            auto *key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Control)
+                record(event->type() == QEvent::KeyPress ? "ctrl_press" : "ctrl_release",
+                       sequence.load(), key->timestamp(), key->modifiers().toInt());
         }
         return false;
     }

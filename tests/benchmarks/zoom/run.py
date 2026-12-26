@@ -27,7 +27,13 @@ def patch(code):
         return source.replace("import QtQuick\n", "import QtQuick\nimport QwbZoom 1.0 as Zoom\n", 1)
 
     def timeline(source):
-        s = qml(source)
+        s = qml(source).replace("    id: root\n",
+            '    id: root\n    Component.onCompleted: Zoom.Probe.watchRegion("timeline", root)\n', 1)
+        s = s.replace("        id: pointer\n",
+            '        id: pointer\n        Component.onCompleted: Zoom.Probe.watchRegion("timeline_body", pointer)\n')
+        s = s.replace("        id: durationHandle\n",
+            '        id: durationHandle\n'
+            '        Component.onCompleted: Zoom.Probe.watchRegion("duration_handle", durationHandle)\n')
         s = s.replace("    function resizePool(pool, size) {", """    function resizePool(pool, size) {
         if (traceThumbnails && size !== pool.count)
             Zoom.Probe.mark("pool_resize", pool.count, size);""")
@@ -85,8 +91,17 @@ def zoom_trace(event, value=0, slide=0):
                 zoom_trace("capture_end", index)""")
     edit("structure/Timeline.qml", timeline)
     edit("structure/SlideCell.qml", cell)
+    edit("structure/ContactSheet.qml", lambda s: qml(s).replace("    id: root\n",
+        '    id: root\n    Component.onCompleted: Zoom.Probe.watchRegion("sheet", root)\n', 1).replace(
+        "        onWheel: wheel => root.wheel(wheel)",
+        '        onWheel: wheel => { Zoom.Probe.mark("sheet_wheel"); root.wheel(wheel); }'))
     edit("backend/backend.py", worker)
-    edit("WorkbenchWindow.qml", lambda s: qml(s).replace("            const wanted = window.structure.previewed();",
+    edit("WorkbenchWindow.qml", lambda s: qml(s).replace('                            objectName: "overview"',
+        '                            objectName: "overview"\n'
+        '                            Component.onCompleted: Zoom.Probe.watchRegion("overview", board)').replace(
+        "                        id: preview\n",
+        '                        id: preview\n                        Component.onCompleted: Zoom.Probe.watchRegion("preview", preview)\n').replace(
+        "            const wanted = window.structure.previewed();",
         '            if (trace) Zoom.Probe.mark("preview_begin");\n            const wanted = window.structure.previewed();').replace(
         '            if (trace)\n                console.info("qwb-thumb preview-priority"', '            if (trace) Zoom.Probe.mark("preview_end");\n            if (trace)\n                console.info("qwb-thumb preview-priority"'))
 
