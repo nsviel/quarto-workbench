@@ -1491,6 +1491,24 @@ class Writing(unittest.TestCase):
                 project.commit({source: ("moved", ""), destination: ("original", "original moved")})
         self.assertEqual(project.read(destination), "original moved")
 
+    def test_resource_retirement_sync_failure_restores_resource_and_text(self):
+        deck, resource, aside = self.files(deck="uses image", image="bytes", stash="")
+        sync = project.sync_directory
+        calls = 0
+
+        def fail_retirement(path):
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                raise OSError("injected unlink sync failure")
+            sync(path)
+
+        with mock.patch.object(project, "sync_directory", fail_retirement):
+            with self.assertRaisesRegex(qmd.EditError, "restored and synced"):
+                project.commit({deck: ("uses image", "")}, remove_files={resource: aside})
+        self.assertEqual(project.read(deck), "uses image")
+        self.assertEqual(project.read(resource), "bytes")
+
     def test_project_switch_discards_history_and_rejects_pending_undo(self):
         a, b = self.root / "a", self.root / "b"
         a.mkdir()

@@ -331,6 +331,8 @@ def write(path, text, expected=None):
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, mode)
+        if expected is not None and read(path) != expected:
+            raise EditError("The file changed on disk; nothing was overwritten.")
         os.replace(temporary, path)
         try:
             sync_directory(path.parent)
@@ -426,7 +428,10 @@ def commit(changes, create_files=None, remove_files=None):
             create(Path(aside), target)
             Path(target).unlink()
             removed.append(target)
-            sync_directory(Path(target).parent)
+            try:
+                sync_directory(Path(target).parent)
+            except OSError as sync:
+                raise DurabilityError(f"{target} was set aside but durability is uncertain: {sync}") from sync
     except BaseException as error:
         try:
             for name in reversed(removed):
@@ -442,7 +447,7 @@ def commit(changes, create_files=None, remove_files=None):
                 f"{error} Rollback stopped: {rollback}. Check recovery paths: {', '.join(map(str, paths))}."
             ) from error
         if isinstance(error, DurabilityError):
-            raise EditError(f"{error} The original text was restored and synced.") from error
+            raise EditError(f"{error} The original state was restored and synced.") from error
         raise
     return made
 
@@ -466,8 +471,14 @@ class History:
     def aside(self):
         if self.folder is None:
             if self.stash:
-                Path(self.stash).mkdir(parents=True, exist_ok=True, mode=0o700)
-            self.folder = Path(tempfile.mkdtemp(prefix="undo-", dir=self.stash))
+                stash = Path(self.stash)
+                missing = [directory for directory in (stash, *stash.parents) if not directory.exists()]
+                stash.mkdir(parents=True, exist_ok=True, mode=0o700)
+                for directory in missing:
+                    sync_directory(directory.parent)
+            folder = Path(tempfile.mkdtemp(prefix="undo-", dir=self.stash))
+            sync_directory(folder.parent)
+            self.folder = folder
         descriptor, name = tempfile.mkstemp(dir=self.folder)
         os.close(descriptor)
         return name
