@@ -24,13 +24,13 @@ Item {
 
     readonly property int headerWidth: 184
     readonly property int rulerHeight: 20
-    readonly property int barHeight: 20
+    readonly property int barHeight: 32
     readonly property int pad: 4
     readonly property real minimumUnit: 3
     readonly property real maximumUnit: 240
     readonly property real pictureUnit: 48     // the width from which a slide shows its picture
 
-    readonly property bool timed: app.timelineTime
+    readonly property bool timed: app.timelineTime ?? plans.some(plan => plan.configured)
     readonly property real unit: Math.max(minimumUnit, Math.min(maximumUnit,
         timed ? app.timelineTimeZoom : app.timelineZoom))
     readonly property var tracks: Logic.tracks(pane.rows)
@@ -102,11 +102,12 @@ Item {
         Math.max(most, timed ? edge(number, track.cells.length) : track.cells.length), 0)
 
     readonly property real laneWidth: Math.max(1, width - headerWidth)
-    readonly property real bodyHeight: Math.max(1, height - rulerHeight - (contentWidth > laneWidth ? along.height : 0))
+    readonly property real bodyHeight: Math.max(1, height - rulerHeight - along.height)
     // Room past the longest track, where a drop appends.
     readonly property real contentWidth: longest * unit + 48
     readonly property var layout: {
-        const minimums = tracks.map(track => Math.max(84, pad * 2 + Math.max(1, track.levels) * barHeight + 34));
+        const slideTops = tracks.map(track => pad + Math.max(1, track.levels) * barHeight);
+        const minimums = slideTops.map(top => Math.max(84, top + pad + 34));
         // Reserve minimum heights for deep block stacks, then share the rest among the tracks.
         let available = bodyHeight - tracks.length;
         let count = tracks.length;
@@ -120,8 +121,9 @@ Item {
         }
         let y = 0;
         return tracks.map((track, i) => {
-            const slideY = pad + Math.max(1, track.levels) * barHeight + 2;
-            const height = heights[i] ?? Math.max(minimums[i], available / count);
+            const slideY = slideTops[i];
+            const base = heights[i] ?? Math.max(minimums[i], available / count);
+            const height = Math.max(84, slideY + pad + (base - slideY - pad) * app.timelineTrackZoom);
             const place = {y, height, slideY, slideHeight: height - slideY - pad};
             y += height + 1;
             return place;
@@ -577,10 +579,6 @@ Item {
 
     // --- Drawing --------------------------------------------------------------------------------
 
-    function tint(row) {
-        return row?.tint === undefined ? Shared.Config.textMuted : pane.tints[row.tint % pane.tints.length];
-    }
-
     Item {
         id: keys
         anchors.fill: parent
@@ -740,24 +738,24 @@ Item {
                                 width: root.segmentWidth(track.index, block)
                                 height: root.barHeight - 2
 
-                                // Down to the slides it holds, under them.
+                                z: 1
+                                readonly property var palette: Shared.Config.timelineBlockHeaders
+                                readonly property color headerColor: palette[(row?.tint ?? 0) % palette.length]
                                 Rectangle {
+                                    objectName: "blockBoundary"
+                                    visible: segment.width > width && block.from < block.to
                                     y: parent.height
-                                    width: parent.width
-                                    height: track.place.height - segment.y - segment.height - root.pad + 2
-                                    color: Qt.alpha(root.tint(segment.row), 0.14)
+                                    width: 1
+                                    height: Math.max(0, track.place.height - segment.y - y - root.pad)
+                                    color: Shared.Config.textDim
                                 }
                                 Rectangle {
+                                    objectName: "blockHeaderFill"
                                     anchors.fill: parent
-                                    color: segment.selected ? Shared.Config.accentSurface
-                                        : segment.target ? Shared.Config.buttonHover
-                                        : Qt.alpha(root.tint(segment.row),
-                                            root.pane.hoverIndex === segment.at ? 0.5 : 0.32)
-                                }
-                                Rectangle {
-                                    width: Math.min(3, parent.width)
-                                    height: parent.height
-                                    color: root.tint(segment.row)
+                                    color: segment.target || root.pane.hoverIndex === segment.at
+                                        ? Qt.lighter(segment.headerColor, 1.12) : segment.headerColor
+                                    border.width: segment.selected ? 2 : 0
+                                    border.color: Shared.Config.accent
                                 }
                                 // The title stays in sight while its block is.
                                 Item {
@@ -775,7 +773,7 @@ Item {
                                         text: segment.row?.title ?? ""
                                         font.bold: true
                                         font.pixelSize: Shared.Config.popupFontCaption
-                                        color: Shared.Config.structureBlock
+                                        color: Shared.Config.timelineBlockInk
                                     }
                                     Shared.Caption {
                                         id: segmentCount
@@ -785,7 +783,7 @@ Item {
                                         height: parent.height
                                         text: segment.row?.count === undefined ? "" : segment.row.hidden
                                             ? segment.row.count + " · " + segment.row.hidden + " hidden" : segment.row.count
-                                        color: Shared.Config.textSecondary
+                                        color: Shared.Config.timelineBlockInk
                                         font.pixelSize: Shared.Config.popupFontMini
                                     }
                                     Shared.Caption {
@@ -795,7 +793,7 @@ Item {
                                         visible: width > 60
                                         height: parent.height
                                         text: (segment.row?.node?.description ?? "").replace(/\s*\n\s*/g, " ")
-                                        color: Shared.Config.textSecondary
+                                        color: Shared.Config.timelineBlockInk
                                         font.pixelSize: Shared.Config.popupFontMini
                                     }
                                 }
@@ -806,8 +804,7 @@ Item {
                                     x: Math.min(segment.width, root.scrollX + root.laneWidth - segment.x) - 18
                                     height: parent.height
                                     text: "󰦨"
-                                    color: segment.row?.node?.description ? Shared.Config.textPrimary
-                                        : Shared.Config.textDim
+                                    color: Shared.Config.timelineBlockInk
                                 }
                                 Rectangle {
                                     objectName: "insertionLine"
@@ -847,16 +844,25 @@ Item {
                                 thumbnailScheduler: root
                                 readonly property int thumbnailPriority: selected ? 0
                                     : x + width > root.scrollX && x < root.scrollX + root.laneWidth ? 1 : 2
-                                ground: pictured ? Shared.Config.surfaceRaised
-                                    : row?.within !== "" ? Qt.alpha(root.tint(row), 0.4)
-                                    : Shared.Config.surfaceControl
+                                ground: Shared.Config.surfaceRaised
+                                border.color: selected ? Shared.Config.accent : covered ? Shared.Config.accentHover
+                                    : Shared.Config.textMuted
                                 x: (inRange ? from : 0) * root.unit
                                 y: track.place.slideY + (root.timed && !length ? track.place.slideHeight - height : 0)
                                 z: root.timed && !length ? 1 : 0
-                                width: root.timed ? (length || 3) : Math.max(1, length - (length >= 8 ? 2 : 1))
+                                width: root.timed ? (length || 3) : length
                                 height: root.timed && !length ? 10 : track.place.slideHeight
-                                border.width: length < 8 ? 0 : selected || covered ? 2 : 1
+                                border.width: length < 8 ? 0 : selected || covered ? 2
+                                    : root.pane.hoverIndex === at ? 1 : 0
 
+                                Rectangle {
+                                    objectName: "slideSeparator"
+                                    visible: cell.length >= 8 && cell.border.width === 0
+                                    x: parent.width - width
+                                    width: 1
+                                    height: parent.height
+                                    color: Shared.Config.surfaceHover
+                                }
                                 // The title slide of a section.
                                 Rectangle {
                                     objectName: "sectionMark"

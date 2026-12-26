@@ -47,8 +47,9 @@ FloatingWindow {
     property var modes: ({})
     readonly property string overviewMode: ["sheet", "thumbnails"].includes(modes[backend.course?.path])
         ? "sheet" : "timeline"
-    property bool timelineTime: false
-    property real timelineTimeZoom: 64
+    property var timelineTime: null        // automatic until an axis is chosen
+    property real timelineTimeZoom: 64      // pixels per planned minute
+    property real timelineTrackZoom: 1
     property real timelineZoom: 64          // pixels a slide takes along a track
     // Project -> the presentations left out of its Overview: a new one is shown.
     property var leftOut: ({})

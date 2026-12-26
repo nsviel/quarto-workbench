@@ -129,6 +129,8 @@ Singleton {
     readonly property color certificate: "#d9a441"
     // Cover and block titles of the Workbench structure.
     readonly property color structureBlock: layered ? "#CBB27B" : archive
+    readonly property list<color> timelineBlockHeaders: ["#63b5ff", "#61d78a", "#ffc465", "#c5a0ff", "#58d8e6"]
+    readonly property color timelineBlockInk: "#161616"
     readonly property color danger: "#ff1744"
     readonly property color buttonDangerText: danger
     readonly property color dangerSurface: "#3a171b"

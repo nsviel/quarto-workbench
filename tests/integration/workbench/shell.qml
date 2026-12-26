@@ -259,7 +259,8 @@ ShellRoot {
                         if (child.objectName === "timelineCell" && child.row) {
                             const image = named(child, "thumbnail");
                             cells.push({title: child.row.title, number: child.row.number, x: x(child),
-                                width: child.width, selected: child.selected, hidden: !!child.row.node?.hidden,
+                                width: child.width, height: child.height, ground: String(child.ground),
+                                separator: named(child, "slideSeparator").width, selected: child.selected, hidden: !!child.row.node?.hidden,
                                 quiz: !!child.row.node?.quiz,
                                 pictured: named(child, "thumbnail").visible,
                                 ready: image.status === Image.Ready,
@@ -269,7 +270,8 @@ ShellRoot {
                         }
                         if (child.objectName === "timelineBlock" && child.row)
                             blocks.push({title: child.title, x: x(child), width: child.width,
-                                selected: child.selected});
+                                height: child.height, fill: String(named(child, "blockHeaderFill").color),
+                                boundary: named(child, "blockBoundary").width, selected: child.selected});
                         child.children.forEach(inside);
                     };
                     inside(item);
@@ -332,6 +334,11 @@ ShellRoot {
             mouse.mousePress(window.contentItem, at.x, at.y);
             shell.held = Qt.point(at.x + dx, at.y);
             mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
+        }
+
+        function timelineHeightZoom(): void {
+            const slider = named(window.contentItem, "timelineTrackZoom");
+            mouse.mouseClick(slider, slider.width - 8, slider.height / 2);
         }
 
         // A wheel notch over the lane of the timeline.

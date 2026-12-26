@@ -188,16 +188,18 @@ editor on it.
 
 #### Timeline
 
-- All tracks start together on one scale and scroll together. **Slides** counts
-  source slides, including the title slide and hidden slides. Switch to **Time**
-  for elapsed planned minutes and seconds.
-- The displayed tracks share the space below the ruler. More tracks or deeper
-  block stacks can require vertical scrolling at their minimum height. Pictures
-  fit the available width and height in their native proportions.
+- All tracks start together on one scale and scroll together. **Time** shows
+  elapsed planned minutes and seconds. When the displayed presentations have no
+  time plans, Timeline opens on **Slides**, which counts source slides, including
+  the title slide and hidden slides. Use the axis button to choose either view.
+- The displayed tracks share the space below the ruler at the default height.
+  Use the **Height** slider to change track and thumbnail height independently
+  of the horizontal scale. Taller tracks or deeper block stacks can require
+  vertical scrolling. Pictures fit the available space in their native proportions.
 - The header of a track stays in place: it gives the presentation, its slides,
   hidden slides and quizzes, marks the active one with an accented bar, and stands
   for the document (select it, its menu, drop on it to append).
-- Each block is a segment of its colour over its slides. Its width represents
+- Each block has a coloured header above its slides, which sit on neutral dark surfaces. Its width represents
   the source slide count or the allocated duration on the selected axis. It
   shows the title, slide count and, where there is room, its description.
   Slides in no block are under a neutral band. A block without slides keeps a thin
