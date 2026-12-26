@@ -1,5 +1,7 @@
 """Presentation discovery, Quarto contexts, guarded writes and edit history."""
 
+import ctypes
+import fcntl
 import filecmp
 import functools
 import hashlib
@@ -9,6 +11,7 @@ import re
 import shutil
 import tempfile
 import time
+import uuid
 
 from qmd import EditError, front_matter_end
 
@@ -318,29 +321,57 @@ def sync_directory(path):
         os.close(folder)
 
 
+def exchange(directory, temporary, name):
+    """Atomically publish and capture the actual displaced file on Linux."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(directory, os.fsencode(temporary), directory, os.fsencode(name), 2):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), name)
+
+
 def write(path, text, expected=None):
-    """Replace a file atomically, refusing when it no longer holds the expected text."""
-    path = Path(path).resolve()
-    if expected is not None and read(path) != expected:
-        raise EditError("The file changed on disk; nothing was overwritten.")
-    mode = path.stat().st_mode & 0o7777 if path.exists() else 0o644
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    """Publish exclusively or exchange, keeping unexpected displaced bytes."""
+    path = Path(path).absolute()
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    temporary = f".qwb-write-{uuid.uuid4().hex}.tmp"
+    preserve = False
     try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        pinned = Path(f"/proc/self/fd/{directory}")
+        target = pinned / path.name
+        if expected is not None and (target.is_symlink() or read(target) != expected):
+            raise EditError("The file changed on disk; nothing was overwritten.")
+        mode = target.stat().st_mode & 0o777 if expected is not None else 0o644
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode,
+                             dir_fd=directory)
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(text.encode("utf-8"))
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(temporary, mode)
-        if expected is not None and read(path) != expected:
-            raise EditError("The file changed on disk; nothing was overwritten.")
-        os.replace(temporary, path)
+        if expected is None:
+            os.link(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+        else:
+            preserve = True
+            exchange(directory, temporary, path.name)
+            displaced = pinned / temporary
+            if displaced.is_symlink() or not displaced.is_file() or read(displaced) != expected:
+                os.fsync(directory)
+                raise RecoveryRequired(f"Concurrent replacement at {path}. "
+                                       f"Displaced revision preserved at {path.parent / temporary}.")
         try:
-            sync_directory(path.parent)
+            sync_directory(pinned)
         except (OSError, KeyboardInterrupt) as error:
             raise DurabilityError(f"{path} was replaced but durability is uncertain: {error}") from error
+        preserve = False
     finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+        try:
+            if not preserve:
+                try:
+                    os.unlink(temporary, dir_fd=directory)
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(directory)
 
 
 def recover(directory, path, text):
@@ -440,6 +471,8 @@ def commit(changes, create_files=None, remove_files=None):
             except (OSError, KeyboardInterrupt) as sync:
                 raise DurabilityError(f"{target} was set aside but durability is uncertain: {sync}") from sync
     except BaseException as error:
+        if isinstance(error, RecoveryRequired):
+            raise RecoveryRequired(f"{error} Before images: {snapshots}") from error
         try:
             for name in reversed(removed):
                 create(Path(name), remove_files[name])
