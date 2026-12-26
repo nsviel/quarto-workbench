@@ -1011,6 +1011,7 @@ Item {
         property real pixelsPerMinute
         property string revision
         property string path
+        property var generation
         property string slideId
         readonly property int candidate: root.canResize(root.pane.hoverIndex)
             ? root.pane.hoverIndex : root.selectedIndex
@@ -1056,9 +1057,10 @@ Item {
             path = row.doc;
             slideId = row.slide.id;
             revision = root.pane.backend.trees[path]?.rev ?? "";
+            generation = root.pane.backend.course?.generation;
         }
         onPositionChanged: mouse => {
-            if (!pressed || heldIndex < 0)
+            if (!pressed || heldIndex < 0 || generation !== root.pane.backend.course?.generation)
                 return;
             const delta = mapToItem(root, mouse.x, mouse.y).x - originX;
             if (!root.resizeDraft && Math.abs(delta) < 3)
@@ -1071,7 +1073,7 @@ Item {
             const draft = root.resizeDraft;
             root.resizeDraft = null;
             heldIndex = -1;
-            if (draft && draft.seconds !== initialSeconds)
+            if (draft && generation === root.pane.backend.course?.generation && draft.seconds !== initialSeconds)
                 root.app.operate("duration", {doc: path, ids: [slideId], target: slideId,
                     value: Logic.clock(draft.seconds), rev: revision});
         }

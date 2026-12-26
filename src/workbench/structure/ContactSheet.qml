@@ -186,15 +186,19 @@ Item {
             scrollBy(-(event.pixelDelta.y || event.angleDelta.y * 0.65));
     }
 
+    property int pendingAnchor: -1
+    function restoreColumnAnchor() {
+        if (!list)
+            return;
+        list.forceLayout();
+        const at = lineOf(pendingAnchor);
+        if (at >= 0)
+            list.positionViewAtIndex(at, ListView.Beginning);
+        app.prioritize();
+    }
     onColumnsChanged: {
-        const kept = anchor;
-        Qt.callLater(() => {
-            list.forceLayout();
-            const at = root.lineOf(kept);
-            if (at >= 0)
-                list.positionViewAtIndex(at, ListView.Beginning);
-            root.app.prioritize();
-        });
+        pendingAnchor = anchor;
+        Qt.callLater(restoreColumnAnchor);
     }
     onLinesChanged: list.fit()
 

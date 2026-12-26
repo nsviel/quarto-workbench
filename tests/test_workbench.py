@@ -1104,10 +1104,20 @@ class Execution(unittest.TestCase):
         self.ask()
         self.run_queued()
         self.renderer.want([(self.doc, [], self.path.read_text())], refresh=True)
-        self.renderer.serve()
+        self.renderer.serve(self.renderer.wanted)
         self.assertEqual(self.commands, [False, True, False, False])
         self.assertEqual([values["skippedCode"] for kind, values in self.events
                           if kind == "render" and values["state"] == "ok"], [True, False, True, True])
+
+    def test_renderer_reset_expires_queued_work_and_labels_old_results(self):
+        self.renderer.submit("preview", self.doc, "slide", 0, -1)
+        self.renderer.request(self.doc, "source")
+        self.renderer.reset()
+        self.assertIsNone(self.renderer.take("preview"))
+        self.assertIsNone(self.renderer.take("render"))
+        self.assertFalse(self.renderer.latest)
+        self.renderer.publish("preview", doc=self.doc)
+        self.assertNotEqual(self.events[-1][1]["generation"], self.renderer.project_generation)
 
     def test_a_waiting_execution_is_not_lost_to_a_render_of_the_same_text(self):
         self.ask()                  # the render the save just before asked for

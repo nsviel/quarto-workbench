@@ -4678,6 +4678,7 @@ def indicators_scenario(session):
     third.unlink()
     counted(["3 visible · 1 hidden", "3 slides"], "2 presentations · 7 slides", "6 visible · 1 hidden",
             "presentation removed")
+    assert not any("forceLayout" in line for line in session.warnings())
 
 
 def zoomed_overview(session):

@@ -92,6 +92,8 @@ class Renderer(threading.Thread):
         self.next_preview = None    # (path, name, step, fragment)
         self.wanted = []            # (path, hashes, source), the presentation shown first
         self.work = False           # there may be a wanted thumbnail to capture
+        self.project_generation = 0
+        self.active_generation = 0
         self.generation = 0         # raised to have the decks in view rendered again
         self.failed = {}            # document -> source that did not render
         self.broken = set()         # thumbnails that could not be captured
@@ -143,10 +145,16 @@ class Renderer(threading.Thread):
     def reset(self):
         with self.wake:
             self.wanted, self.current = [], None
-            self.next_render = self.next_execution = None
-            self.decks.clear()
-            self.failed.clear()
-            self.broken.clear()
+            self.project_generation += 1
+            self.next_render = self.next_execution = self.next_preview = None
+            self.work = False
+            with self.lock:
+                self.latest.clear()
+                self.presenting = None
+            self.wake.notify()
+
+    def publish(self, event, **fields):
+        emit(event, generation=self.active_generation, **fields)
 
     def request(self, path, source, execute=False):
         self.current = str(path)
@@ -190,7 +198,7 @@ class Renderer(threading.Thread):
 
     def presentation_failed(self, name):
         with self.lock:
-            if self.presenting != name:
+            if self.active_generation != self.project_generation or self.presenting != name:
                 return
             self.presenting = None
         emit("present", doc=name, state="failed",
@@ -200,17 +208,25 @@ class Renderer(threading.Thread):
         while True:
             with self.wake:
                 while not (self.stopping or self.next_render or self.next_execution or self.next_preview
-                           or self.work):
+                           or self.work or self.active_generation != self.project_generation):
                     self.wake.wait()
                 if self.stopping:
                     break
-            preview = self.take("preview")
-            job = preview or self.take("execution") or self.take("render")
+                if self.active_generation != self.project_generation:
+                    self.active_generation = self.project_generation
+                    self.decks.clear()
+                    self.failed.clear()
+                    self.broken.clear()
+                    self.deck = None
+                preview = self.take("preview")
+                job = preview or self.take("execution") or self.take("render")
+                wanted = self.wanted
+                self.work = False
             if job:
                 self.attempt(self.preview if preview else self.render, *job)
                 self.work = True
             else:
-                self.serve()
+                self.serve(wanted)
         self.restart_browser()
 
     def attempt(self, action, path, *arguments):
@@ -221,17 +237,14 @@ class Renderer(threading.Thread):
             self.restart_browser()
             message = str(error) if isinstance(error, render.RenderError) \
                 else f"{type(error).__name__}: {error}"
-            emit("render", doc=str(path), state="error", log=message)
+            self.publish("render", doc=str(path), state="error", log=message)
             self.presentation_failed(str(path))
             return False
         finally:
             self.rendering = None
 
-    def serve(self):
+    def serve(self, wanted):
         """One step towards the wanted thumbnails: render a deck, or capture one slide."""
-        with self.wake:
-            self.work = False
-            wanted = self.wanted
         for path, names, source in wanted:
             entry = self.decks.get(path)
             current = path == self.current
@@ -254,7 +267,7 @@ class Renderer(threading.Thread):
                     continue
                 self.work = True
                 if self.attempt(self.capture, Path(path), entry, missing):
-                    emit("thumbs", doc=path, thumbs={name: entry["planned"][name]})
+                    self.publish("thumbs", doc=path, thumbs={name: entry["planned"][name]})
                 else:
                     self.broken.update(target for _, target in missing)
                 return
@@ -269,7 +282,7 @@ class Renderer(threading.Thread):
             start = time.monotonic() if TRACE_THUMBS else None
             self.deck.capture(index, Path(target))
             if start is not None:
-                emit("thumbTrace", phase="capture", at=time.time_ns() // 1_000_000,
+                self.publish("thumbTrace", phase="capture", at=time.time_ns() // 1_000_000,
                      ms=round((time.monotonic() - start) * 1000, 1))
             self.captured += 1
 
@@ -292,10 +305,10 @@ class Renderer(threading.Thread):
         executable = render.executable_cells(text)
         with self.lock:
             self.rendering = str(path)
-        emit("render", doc=str(path), state="running")
+        self.publish("render", doc=str(path), state="running")
         page, log, executed = render.q2_render(path, CACHE / "render", source)
         if source is not None and not executed:
-            emit("notice", message=f"{path.name} changed since execution was asked: nothing was run.")
+            self.publish("notice", message=f"{path.name} changed since execution was asked: nothing was run.")
         warnings = [line for line in log.splitlines() if re.match(r"\s*(Warning|Error)\b", line)]
         deck = self.load(page)
         mapping, exact = render.align(document, deck.slides)
@@ -312,16 +325,17 @@ class Renderer(threading.Thread):
         entry.update(key=text, generation=self.generation, planned=planned)
         self.decks[str(path)] = entry
         self.failed.pop(str(path), None)
-        emit("render", doc=str(path), state="ok", log=log, warnings=len(warnings), exact=exact,
+        self.publish("render", doc=str(path), state="ok", log=log, warnings=len(warnings), exact=exact,
              slides=len(deck.slides), skippedCode=executable and not executed)
         with self.lock:
             self.rendering = None
             # A newer request is already queued: the presentation waits for that one.
-            if self.presenting == str(path) and self.latest.get(str(path), entry["key"]) == entry["key"]:
+            if (self.active_generation == self.project_generation and self.presenting == str(path)
+                    and self.latest.get(str(path), entry["key"]) == entry["key"]):
                 self.open_presentation(str(path), entry["page"])
         available = {name: files for name, files in planned.items() if all(map(os.path.isfile, files))}
         save_index(path, planned)
-        emit("thumbs", doc=str(path), thumbs=available,
+        self.publish("thumbs", doc=str(path), thumbs=available,
              positions={name: indexes[0] + 1 for name, indexes in entry["indexes"].items()},
              total=len(deck.slides))
 
@@ -343,7 +357,7 @@ class Renderer(threading.Thread):
         self.revision += 1
         target = directory / f"{os.getpid()}-{self.revision}.{render.image_format()[1]}"
         self.deck.capture(index, target, shown - 1)
-        emit("preview", doc=str(path), hash=name, step=step, fragment=shown, fragments=count,
+        self.publish("preview", doc=str(path), hash=name, step=step, fragment=shown, fragments=count,
              path=str(target))
 
 
@@ -779,10 +793,12 @@ class Workbench:
         return qmd.move(document, qmd.locate(document, held["items"]), target, where)
 
     def command_op(self, op, doc, ids=(), target="", where="after", value="", dstDoc="", rev="", dstRev="",
-                   choices=None):
+                   choices=None, generation=None):
+        if generation is not None and generation != self.course_generation:
+            raise qmd.EditError("The project changed; this structural request expired.")
         # Sent back with the conflicts: the window asks again with what was chosen.
         request = dict(op=op, doc=doc, ids=list(ids), target=target, where=where, value=value,
-                       dstDoc=dstDoc, rev=rev, dstRev=dstRev, choices=choices or {})
+                       dstDoc=dstDoc, rev=rev, dstRev=dstRev, choices=choices or {}, generation=generation)
         self.watch()
         document = self.document(doc)
         if rev and rev != document.revision:

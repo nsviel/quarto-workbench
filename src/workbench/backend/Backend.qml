@@ -76,12 +76,17 @@ Item {
     }
 
     function receive(event) {
+        if (event.type !== "course" && event.generation !== undefined
+                && event.generation !== course?.generation)
+            return;
         switch (event.type) {
         case "course":
             course = {path: event.path, name: event.name, generation: event.generation};
             canUndo = canRedo = false;
             courseTitle = event.title;
             trees = {};
+            before = {};
+            totals = {};
             thumbs = {};
             positions = {};
             renders = {};

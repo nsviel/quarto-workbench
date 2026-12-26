@@ -369,6 +369,9 @@ FloatingWindow {
             window.selection = [];
             window.primary = "";
             window.clipboard = null;
+            previewRequest.stop();
+            window.refreshPreviews = false;
+            window.pendingSelect = null;
             editor.clear();
             window.forget("render:");
             const visit = resume ? {doc: window.saved.doc, id: window.saved.primary, hash: window.saved.hash}
@@ -685,12 +688,14 @@ FloatingWindow {
         const node = backend.trees[path] ? Logic.find(backend.trees[path].tree, id) : null;
         if (node?.kind !== "block")
             return;
-        const held = Logic.mark(node);
+        const revision = backend.trees[path].rev;
+        const generation = backend.course?.generation;
         const before = node.description;
         prompt.write("Description of " + Logic.label(node), before, value => {
             const now = backend.trees[path] ? Logic.find(backend.trees[path].tree, id) : null;
             // Ids are positions: the block may no longer be the one that was being described.
-            if (now?.kind !== "block" || Logic.mark(now) !== held || now.description !== before)
+            if (now?.kind !== "block" || backend.trees[path]?.rev !== revision
+                    || backend.course?.generation !== generation || now.description !== before)
                 notify("Not described: the document changed meanwhile.", true);
             else if (value !== before)
                 operate("describe", {doc: path, ids: [id], target: id, value});
@@ -702,9 +707,10 @@ FloatingWindow {
         const node = data && Logic.find(data.tree, id);
         if (node?.kind !== "slide")
             return;
+        const generation = backend.course?.generation;
         prompt.ask("Planned duration · " + Logic.label(node) + " (e.g. 1:30, or empty)",
             node.duration == null ? "" : Logic.clock(node.duration), value => {
-                if (backend.trees[path]?.rev !== data.rev)
+                if (backend.course?.generation !== generation || backend.trees[path]?.rev !== data.rev)
                     notify("The document changed meanwhile: select again.", true);
                 else if (node.durationProblem || value !== (node.duration == null ? "" : Logic.clock(node.duration)))
                     operate("duration", {doc: path, ids: [id], target: id, value, rev: data.rev});
@@ -925,23 +931,25 @@ FloatingWindow {
         // Fixed now: the selection may move on before the file is written.
         const source = args.doc || doc;
         const ids = (args.ids || selection).filter(id => id !== "doc" && id !== "title");
-        const named = backend.trees[source] ? Logic.shape(backend.trees[source].tree) : "";
+        const rev = args.rev ?? backend.trees[source]?.rev;
+        const dstRev = args.dstDoc ? backend.trees[args.dstDoc]?.rev : "";
+        const generation = backend.course?.generation;
         // Unsaved typing goes first: structural edits work on the file.
         editor.whenSaved(() => {
             const data = backend.trees[source];
             if (!data || (!ids.length && !["new", "ungroup", "rename", "paste", "describe"].includes(op)))
                 return;
             // Saving may have renumbered the nodes: what was asked would then reach others.
-            if (Logic.shape(data.tree) !== named || (op === "duration" && args.rev !== data.rev)) {
+            if (backend.course?.generation !== generation || data.rev !== rev
+                    || (args.dstDoc && backend.trees[args.dstDoc]?.rev !== dstRev)) {
                 notify("The document changed meanwhile: select again.", true);
                 return;
             }
             const keys = Logic.foldKeys(backend.course, source, backend.trees);
             folded = Object.keys(keys).filter(id => expanded[keys[id]] === false)
                 .map(id => Logic.mark(Logic.find(data.tree, id)));
-            const other = args.dstDoc ? backend.trees[args.dstDoc] : null;
-            backend.send("op", Object.assign({op, doc: source, ids, rev: data.rev,
-                dstRev: other ? other.rev : ""}, args, {ids}));
+            backend.send("op", Object.assign({op, doc: source}, args,
+                {ids, rev, dstRev, generation}));
         });
     }
 
@@ -1037,7 +1045,16 @@ FloatingWindow {
     }
 
     function group() {
-        prompt.ask("Name of the block", "", name => operate("group", {value: name}));
+        const path = doc;
+        const ids = selection.slice();
+        const rev = backend.trees[path]?.rev;
+        const generation = backend.course?.generation;
+        prompt.ask("Name of the block", "", name => {
+            if (generation !== backend.course?.generation || rev !== backend.trees[path]?.rev)
+                notify("The document changed meanwhile: select again.", true);
+            else
+                operate("group", {doc: path, ids, rev, value: name});
+        });
     }
 
     // True when every selected slide is commented out: the menu then offers to restore them.
@@ -1072,7 +1089,7 @@ FloatingWindow {
             return {doc: path, id, editable: false, value: "",
                 text: id === "title" ? "Title slide" : ""};
         const block = node.kind === "block";
-        return {doc: path, id, editable: true, value: block ? node.title : node.name || node.title,
+        return {doc: path, id, rev: data.rev, generation: backend.course?.generation, editable: true, value: block ? node.title : node.name || node.title,
             text: Logic.label(node), untitled: !node.title && !node.name};
     }
 
@@ -1082,7 +1099,7 @@ FloatingWindow {
     function renameNode(subject, value) {
         const now = nameSubject(subject.doc, subject.id);
         // Ids are positions: the node may no longer be the one that was being named.
-        if (!now.editable || now.value !== subject.value) {
+        if (!now.editable || now.rev !== subject.rev || now.generation !== subject.generation) {
             notify("Not renamed: the document changed meanwhile.", true);
             return;
         }
