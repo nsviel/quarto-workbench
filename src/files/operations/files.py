@@ -197,7 +197,8 @@ def move_across(source, directory, names, progress):
     progress.manifest = {}
     try:
         publish_copy(source, directory, names, progress)
-        safety.remove_source(source, progress.manifest, JOB.removal if JOB else lambda *_: None)
+        # No atomic operation can verify a destination and retire a source across devices.
+        raise safety.Uncertain("cross-filesystem copy complete; original retained for verification")
     finally:
         progress.manifest = None
 

@@ -483,9 +483,8 @@ def commit(changes, create_files=None, remove_files=None):
                     write(name, before, expected=after)
                 elif actual != before:
                     raise EditError(f"Unexpected revision at {name}")
-            for name in made:
-                os.unlink(name)
-                remove_empty(made[name])
+            if made:
+                raise EditError("Published resources retained because ownership is uncertain.")
         except BaseException as rollback:
             paths = [*written, *made, *remove_files.values(), *snapshots]
             raise RecoveryRequired(
@@ -597,22 +596,8 @@ class History:
                 else:
                     raise EditError(f"{name} was removed since: not redone.")
         elif entry["files"]:
-            named = set()
-            if used:
-                declared = entry["declared"]
-                configuration = {declared["path"]: withdraw_resources(read(declared["path"]),
-                                                                      declared["entries"])} if declared else {}
-                named = used({path: after for path, (_, after) in changes.items()},
-                             [item["path"] for item in entry["files"]], configuration)
-            for item in entry["files"]:
-                path = Path(item["path"])
-                if not path.is_file():
-                    continue
-                # Changed since, or wanted by another text: it is no longer only this step's.
-                if str(path.resolve()) in named or digest(path) != item["digest"]:
-                    kept.append(item["path"])
-                else:
-                    remove[item["path"]] = self.aside()
+            # Reference scans cannot establish exclusive ownership of copied files.
+            kept = [item["path"] for item in entry["files"]]
         configuration = entry["declared"]
         if configuration:
             pair = self.redeclared(configuration, redo, kept)
