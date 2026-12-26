@@ -339,6 +339,35 @@ ShellRoot {
             const line = named(named(window.contentItem, "overview"), "timeline");
             mouse.mouseWheel(line, line.headerWidth + x, line.rulerHeight + 30, 0, delta, Qt.NoButton, modifiers);
         }
+        function timelineWheelAt(region: string, modifiers: int): string {
+            const line = named(window.contentItem, "timeline");
+            const track = named(line, "track");
+            const item = region === "slide" ? named(track, "timelineCell")
+                : region === "block" ? named(track, "timelineBlock")
+                : region === "scrollbar" ? named(line, "timelineHorizontalBar")
+                : region === "ruler" ? named(line, "ruler")
+                : track;
+            const x = region === "empty" ? line.width - 30 : item.width / 2;
+            const y = item.height / 2;
+            const point = item.mapToItem(line, x, y);
+            const row = line.pane.rows[line.indexAt(point.x, point.y)];
+            mouse.mouseMove(line, point.x, point.y);
+            const anchor = named(line, "timelineHintAnchor");
+            const tip = Array.from(anchor.data).find(child => child.opened !== undefined);
+            if (region === "slide" || region === "block")
+                mouse.tryVerify(() => tip.opened, 2000);
+            const popup = tip.contentItem.parent;
+            const spot = popup.mapFromItem(line, point.x, point.y);
+            const hint = tip.opened;
+            const overTooltip = hint && popup.contains(spot);
+            const before = line.unit;
+            const scroll = line.scrollX;
+            mouse.mouseWheel(line, point.x, point.y, 0, modifiers === Qt.ShiftModifier ? -120 : 120,
+                Qt.NoButton, modifiers);
+            return JSON.stringify({row: row?.title ?? "", hint, overTooltip,
+                barShown: region === "scrollbar" && item.visible && item.size < 1,
+                before, after: line.unit, scroll, afterScroll: line.scrollX});
+        }
         function previewState(): string {
             const preview = pane("PreviewPane");
             return JSON.stringify({visible: preview.visible, open: preview.open, height: preview.height,

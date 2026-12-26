@@ -1011,7 +1011,12 @@ Item {
             root.app.describeBlock(row.doc, row.id);
             return true;
         }
-        onWheel: wheel => root.wheel(wheel)
+        onWheel: wheel => {
+            if (wheel.modifiers & Qt.ControlModifier)
+                wheel.accepted = false;
+            else
+                root.wheel(wheel);
+        }
     }
 
     MouseArea {
@@ -1052,6 +1057,7 @@ Item {
             color: Shared.Config.accent
         }
         Shared.StatusTooltip {
+            enabled: false
             visible: durationHandle.pressed && !!root.resizeDraft
             text: root.resizeDraft ? Logic.clock(root.resizeDraft.seconds) : ""
         }
@@ -1099,12 +1105,15 @@ Item {
     // What the pointer is on, told in full.
     Item {
         id: hotspot
+        objectName: "timelineHintAnchor"
         readonly property var row: pointer.containsMouse ? root.pane.rows[root.pane.hoverIndex] ?? null : null
         x: pointer.mouseX
         y: pointer.mouseY + root.rulerHeight + 8
         width: 1
         height: 1
         Shared.StatusTooltip {
+            // The popup can overlap the pointer and consume wheel events.
+            enabled: false
             visible: !!hotspot.row && !root.pane.dragging && text !== ""
             text: {
                 const row = hotspot.row;
@@ -1127,6 +1136,7 @@ Item {
 
     ScrollBar {
         id: along
+        objectName: "timelineHorizontalBar"
         orientation: Qt.Horizontal
         x: root.headerWidth
         y: parent.height - height
@@ -1151,6 +1161,18 @@ Item {
         Binding on position {
             when: !downward.pressed
             value: root.scrollY / Math.max(1, root.contentHeight)
+        }
+    }
+
+    // Own Ctrl+wheel across the ruler, tracks, handles and scrollbars.
+    MouseArea {
+        anchors.fill: parent
+        z: 3
+        acceptedButtons: Qt.NoButton
+        onWheel: wheel => {
+            wheel.accepted = !!(wheel.modifiers & Qt.ControlModifier);
+            if (wheel.accepted)
+                root.wheel(wheel);
         }
     }
 }

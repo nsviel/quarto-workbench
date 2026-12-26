@@ -31,6 +31,9 @@ def patch(code):
             '    id: root\n    Component.onCompleted: Zoom.Probe.watchRegion("timeline", root)\n', 1)
         s = s.replace("        id: pointer\n",
             '        id: pointer\n        Component.onCompleted: Zoom.Probe.watchRegion("timeline_body", pointer)\n')
+        s = s.replace("        id: along\n",
+            '        id: along\n'
+            '        Component.onCompleted: Zoom.Probe.watchRegion("timeline_scrollbar", along)\n')
         s = s.replace("        id: durationHandle\n",
             '        id: durationHandle\n'
             '        Component.onCompleted: Zoom.Probe.watchRegion("duration_handle", durationHandle)\n')

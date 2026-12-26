@@ -4030,6 +4030,35 @@ def measure_modes(session, label):
     print(f"{label}: mode switch ms (rebuild/laid out): {', '.join(times)}", flush=True)
 
 
+def timeline_wheel_scenario(session):
+    """Ctrl+wheel reaches Timeline over content, a visible hover tooltip and the scrollbar."""
+    session.second.write_text(session.second.read_text() +
+                              "".join(f"\n## Extra {n}\n" for n in range(24)))
+    session.wait(lambda s: True, "window")
+    opened(session)
+    session.call("set", "toolsOpen", "false")
+    session.call("set", "overview", "true")
+    session.call("set", "timelineZoom", "100")
+    session.until(lambda: json.loads(session.call("timelineState")), "Timeline")
+    for region, title in (("slide", "Welcome"), ("block", "Intro"), ("empty", ""),
+                          ("scrollbar", ""), ("ruler", "")):
+        session.call("set", "timelineZoom", "100")
+        session.call("scrollBoard", 0, 0)
+        state = json.loads(session.call("timelineWheelAt", region, CTRL))
+        if region in ("slide", "block"):
+            assert state["row"] == title and state["hint"] and state["overTooltip"], (region, state)
+        elif region == "empty":
+            assert state["row"] == title, (region, state)
+        elif region == "scrollbar":
+            assert state["barShown"], state
+        assert abs(state["after"] - state["before"] * 1.2) < 0.001, (region, state)
+
+    ordinary = json.loads(session.call("timelineWheelAt", "slide", 0))
+    assert ordinary["before"] == ordinary["after"], ordinary
+    sideways = json.loads(session.call("timelineWheelAt", "slide", 0x02000000))
+    assert sideways["before"] == sideways["after"] and sideways["afterScroll"] > sideways["scroll"], sideways
+
+
 def modes_scenario(session):
     """Timeline and Contact Sheet: alignment and scale, the shared selection and preview, zoom, block
     descriptions, operations across tracks, the displayed presentations and persistence."""
@@ -4933,8 +4962,8 @@ SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function 
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, sheet_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
     interrupted_presentations_scenario, execution_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
-    structure_scenario, modes_scenario, indicators_scenario, time_scenario, scale_scenario)}
-NEED_PLUGINS = ("syntax", "colors", "folding", "signin")
+    structure_scenario, timeline_wheel_scenario, modes_scenario, indicators_scenario, time_scenario, scale_scenario)}
+NEED_PLUGINS = ("syntax", "colors", "folding", "signin", "timeline_wheel")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.
 PROFILES = {"smoke": ["smoke"], "full": [name for name in SCENARIOS if name != "smoke"]}
 # Started first when several run at once: the slowest, so that none is left running alone at the end.
