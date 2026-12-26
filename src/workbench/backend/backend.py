@@ -705,7 +705,9 @@ class Workbench:
             text += "\n"
         found = self.replaced(document, start, base, text)
         # No line to find the place by: only the file the lines were taken from can receive them.
-        if not base and self.seen.get(doc) != document.revision:
+        if (doc in self.seen and self.seen[doc] != document.revision) or (
+            not base and self.seen.get(doc) != document.revision
+        ):
             found = None
         if found is None:
             text = text if keep is None else keep
@@ -733,12 +735,7 @@ class Workbench:
         count = len(wanted)
         start = int(start)
         if lines[start:start + count] != wanted:
-            # Lines moved by a change elsewhere in the file: follow them when unambiguous.
-            matches = [index for index in range(len(lines) - count + 1)
-                       if wanted and lines[index:index + count] == wanted]
-            if len(matches) != 1:
-                return None
-            start = matches[0]
+            return None
         updated = document.source(0, start) + new + document.source(start + count, len(document.lines))
         if not document.text.endswith(("\n", "\r")) and start + count >= len(document.lines):
             updated = updated.removesuffix(newline)
@@ -967,7 +964,7 @@ class Workbench:
         target = Path(directory) if directory else base / "content" / "image"
         if not target.resolve().is_relative_to(project.project_root(Path(doc)).resolve()):
             raise qmd.EditError("Resources can only be imported inside the course project.")
-        imported = project.import_files(files, target)
+        imported = project.import_files(files, target, project.project_root(Path(doc)))
         self.command_resources(doc, self.wide)
         if token:
             emit("markup", doc=doc, token=token,

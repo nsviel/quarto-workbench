@@ -719,18 +719,52 @@ def free_path(target, source, planned=()):
     return candidate
 
 
-def import_files(files, directory):
-    directory.mkdir(parents=True, exist_ok=True)
+def import_files(files, directory, root=None):
+    """Stage imports in a pinned directory and publish with no replacement."""
+    directory = Path(directory).absolute()
+    root = Path(root).resolve() if root else directory.parent.resolve()
+    try:
+        parts = directory.relative_to(root).parts
+    except ValueError as error:
+        raise EditError("Import destination is outside the course.") from error
+    if ".." in parts:
+        raise EditError("Import destination is outside the course.")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(root, flags)
     result = []
-    for name in files:
-        source = Path(name)
-        if not source.is_file():
-            raise EditError(f"{source.name} is not a file.")
-        target = free_path(directory / source.name, source)
-        if not target.exists():
-            shutil.copy2(source, target)
-        result.append(str(target))
-    return result
+    try:
+        for part in parts:
+            try:
+                os.mkdir(part, dir_fd=descriptor)
+                os.fsync(descriptor)
+            except FileExistsError:
+                pass
+            child = os.open(part, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        pinned = Path(f"/proc/self/fd/{descriptor}")
+        for name in files:
+            source = Path(name)
+            if not source.is_file():
+                raise EditError(f"{source.name} is not a file.")
+            target = free_path(pinned / source.name, source)
+            if target.is_symlink():
+                raise EditError(f"{target.name} is a symbolic link.")
+            if not target.exists():
+                temporary = f".qwb-import-{uuid.uuid4().hex}.tmp"
+                with source.open("rb") as reader, (pinned / temporary).open("xb") as writer:
+                    try:
+                        shutil.copyfileobj(reader, writer)
+                        writer.flush()
+                        os.fsync(writer.fileno())
+                        os.link(temporary, target.name, src_dir_fd=descriptor, dst_dir_fd=descriptor)
+                        os.fsync(descriptor)
+                    finally:
+                        (pinned / temporary).unlink()
+            result.append(str(directory / target.name))
+        return result
+    finally:
+        os.close(descriptor)
 
 
 def declare_resources(text, entries):
