@@ -352,6 +352,12 @@ def recover(directory, path, text):
         stream.write(text)
         stream.flush()
         os.fsync(stream.fileno())
+    for folder in (directory, directory.parent):
+        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
     return Path(target)
 
 
@@ -412,17 +418,18 @@ def commit(changes, create_files=None, remove_files=None):
         if read(path) != before:
             raise EditError("The file changed on disk; nothing was overwritten.")
     made, written, removed = {}, [], []
+    snapshots = []
+    if len(changes) > 1:
+        for path, (before, _) in changes.items():
+            path = Path(path)
+            snapshots.append(recover(path.parent / ".qwb-recovery", path, before))
     try:
         for target, source in create_files.items():
             made[target] = create(Path(target), source)
         for path, (before, after) in sorted(changes.items(),
                                             key=lambda item: len(item[1][0]) - len(item[1][1])):
-            try:
-                write(path, after, expected=before)
-            except DurabilityError:
-                written.append(path)
-                raise
             written.append(path)
+            write(path, after, expected=before)
         for target, aside in remove_files.items():
             Path(aside).unlink()
             create(Path(aside), target)
@@ -437,18 +444,25 @@ def commit(changes, create_files=None, remove_files=None):
             for name in reversed(removed):
                 create(Path(name), remove_files[name])
             for name in reversed(written):
-                write(name, changes[name][0], expected=changes[name][1])
+                before, after = changes[name]
+                actual = read(name)
+                if actual == after:
+                    write(name, before, expected=after)
+                elif actual != before:
+                    raise EditError(f"Unexpected revision at {name}")
             for name in made:
                 os.unlink(name)
                 remove_empty(made[name])
-        except (OSError, UnicodeError, EditError) as rollback:
-            paths = [*written, *made, *remove_files.values()]
+        except BaseException as rollback:
+            paths = [*written, *made, *remove_files.values(), *snapshots]
             raise RecoveryRequired(
                 f"{error} Rollback stopped: {rollback}. Check recovery paths: {', '.join(map(str, paths))}."
             ) from error
         if isinstance(error, DurabilityError):
             raise EditError(f"{error} The original state was restored and synced.") from error
         raise
+    for snapshot in snapshots:
+        snapshot.unlink(missing_ok=True)
     return made
 
 
