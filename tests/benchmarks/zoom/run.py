@@ -11,7 +11,7 @@ import tempfile
 import json
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[1]
+REPO = HERE.parents[2]
 spec = importlib.util.spec_from_file_location("workbench_test", REPO / "tests/integration/workbench/run.py")
 test = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(test)

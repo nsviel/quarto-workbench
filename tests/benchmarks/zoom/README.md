@@ -6,9 +6,9 @@ the output directory. The harness instruments a copy of the application
 sources, uses disposable courses and takes no screenshots.
 
 ```sh
-python -B benchmarks/zoom/run.py /tmp/qwb-zoom-run \
+python -B tests/benchmarks/zoom/run.py /tmp/qwb-zoom-run \
   --project "$temporary_big_data_copy" --plugins "$workbench_qml_imports" --jobs 1
-python -B benchmarks/zoom/analyze.py /tmp/qwb-zoom-run --out /tmp/qwb-zoom-report
+python -B tests/benchmarks/zoom/analyze.py /tmp/qwb-zoom-run --out /tmp/qwb-zoom-report
 ```
 
 The import path consists of the existing plugin build's `terminal-resources`
@@ -34,7 +34,7 @@ wheel event at the first scheduled tick after the view is available.
 Close Workbench. Set `temporary_course` to a disposable course copy and run:
 
 ```sh
-python -B benchmarks/zoom/desktop.py "$temporary_course" --output /tmp/qwb-desktop-zoom
+python -B tests/benchmarks/zoom/desktop.py "$temporary_course" --output /tmp/qwb-desktop-zoom
 ```
 
 Open Overview and zoom immediately. Try a sustained direction, rapid
