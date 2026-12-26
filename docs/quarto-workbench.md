@@ -1482,9 +1482,10 @@ outside this trace.
 #### O.12a extended-session check
 
 Eight 17-second passes on the same Big Data copy repeated horizontal jumps,
-Ctrl+wheel bursts and Slides/Time switches. The browser stayed in the same
-backend throughout. The three-second intervals allowed thumbnail work to
-continue. End-of-pass Chromium PSS was 502, 820, 1,027, 478, 522, 508, 343 and
+Ctrl+wheel bursts and Slides/Time switches in one Workbench session. The
+three-second intervals allowed thumbnail work to continue. Samples group
+the Chromium process family by role and do not track individual process
+identities. End-of-pass Chromium PSS was 502, 820, 1,027, 478, 522, 508, 343 and
 361 MiB. Window PSS stayed at 163–172 MiB, and backend PSS at 23–24 MiB.
 Chromium settled at 13 processes after the first pass. The last two samples
 were below the initial sample. A fixed plateau was not established.
