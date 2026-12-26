@@ -20,3 +20,15 @@ Cooperating writers can coordinate. External programs can ignore locks, mutate o
 - Explorer reports a cross-filesystem move as a completed copy with the original retained. Independent writers can replace either side between filesystem calls. Verify the copy before removing the source. Same-filesystem moves still use guarded rename.
 
 These guarantees assume ordinary local Linux filesystem semantics. Build and qualification cover the targeted backend paths. Privileged writers, arbitrary changes through open file descriptors, directory relocation by external processes, forced desktop shutdown with unsent editor text, and physical storage failures remain outside the established guarantees.
+
+## Desktop qualification
+
+The offscreen desktop recovery scenario uses the native plugins, a disposable synthetic course and the existing integration harness. It takes no screenshots.
+
+    python -B tests/integration/workbench/recovery.py '<terminal-resources>:<qml>'
+
+Immediate window closure flushes an edit when the backend responds. If the editor still has unsaved changes at the close timeout, the window reopens so the user can resolve them. A conflict or missing-document buffer can close after its current contents have been acknowledged in a recovery file.
+
+Killing the window and backend before an autosave reaches disk can lose the pending buffer. The qualification reproduced this limit while preserving the previous file byte for byte. Closing during a structural operation can interrupt it. In the tested transfer, the destination had been published and the source remained intact. Reopening reported the locations of retained recovery data. Review current files alongside those copies before retrying.
+
+In the restricted test environment, both Quickshell's IPC server and a plain Python Unix socket bind failed. With Unix socket access enabled, the existing IPC regression and all four desktop recovery scenarios passed.

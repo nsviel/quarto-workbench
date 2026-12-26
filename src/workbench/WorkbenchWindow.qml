@@ -171,13 +171,32 @@ FloatingWindow {
         closing = true;
         if (restored)
             stateFile.setText(JSON.stringify(persisted));
-        editor.whenSaved(() => Qt.quit(), "quit");
+        if (editor.recoveredForClose) {
+            Qt.quit();
+            return;
+        }
         quitFallback.start();
+        if (editor.gone)
+            editor.flush();
+        editor.whenSaved(() => {
+            if (closing) {
+                quitFallback.stop();
+                Qt.quit();
+            }
+        }, "quit");
     }
     Timer {
         id: quitFallback
         interval: 1500
-        onTriggered: Qt.quit()
+        onTriggered: {
+            if (editor.recoveredForClose || (!editor.dirty && !editor.inFlight)) {
+                Qt.quit();
+                return;
+            }
+            closing = false;
+            window.visible = true;
+            window.notify("Closing paused while the editor has unsaved changes.");
+        }
     }
 
     // --- Working folder --------------------------------------------------------------------------
@@ -1304,6 +1323,10 @@ FloatingWindow {
                 setSelection(doc, [node?.id ?? "doc"], node?.id ?? "doc", false);
                 showSelection();
             }
+        } else if (event.type === "recovery") {
+            report("Recovery copies found at " + event.path
+                + ". Compare them with the current files before retrying an interrupted operation.",
+                "warning", "recovery:" + event.path);
         } else if (event.type === "external") {
             if (event.doc === doc) {
                 if (!editor.dirty && !editor.inFlight)

@@ -573,7 +573,8 @@ class Workbench:
         directory = Path(course).resolve()
         if not directory.is_dir():
             raise qmd.EditError("This folder no longer exists.")
-        documents = project.documents(directory, DOCUMENT_LIMIT)
+        folders = []
+        documents = project.documents(directory, DOCUMENT_LIMIT, folders)
         if len(documents) > DOCUMENT_LIMIT:
             raise qmd.EditError("Too many .qmd files in this folder. Choose a course folder.")
         self.history.close()
@@ -591,6 +592,18 @@ class Workbench:
         emit("course", generation=self.course_generation, path=str(directory), name=directory.name, title=self.title, documents=self.listed)
         for path in documents:
             self.load(path)
+        # Transactions leave before images or a staged/displaced revision on disk.
+        # Their presence warrants inspection and does not establish commit status.
+        for folder in map(Path, folders):
+            snapshots = folder / ".qwb-recovery"
+            paths = sorted(folder.glob(".qwb-write-*.tmp"))
+            try:
+                if snapshots.is_dir() and any(snapshots.iterdir()):
+                    paths.insert(0, snapshots)
+            except OSError:
+                paths.insert(0, snapshots)
+            for path in paths:
+                emit("recovery", path=str(path))
 
     def command_render(self, doc, execute=False, rev=""):
         """`execute` runs the code cells this once, of the revision `rev` the window showed."""
@@ -757,7 +770,7 @@ class Workbench:
 
     def command_orphan(self, doc, start, base, text, token=0):
         copy = project.recover(STATE / "recovery", Path(doc), self.whole(doc, start, base, text))
-        emit("orphaned", doc=doc, token=token, recovery=str(copy))
+        emit("orphaned", doc=doc, token=token, recovery=str(copy), text=text)
 
     def command_restore(self, doc, start, base, text, token=0):
         path = Path(doc)

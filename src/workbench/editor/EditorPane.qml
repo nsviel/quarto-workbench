@@ -66,6 +66,8 @@ Item {
     // What the header button folds or opens together.
     readonly property var foldables: structureMargin.boxes.filter(box => box.foldable)
     readonly property bool allFolded: foldables.length > 0 && foldables.every(box => box.folded)
+    readonly property bool recoveredForClose:
+        (!!gone?.recovery && gone.text === current()) || (!!conflict?.recovery && conflict.text === current())
     readonly property bool dirty: !loading && doc !== "" && current() !== base
     readonly property var lineStarts: computeLineStarts(field.text)
     property var visibleLines: []
@@ -633,7 +635,7 @@ Item {
             else if (dirty)
                 saveTimer.restart();
         } else if (event.type === "orphaned" && event.token === token && gone) {
-            gone = {recovery: event.recovery};
+            gone = {recovery: event.recovery, text: event.text};
         } else if (event.type === "restored" && event.token === token && gone) {
             gone = null;
             saveFailed = false;

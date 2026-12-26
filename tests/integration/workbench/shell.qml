@@ -735,6 +735,17 @@ ShellRoot {
         }
 
         // The window closed as by the user: what it remembers is written on the way out.
+        function transferForRecovery(): void {
+            const backend = pane("StructurePane").backend;
+            const source = window.doc;
+            const destination = source.replace("/CM1/", "/CM2/");
+            const target = backend.trees[destination].tree.children.find(node => node.title === "Delta");
+            window.operate("move", {doc: source, dstDoc: destination, target: target.id, where: "after"});
+        }
+        function typeAndClose(text: string): void {
+            pane("EditorPane").insert(text);
+            window.visible = false;
+        }
         function close(): void { window.visible = false; }
 
         function openFolder(path: string): void {
