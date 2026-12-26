@@ -212,7 +212,8 @@ class Renderer(threading.Thread):
                     self.wake.wait()
                 if self.stopping:
                     break
-                if self.active_generation != self.project_generation:
+                switched = self.active_generation != self.project_generation
+                if switched:
                     self.active_generation = self.project_generation
                     self.decks.clear()
                     self.failed.clear()
@@ -222,6 +223,11 @@ class Renderer(threading.Thread):
                 job = preview or self.take("execution") or self.take("render")
                 wanted = self.wanted
                 self.work = False
+            if switched and self.browser:
+                try:
+                    self.browser.call("Page.navigate", url="about:blank")
+                except render.RenderError:
+                    self.restart_browser()
             if job:
                 self.attempt(self.preview if preview else self.render, *job)
                 self.work = True

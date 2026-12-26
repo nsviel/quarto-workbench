@@ -331,6 +331,8 @@ class Browser:
             except (RenderError, subprocess.TimeoutExpired):
                 self.process.kill()
                 self.process.wait()
+        self.process.stdin.close()
+        self.process.stdout.close()
         self.log.close()
 
 
