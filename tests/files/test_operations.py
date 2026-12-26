@@ -201,6 +201,39 @@ class Moves(TwoDisks):
         self.assertTrue((source / "a").exists())
 
 
+@unittest.skipUnless(subprocess.run(["unshare", "-Urm", "true"], capture_output=True).returncode == 0,
+                     "user namespaces are needed for a full disk")
+class FullDisk(TwoDisks):
+    def full(self, request, fill=False):
+        """files.py with a 2 MiB tmpfs mounted on `small`; returns its answer and what stays."""
+        small = self.folder("small")
+        script = ('mount -t tmpfs -o size=2m none "$1" || exit 9; '
+                  + ('head -c 4M /dev/zero > "$1/fill" 2>/dev/null; ' if fill else "")
+                  + 'python3 -B "$2" run; echo; ls -A "$1"')
+        done = subprocess.run(["unshare", "-Urm", "sh", "-c", script, "sh", small, HELPER],
+                              input=json.dumps(request) + "\n", capture_output=True, text=True, timeout=60)
+        lines = [line for line in done.stdout.splitlines() if line]
+        at = max(n for n, line in enumerate(lines) if line.startswith('{"result"'))
+        return json.loads(lines[at])["result"], lines[at + 1:]
+
+    def test_a_full_destination_keeps_the_source_and_leaves_nothing(self):
+        for op in ("copy", "move"):
+            source = self.make(f"{op}/big", "x" * (4 << 20))
+            answer, left = self.full({"op": op, "sources": [str(source)], "target": str(self.root / "small")})
+            self.assertIn("No space left", answer["errors"][0])
+            self.assertEqual((answer["done"], left), (0, []))
+            self.assertEqual(source.stat().st_size, 4 << 20)
+
+    def test_a_full_state_directory_still_allows_a_verified_copy(self):
+        source = self.make("source/f", "data")
+        answer, _ = self.full({"op": "move", "sources": [str(source)], "target": str(self.other),
+                               "job": "full-state", "journal": [str(self.root / "small/state"), self.journals[1]]},
+                              fill=True)
+        self.assertIn("original retained", answer["errors"][0])
+        self.assertEqual(source.read_text(), "data")
+        self.assertEqual((self.other / "f").read_text(), "data")
+
+
 class Detached(TwoDisks):
     def start(self, request, patch=""):
         request = dict({"job": "job-1", "journal": self.journals, "label": "Moving…"}, **request)
