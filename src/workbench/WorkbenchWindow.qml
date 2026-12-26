@@ -895,6 +895,8 @@ FloatingWindow {
         id: previewRequest
         interval: 80
         onTriggered: {
+            const trace = Quickshell.env("QWB_THUMB_TRACE") === "1";
+            const started = trace ? Date.now() : 0;
             const wanted = window.structure.previewed();
             // The slide shown and its neighbours come first, whatever the structure shows.
             const shown = [window.primary, window.neighbourSlide(1), window.neighbourSlide(-1)]
@@ -905,6 +907,8 @@ FloatingWindow {
             backend.send("previews", {refresh: window.refreshPreviews, wanted: paths.map(path =>
                 ({doc: path, hashes: wanted[path]}))});
             window.refreshPreviews = false;
+            if (trace)
+                console.info("qwb-thumb preview-priority", Date.now(), Date.now() - started, paths.length);
         }
     }
 

@@ -1451,22 +1451,33 @@ temporary course copy. Keep the same cache directory for a disk-warm restart
 and repeat without closing the window for a memory-warm trial.
 
 ```sh
-thumb_cache=$(mktemp -d)
-thumb_state=$(mktemp -d)
-XDG_CACHE_HOME="$thumb_cache" XDG_STATE_HOME="$thumb_state" QWB_THUMB_TRACE=1 \
-  NO_COLOR=1 QT_LOGGING_RULES='qt.scenegraph.general=true;qt.scenegraph.time.texture=true;qt.scenegraph.time.renderloop=true' \
-  ./bin/quarto-workbench "$temporary_course" 2>&1 | tee /tmp/qwb-thumbnail-trace.log
+trace_dir=$(mktemp -d)
+trace_overview() {
+  XDG_CACHE_HOME="$trace_dir/cache" XDG_STATE_HOME="$trace_dir/state" QWB_THUMB_TRACE=1 \
+    NO_COLOR=1 QT_MESSAGE_PATTERN='%{time yyyy-MM-dd hh:mm:ss.zzz} %{threadid} %{category}: %{message}' \
+    QT_LOGGING_RULES='qt.scenegraph.general=true;qt.scenegraph.time.texture=true;qt.scenegraph.time.renderloop=true;qt.scenegraph.time.renderer=true' \
+    ./bin/quarto-workbench "${temporary_course:?set a temporary course copy}" 2>&1 | tee "$trace_dir/$1.log"
+}
+trace_overview cold
 ```
 
-Record several Ctrl+wheel cycles and pause between groups so the pictures can
-fill. `qwb-thumb` records Unix milliseconds, zoom and settle boundaries,
-pending admissions, Qt image status and time since admission, requested
-source slides and known disk files touched by the worker, Chromium capture
-duration, GUI heartbeat gaps and GUI delivery of frame intervals above
-33 ms. The Qt categories supply the renderer type, its synchronization and
-render timings, and texture upload timings where supported. The application
-trace is opt-in. The Qt categories are verbose; the same command with only
-`qt.scenegraph.general=true;qt.scenegraph.time.texture=true` reduces log volume.
+Open Timeline and immediately zoom through the picture threshold in both
+directions. Pause three seconds, repeat in the same window and note the
+approximate time and axis of any stall. Close the window and run
+`trace_overview disk` from the same shell for the disk-warm repeat.
+Share the logs. The application-only trace uses `QWB_THUMB_TRACE=1`
+with the Qt logging rules omitted if logging volume changes the symptom.
+
+The GUI heartbeat is primed while Timeline is visible. Wheel entry,
+geometry after the zoom, and the next GUI-delivered swap are recorded
+along with thumbnail admissions, capture completions and preview priority
+and completion. Geometry timings include synchronous work in the handler.
+Qt categories report scene graph synchronization, rendering and texture
+uploads where the renderer exposes them. The thread ID helps correlate Qt
+events with the GUI logs. A QML profiler capture is needed to attribute
+deferred work to individual bindings. Swap delivery measures Qt events.
+Physical presentation and time spent before the input reached Qt are
+outside this trace.
 
 ### What a change needs
 

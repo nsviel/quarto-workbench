@@ -405,28 +405,33 @@ Item {
         id: traceBeat
         interval: 16
         repeat: true
-        property double until: 0
+        running: root.traceThumbnails && root.visible
         property double previous: 0
         property double frame: 0
+        property double wheel: 0
+        onRunningChanged: {
+            previous = running ? Date.now() : 0;
+            frame = wheel = 0;
+        }
         onTriggered: {
             const now = Date.now();
             if (previous && now - previous > 33)
                 console.info("qwb-thumb gui-gap", now, now - previous);
             previous = now;
-            if (now >= until) {
-                stop();
-                previous = frame = 0;
-            }
         }
     }
 
     Connections {
-        target: root.traceThumbnails && traceBeat.running ? root.Window.window : null
+        target: traceBeat.running ? root.Window.window : null
         function onFrameSwapped() {
             const now = Date.now();
             const gap = now - traceBeat.frame;
-            if (zoomSettle.running && traceBeat.frame && gap > 33)
+            if (traceBeat.wheel) {
+                console.info("qwb-thumb wheel-frame", now, now - traceBeat.wheel, gap);
+                traceBeat.wheel = 0;
+            } else if (zoomSettle.running && traceBeat.frame && gap > 33) {
                 console.info("qwb-thumb frame-gap", now, gap);
+            }
             traceBeat.frame = now;
         }
     }
@@ -532,10 +537,17 @@ Item {
     function wheel(event) {
         const delta = event.angleDelta.y || event.angleDelta.x;
         if (event.modifiers & Qt.ControlModifier) {
+            const started = traceThumbnails ? Date.now() : 0;
+            if (traceThumbnails) {
+                console.info("qwb-thumb wheel-enter", started, delta, unit, scrollX);
+            }
             const next = Math.max(minimumUnit, Math.min(maximumUnit, unit * Math.pow(1.2, delta / 120)));
             if (next === unit) {
                 if (zoomSettle.running)
                     zoomSettle.restart();
+                if (traceThumbnails) {
+                    console.info("qwb-thumb wheel-limit", Date.now());
+                }
                 return;
             }
             if (!zoomSettle.running) {
@@ -543,12 +555,13 @@ Item {
                     console.info("qwb-thumb zoom", Date.now(), pendingThumbnails.size);
                 app.prioritize();
             }
-            if (traceThumbnails) {
-                traceBeat.until = Date.now() + 1000;
-                traceBeat.start();
-            }
+            if (traceThumbnails && !traceBeat.wheel)
+                traceBeat.wheel = started;
             zoomSettle.restart();
             zoomTo(next, event.x);
+            if (traceThumbnails)
+                console.info("qwb-thumb wheel-geometry", Date.now(), Date.now() - started,
+                    unit, scrollX, contentWidth, contentHeight);
             return;
         }
         const across = event.pixelDelta.x || event.angleDelta.x * 0.65;

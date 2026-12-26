@@ -357,6 +357,8 @@ class Renderer(threading.Thread):
         self.revision += 1
         target = directory / f"{os.getpid()}-{self.revision}.{render.image_format()[1]}"
         self.deck.capture(index, target, shown - 1)
+        if TRACE_THUMBS:
+            self.publish("thumbTrace", phase="preview-ready", at=time.time_ns() // 1_000_000)
         self.publish("preview", doc=str(path), hash=name, step=step, fragment=shown, fragments=count,
              path=str(target))
 
