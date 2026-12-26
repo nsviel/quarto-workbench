@@ -580,6 +580,7 @@ class Workbench:
         self.history = project.History(stash=CACHE / "undo", owner=directory)
         self.course_generation += 1
         self.course, self.files = directory, {}
+        self.seen.clear()
         self.renderer.reset()
         self.current = self.detached = self.clipboard = None
         self.watcher.take()
@@ -671,13 +672,15 @@ class Workbench:
                 copy = ""
             emit("unsaved", doc=doc, token=token, message=str(error), recovery=copy)
 
-    def save(self, doc, start, base, text, token, before=None, whole=False, sent=None, rev=None):
+    def save(self, doc, start, base, text, token, before=None, whole=False, sent=None, rev=None, generation=None):
         """Replace the lines that held `base` by `text`.
 
         `before` is the buffer a snippet replaced: what was typed up to there is one undo step, the
         expansion another. A change that is `whole`, such as a proposal applied, is a step of its own.
         `sent` is what a backend that stopped was asked to write: the file may hold it already.
         """
+        if generation is not None and generation != self.course_generation:
+            raise qmd.EditError("The project changed; this save request expired.")
         self.watch()
         base_revision = self.document(doc).revision
         if rev and rev != base_revision:
@@ -758,6 +761,7 @@ class Workbench:
 
     def command_restore(self, doc, start, base, text, token=0):
         path = Path(doc)
+        self.history.verify_paths([path])
         if path.exists():
             raise qmd.EditError("The file is there again; nothing was written.")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -964,6 +968,7 @@ class Workbench:
              items=project.resource_tree(directory))
 
     def command_import(self, doc, files, directory="", token=0):
+        self.history.verify_paths([doc])
         base = Path(doc).parent
         target = Path(directory) if directory else base / "content" / "image"
         if not target.resolve().is_relative_to(project.project_root(Path(doc)).resolve()):

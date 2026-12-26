@@ -511,7 +511,8 @@ Item {
         const text = current();
         inFlight = true;
         // With a snippet, the backend keeps the expansion as an undo step of its own.
-        const request = {doc, start: startLine, base, text, token, rev: baseRevision};
+        const request = {doc, start: startLine, base, text, token, rev: baseRevision,
+            generation: backend.course?.generation};
         if (unanswered !== null)
             request.sent = unanswered;
         unanswered = null;
