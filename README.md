@@ -1,10 +1,19 @@
 # Quarto Workbench
 
-**A structural, agent-assisted IDE for Quarto presentations.**
+A Quickshell desktop editor for Quarto Reveal.js presentations on Arch Linux. Open a project folder to navigate slides, edit `.qmd` source, and preview rendered presentations.
 
-Quarto Workbench is a desktop environment for creating, organizing and maintaining Quarto/Reveal.js presentations. It combines source editing, slide previews, structural navigation, resource management, integrated terminals and AI assistance in a unified workspace.
+Download `quarto-workbench.tar.gz` from the [latest stable release](https://github.com/nsviel/quarto-workbench/releases/latest). Install [Quarto 2 (`q2`)](https://github.com/quarto-dev/q2/releases) separately and make it available on your PATH. The installer lists missing Arch packages and compiles native plugins locally. It needs access to GitHub during installation.
 
-Built with Quickshell for Arch Linux.
+```sh
+tar -xzf quarto-workbench.tar.gz
+cd quarto-workbench
+./install
+quarto-workbench
+```
+
+Choose **Open folder** on first launch, or pass a project directory to `quarto-workbench`. Run `./install --check` from the extracted archive to verify the installed version.
+
+See the [v0.1.0 documentation](https://github.com/nsviel/quarto-workbench/blob/v0.1.0/docs/quarto-workbench.md) for the current stable release. The [documentation on `main`](docs/quarto-workbench.md) covers current development.
 
 ## Philosophy
 
@@ -20,7 +29,9 @@ Its design follows five principles:
 - **Integrated workflows** — editing, rendering, resources, terminals and AI assistance coexist in the same environment.
 - **Multiple scales** — work from individual slide elements to the organization of entire courses.
 
-## Workspace
+## Workspace on `main`
+
+The current development branch includes the Overview with Timeline and Contact Sheet. These additions are newer than the v0.1.0 release.
 
 Workbench provides two complementary modes.
 
@@ -51,20 +62,6 @@ The opened folder is a project holding one or several presentations, each a
 or many sources under one `_quarto.yml`. No manifest is added. Each presentation
 keeps its own rendering and place in the source. Code cells run only when asked, with
 [Render with execution](docs/quarto-workbench.md#code-execution).
-
-## Installation
-
-```sh
-./install
-```
-
-Launch Workbench:
-
-```sh
-quarto-workbench [directory]
-```
-
-See the [documentation](docs/quarto-workbench.md) for installation requirements, usage, current limitations and testing.
 
 ## Architecture
 
