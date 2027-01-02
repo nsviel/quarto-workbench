@@ -109,7 +109,7 @@ ColumnLayout {
     }
 
     function wheelSteps(input, surface) {
-        const mode = input.angular ? "angle" : "gesture";
+        const mode = input.angular ? "wheel" : "gesture";
         const delta = Wheel.navigationDelta(input);
         if (wheelSurface !== surface || input.begins || input.ends || input.modifiers !== Qt.NoModifier)
             resetWheel();

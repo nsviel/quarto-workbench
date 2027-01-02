@@ -187,8 +187,9 @@ For a physical mouse check, close Workbench and launch it with
 Over the slide image or a fitted Timeline, turn individual detents with a pause
 between them, then turn several quickly and alternate directions. Each trace
 line gives the Qt device, phase, both angle and pixel axes, and the number of
-navigation steps and the remainder. A mouse packet with both channels uses
-its angles. With a high-resolution wheel, individual physical detents may
+navigation steps and the remainder. A packet without a scroll phase uses its
+angles when present, including when Qt reports the device as a touchpad.
+Phased touchpad gestures prefer pixels. With a high-resolution wheel, individual physical detents may
 total slightly more or less than 120 units. The remainder carries forward to
 the next packet in the same direction.
 

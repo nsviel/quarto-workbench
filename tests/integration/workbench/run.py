@@ -83,7 +83,7 @@ def png(path):
 
 
 class Session:
-    def __init__(self, directory, plugins):
+    def __init__(self, directory, plugins, native_wheel=False):
         self.directory = directory
         config = directory / "config"
         config.mkdir()
@@ -122,6 +122,10 @@ class Session:
             self.env.pop(name, None)
         if plugins:
             self.env["QML_IMPORT_PATH"] = plugins
+        if native_wheel:
+            self.env["QML_IMPORT_PATH"] = f"{build_wheel_input(directory)}:{plugins}"
+            self.env["QWB_WHEEL_TRACE"] = "1"
+            self.env["QML_DISABLE_DISK_CACHE"] = "1"
         self.path = str(config / "shell.qml")
         self.socket = runtime / "test.sock"
         self.env["QWB_TEST_SOCKET"] = str(self.socket)
@@ -4269,6 +4273,19 @@ def measure_modes(session, label):
     print(f"{label}: mode switch ms (rebuild/laid out): {', '.join(times)}", flush=True)
 
 
+def build_wheel_input(directory):
+    """Build the test-only injector for packets QtTest cannot emit."""
+    module = directory / "qml/QwbWheelTest"
+    module.mkdir(parents=True)
+    (module / "qmldir").write_text("module QwbWheelTest\nplugin wheelinput\n")
+    source = Path(__file__).with_name("wheel_input.cpp")
+    subprocess.run(["/usr/lib/qt6/moc", source, "-o", module / "wheel_input.moc"], check=True)
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "Qt6Quick", "Qt6Qml"], text=True).split()
+    subprocess.run(["c++", "-std=c++17", "-shared", "-fPIC", "-I", module,
+                    source, "-o", module / "libwheelinput.so", *flags], check=True)
+    return module.parent
+
+
 def wheel_navigation_scenario(session):
     """Count every wheel step on plain slides, fragments and a fitted Timeline."""
     plain = [f"Slide {number:02}" for number in range(21)]
@@ -4286,6 +4303,36 @@ def wheel_navigation_scenario(session):
         assert len(actual) == len(wanted), (surface, actual)
         for index, (seen, goal) in enumerate(zip(actual, wanted)):
             assert seen == goal, (surface, index, deltas[index], seen, goal)
+
+    def native(surface, pixel, angle, phase="NoScrollPhase", modifiers=0):
+        return json.loads(session.call("nativeWheel", surface, pixel, angle, phase, modifiers))
+
+    def assert_isolated_detents(surface):
+        states = []
+        for index in range(5):
+            if index:
+                session.quiet(0.22)  # Separate inputs beyond the unphased gesture idle interval.
+            states.append(native(surface, -15, -120))
+        lines = (session.directory / "quickshell.log").read_text().splitlines()
+        trace = [json.loads(line.split("qwb-wheel ", 1)[1]) for line in lines if "qwb-wheel {" in line][-5:]
+        assert len(trace) == 5, trace
+        for index, event in enumerate(trace):
+            fields = ("surface", "device", "phase", "modifiers", "angle", "pixel",
+                      "mode", "steps", "moved", "remainder", "accepted")
+            expected = (surface, 4, 0, 0, [0, -120], [0, -15], "wheel", 1, True, 0, True)
+            assert tuple(event[field] for field in fields) == expected, (index, event)
+            assert states[index]["slide"] == plain[index + 1], (index, states[index])
+
+    assert_isolated_detents("preview")
+    sequence("preview", [120] * 5, plain[4::-1])
+
+    # The same Qt device type still uses pixels for phased gestures.
+    native("preview", 0, 0, "ScrollBegin")
+    assert native("preview", -24, -120, "ScrollUpdate")["slide"] == plain[0]
+    assert native("preview", -24, -120, "ScrollUpdate")["slide"] == plain[1]
+    assert native("preview", -96, -120, "ScrollMomentum")["slide"] == plain[1]
+    native("preview", 0, 0, "ScrollEnd")
+    sequence("preview", [120], [plain[0]])
 
     sequence("preview", [-120] * 20, plain[1:])
     sequence("preview", [120] * 20, plain[-2::-1], spacing=110)
@@ -4314,6 +4361,7 @@ def wheel_navigation_scenario(session):
 
     high_resolution("preview", 3, "")
     high_resolution("preview", 3, "Mouse")
+    high_resolution("preview", 3, "TouchPad")
     sequence("preview", [-120, -120], [plain[4], plain[5]])
 
     # A partial packet cannot fire later or complete on the next presentation.
@@ -4336,6 +4384,8 @@ def wheel_navigation_scenario(session):
     session.call("set", "timelineZoom", repr(fit["unit"] * (1 + 1e-12)))
     rounded = json.loads(session.call("timelineState"))
     assert 0 < rounded["content"] - lane < 1e-6, "round-off-sized overflow"
+    assert_isolated_detents("timeline")
+    sequence("timeline", [120] * 5, plain[4::-1])
     sequence("timeline", [-120] * 20, plain[1:])
     sequence("timeline", [-120] * 4 + [120] * 4,
              [("Fragments", 0), ("Fragments", 1), ("Fragments", 2), "Last",
@@ -4351,8 +4401,14 @@ def wheel_navigation_scenario(session):
     assert abs(mixed["x"] - scrolled["x"] - 41.6) < 1e-6, mixed
     zoomed = json.loads(session.call("wheelPacket", "timeline", 0, 78, 0, CTRL, "Mouse"))
     assert abs(zoomed["unit"] - 120) < 1e-6 and zoomed["x"] > mixed["x"], zoomed
-    zoomed = json.loads(session.call("wheelPacket", "timeline", 0, 10, 120, CTRL, "Unknown"))
+    zoomed = native("timeline", 10, 120, modifiers=CTRL)
     assert abs(zoomed["unit"] - 144) < 1e-6, zoomed
+
+    session.call("mode", "sheet")
+    session.until(lambda: overview(session)["mode"] == "sheet", "Contact Sheet")
+    start = native("sheet", 0, 0)
+    after = native("sheet", -15, -120)
+    assert abs(after["scroll"] - start["scroll"] - 78) < 1e-6, (start, after)
 
     session.call("set", "overview", "false")
     session.call("treeScroll", -10000)
@@ -4360,6 +4416,8 @@ def wheel_navigation_scenario(session):
     assert pixels["after"] - pixels["before"] == 48, pixels
     mixed = json.loads(session.call("wheelPacket", "tree", 0, -15, -64, 0, "Unknown"))
     assert abs(mixed["after"] - mixed["before"] - 41.6) < 1e-6, mixed
+    after = native("tree", -15, -120)
+    assert abs(after["scroll"] - mixed["after"] - 78) < 1e-6, after
 
 
 def timeline_wheel_scenario(session):
@@ -5667,7 +5725,7 @@ def run(name, function, plugins, shots):
     session = None
     with tempfile.TemporaryDirectory(prefix="qwb-", ignore_cleanup_errors=True) as directory:
         try:
-            session = Session(Path(directory), plugins)
+            session = Session(Path(directory), plugins, native_wheel=name == "wheel_navigation")
             try:
                 function(session, shots) if "shots" in inspect.signature(function).parameters \
                     else function(session)

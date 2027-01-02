@@ -10,14 +10,16 @@ function input(event) {
     const angles = event.angleDelta;
     const phase = event.phase ?? Qt.NoScrollPhase;
     const device = event.device?.type;
-    const touchpad = device === Quick.PointerDevice.TouchPad;
+    const phased = phase !== Qt.NoScrollPhase;
+    // Some platforms also label unphased wheel packets as TouchPad.
+    const touchpadGesture = phased && device === Quick.PointerDevice.TouchPad;
     const hasAngles = !!(angles.x || angles.y);
-    // The channels can describe the same motion. Only a touchpad prefers pixel travel.
+    // Prefer angles when the channels report the same motion, except in a phased touch gesture.
     return {
         pixels, angles, phase, device,
-        usesPixels: (touchpad || !hasAngles) && !!(pixels.x || pixels.y),
-        angular: !touchpad && hasAngles,
-        phased: phase !== Qt.NoScrollPhase,
+        usesPixels: (touchpadGesture || !hasAngles) && !!(pixels.x || pixels.y),
+        angular: !touchpadGesture && hasAngles,
+        phased,
         begins: phase === Qt.ScrollBegin,
         ends: phase === Qt.ScrollEnd,
         momentum: phase === Qt.ScrollMomentum,

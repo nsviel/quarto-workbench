@@ -19,6 +19,7 @@ ShellRoot {
         name: "pointer"
         when: false
     }
+    property var wheelInput: null
     property string reply: ""
     property point held: Qt.point(0, 0)
     property int textReports: 0
@@ -427,6 +428,20 @@ ShellRoot {
                 mouse.mouseWheel(view, x, y, 0, delta);
                 return [window.previewNode()?.title ?? "", preview.fragment];
             }));
+        }
+        function nativeWheel(surface: string, pixel: int, angle: int, phase: string, modifiers: int): string {
+            const preview = pane("PreviewPane");
+            const timeline = surface === "timeline";
+            const structure = surface === "tree" ? pane("StructurePane") : named(window.contentItem, "overview");
+            const view = timeline ? named(structure, "timeline")
+                : surface === "preview" ? named(preview, "slideFrame") : structure.views()[0];
+            const point = timeline ? Qt.point(view.headerWidth + 100, view.rulerHeight + 30)
+                : Qt.point(view.width / 2, view.height / 2);
+            if (!shell.wheelInput)
+                shell.wheelInput = Qt.createQmlObject("import QwbWheelTest; WheelInput {}", shell, "testWheelInput");
+            shell.wheelInput.send(view, point, Qt.point(0, pixel), Qt.point(0, angle), Qt[phase], modifiers);
+            return JSON.stringify({slide: window.previewNode()?.title ?? "",
+                unit: view.unit, scroll: view.position?.()});
         }
         function wheelPacket(surface: string, x: int, y: int, angle: int, modifiers: int, device: string): string {
             // QtTest's mouseWheel takes angle deltas only. Exercise the same handlers with pixels.
