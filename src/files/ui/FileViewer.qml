@@ -32,7 +32,8 @@ Item {
     readonly property bool shown: pictured && picture !== null && picture.ready
     // Pixels of a raster image, or the size an SVG declares.
     readonly property string dimensions: shown && type !== "pdf" && picture.natural.width > 0
-        ? picture.natural.width + " × " + picture.natural.height : ""
+        ? Number(picture.natural.width.toFixed(2)) + " × " + Number(picture.natural.height.toFixed(2))
+        : ""
     readonly property string details: path === "" ? "" : directory ? "Folder"
         : [dimensions, suffix.toUpperCase(), size >= 0 ? Types.formatSize(size) : ""].filter(Boolean).join(" · ")
 
