@@ -443,8 +443,10 @@ Item {
                     && {text: "Paste inside", glyph: "󰆒", run: () => app.paste(true)},
                 many && {text: "Duplicate", glyph: "󰆑", shortcut: "Ctrl+D", run: () => app.operate("duplicate", {})}
             ], many ? [
-                {text: "Move up", glyph: "󰁝", shortcut: "Alt+↑", run: () => app.shift(-1)},
-                {text: "Move down", glyph: "󰁅", shortcut: "Alt+↓", run: () => app.shift(1)}
+                {text: timelined ? "Move left" : "Move up", glyph: timelined ? "󰁍" : "󰁝",
+                    shortcut: "Alt+↑", run: () => app.shift(-1)},
+                {text: timelined ? "Move right" : "Move down", glyph: timelined ? "󰁔" : "󰁅",
+                    shortcut: "Alt+↓", run: () => app.shift(1)}
             ] : [], many ? [
                 {text: "Group into a block", glyph: "󰉗", shortcut: "Ctrl+G", run: () => app.group()},
                 renamable(one) && {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.editName()},

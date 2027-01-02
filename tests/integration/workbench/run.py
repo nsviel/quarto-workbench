@@ -4616,11 +4616,13 @@ def modes_scenario(session):
     session.call("undo", "false")
     session.wait(lambda s: session.first.read_text() == described, "block deletion undone byte for byte")
     # The description goes with its block: moved, and across tracks; undone and redone.
-    session.call("pressRow", "CM1", "Intro", "false")
+    session.call("pressRow", "CM1", "Intro", "true")
     session.wait(lambda s: s["selection"] == ["b1"], "block selected before moving")
-    session.call("shift", "1")
+    entries = json.loads(session.call("menuEntries"))
+    assert {"Move left", "Move right"} <= set(entries), entries
+    session.accepted("pick", "Move right")
     session.wait(lambda s: session.first.read_text().index("BLOC: Second")
-                 < session.first.read_text().index("title: Intro"), "moved down")
+                 < session.first.read_text().index("title: Intro"), "moved right")
     assert written in session.first.read_text(), session.first.read_text()
     session.call("undo", "false")
     session.wait(lambda s: session.first.read_text() == described, "moved back")
