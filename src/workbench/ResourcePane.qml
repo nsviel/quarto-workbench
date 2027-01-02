@@ -466,6 +466,19 @@ ColumnLayout {
                 pane: root
                 item: root.entry
             }
+            Shared.PopupActionButton {
+                anchors.top: parent.top
+                anchors.right: parent.right
+                compact: true
+                quiet: true
+                glyph: "×"
+                visible: viewer.pictured && viewer.type !== "pdf"
+                Accessible.name: "Deselect image"
+                onClicked: {
+                    root.selected = root.selected.filter(path => path !== root.current);
+                    root.current = "";
+                }
+            }
         }
 
         DropArea {

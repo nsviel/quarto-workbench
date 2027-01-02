@@ -659,6 +659,9 @@ def pointer(session, shot):
     click("pixel.png")
     seen(lambda r: r["shown"] and r["details"].startswith("64 × 36 · PNG · "), "image and its metadata")
     shot("11-resource")
+    click("Deselect image")
+    seen(lambda r: not r["shown"] and not r["current"] and not r["selected"], "image deselected")
+    click("pixel.png")
     session.call("resourceKey", str(0x01000013))  # Up
     seen(lambda r: r["shown"] and r["details"].startswith("200 × 100 · SVG · "), "next image with the arrows")
     shot("12-drawing")
