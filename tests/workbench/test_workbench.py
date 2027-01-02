@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/workbench/backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/workbench/backend"))
 
 import backend  # noqa: E402
 import project  # noqa: E402
@@ -2153,7 +2153,7 @@ class SyntaxColours(unittest.TestCase):
             "Comment": "#7fb069",
             "Constant": "#ff73fd",
             "Punctuation": "#c5c8c6"}
-        config = (Path(__file__).resolve().parents[1] / "src/ui/Config.qml").read_text()
+        config = (Path(__file__).resolve().parents[2] / "src/ui/Config.qml").read_text()
         for token, colour in expected.items():
             found = re.search(rf'syntax{token}: "(#[0-9a-f]{{6}})"', config)
             self.assertEqual(found[1], colour, token)

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-LAUNCHER = Path(__file__).resolve().parents[1] / "src/terminal/user-shell.sh"
+LAUNCHER = Path(__file__).resolve().parents[2] / "src/terminal/user-shell.sh"
 
 
 class UserShell(unittest.TestCase):

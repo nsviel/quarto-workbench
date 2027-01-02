@@ -1012,7 +1012,7 @@ Run the installer on Arch Linux from a checkout or an extracted release archive,
 under your user account. The terminal reports each completed phase, warnings and
 failures. The installer:
 
-1. checks [the system packages](../packages.arch) and prints the
+1. checks [the system packages](../distribution/packages.arch) and prints the
    `sudo pacman -S --needed …` command if required packages are missing;
 2. takes an exclusive installation lock and stages a content-addressed release
    under `$XDG_DATA_HOME/quarto-workbench/releases/`;
@@ -1021,8 +1021,10 @@ failures. The installer:
    Quickshell. The first build downloads the pinned QMLTermWidget sources if
    absent from the cache;
 4. copies any missing data from the former dotfiles Workbench as described below;
-5. prepares the stable command and desktop links, then switches `current` with
-   a single rename. An already open window continues using its release.
+5. creates `share/quarto-workbench.desktop` inside the staged release as a
+   relative link to the desktop file under `distribution/desktop/`. It
+   prepares the stable command and desktop links, then switches `current`
+   with a single rename. An already open window continues using its release.
 
 Run `./install` from the new archive to update. The extracted archive can be
 removed after installation. An unsuccessful activation keeps the existing
@@ -1282,14 +1284,21 @@ for recovery instructions and open preservation work.
 Tests, from the root of the repository:
 
 ```sh
-python3 -B tests/test_workbench.py
-python3 -B tests/test_terminal.py
-python3 -B tests/integration/workbench/run.py --plugins <QML import path> [selection] [captures]
-python3 -B -m unittest discover -s tests -p 'test_ai_*.py'
+python3 -B tests/workbench/test_workbench.py
+python3 -B tests/terminal/test_terminal.py
+python3 -B -m unittest discover -s tests/preservation
+python3 -B tests/integration/workbench/run.py --plugins "$workbench_qml_imports" --profile full
+python3 -B -m unittest discover -s tests/assistant
+python3 -B tests/assistant/test_ai_confinement.py
 python3 -B -m unittest discover -s tests/files
-node tests/test_context.mjs
-tests/install.sh
+node tests/assistant/test_context.mjs
+python3 -B -m unittest discover -s tests/benchmarks/zoom
+tests/distribution/install.sh
 ```
+
+The `-s` argument selects one suite from the repository root. See
+[desktop qualification](data-preservation.md#desktop-qualification) for the
+separate offscreen recovery scenario.
 
 `--plugins` receives the import path assembled by the installed launcher
 (`<build>/terminal-resources:<build>/qml`). Without it, the colour, folding and
@@ -1582,18 +1591,19 @@ desktop measurement remain open.
 
 ### What a change needs
 
-While working, the most targeted row; before closing, everything in the second
-column for each kind of file touched.
+While working, run the most targeted checks for the files touched. Before
+closing, run the checks in the last column for each applicable row.
 
 | Changed | While working | Before closing |
 |---|---|---|
 | `src/workbench/backend/*.py` | `test_workbench.py`, `--only` | `test_workbench.py`, full |
 | rest of `src/workbench/` (QML, JS, snippets) | `--only` | full |
 | `src/ui/`, `src/platform/` | `--only` | full; `tests/files`; `test_workbench.py` |
-| `src/assistant/` | `test_ai_*` | `test_ai_*`, `test_context.mjs`, `--only main,signin` |
+| `src/assistant/` | `tests/assistant` | `tests/assistant`, including `test_context.mjs`, and `--only main,signin` |
 | `src/files/` | `tests/files` | `tests/files`, `--only picker,resources` |
-| `src/terminal/` | `test_terminal.py`, `--only main,signin` | `test_terminal.py`, full; `tests/install.sh` |
-| `plugins/`, `install`, `bin/`, `share/` | `tests/install.sh` | `tests/install.sh`, full with the new build |
+| `src/terminal/` | `test_terminal.py`, `--only main,signin` | `test_terminal.py`, full; `tests/distribution/install.sh` |
+| `plugins/`, `install`, `bin/`, `distribution/` | `tests/distribution/install.sh` | `tests/distribution/install.sh`, full with the new build |
+| Document writes, file operations or recovery | `tests/preservation` | `tests/preservation` and desktop recovery when the window is affected |
 | `tests/integration/workbench/` | the scenarios touched | full |
 | Project model, rendering or Overview | | also `--project` |
 | Documentation only | none | none |
@@ -1652,7 +1662,10 @@ selection, unclosed delimiters, lines inserted and deleted during the error, wit
 no colour lost. In a table or a quote, Q2 reports the error at the end of the
 block: at worst one line temporarily stays without colour.
 
-### Extraction qualification (24 December 2026)
+### Historical extraction qualification (24 December 2026)
+
+These results describe the original installer. For the current setup, see
+[Installation](#installation).
 
 On a clone, in a Bubblewrap sandbox where all of `/home` is masked (neither the
 dotfiles nor their caches), with an empty `HOME` and `q2` absent from the `PATH`:
@@ -1664,8 +1677,8 @@ dotfiles nor their caches), with an empty `HOME` and `q2` absent from the `PATH`
 - complete interface scenario with the plugins (colours, folding, two shells);
 - launcher: migrated state reopened and rendered, double launch refused, stale
   plugin reported;
-- `tests/install.sh`: rerun without effect, migration without loss or overwrite,
-  failing compilation, foreign file, missing packages (simulated).
+- Installer checks at that revision: rerun without effect, migration without loss
+  or overwrite, failing compilation, foreign file, missing packages (simulated).
 
 Captures compared with those of the source commit: identical apart from random
 temporary names and a temporary banner, emitted by both versions at the same
@@ -1698,12 +1711,12 @@ required on the publishing machine.
 
 ```sh
 git push origin main
-scripts/release.sh vX.Y.Z                      # notes generated by GitHub
-scripts/release.sh vX.Y.Z --notes "Summary."   # or --notes-file FILE
+distribution/scripts/release.sh vX.Y.Z                      # notes generated by GitHub
+distribution/scripts/release.sh vX.Y.Z --notes "Summary."   # or --notes-file FILE
 ```
 
 The script requires a clean `main` identical to `origin/main`, refuses a tag
-already placed elsewhere, runs `tests/install.sh`, builds
+already placed elsewhere, runs `tests/distribution/install.sh`, builds
 `dist/quarto-workbench.tar.gz` from that commit then creates the release and its
 tag. To fix a published release, publish a higher version without moving the tag.
 
@@ -1712,6 +1725,6 @@ list, terminal presentation code, launcher assets, application and native plugin
 sources. It supports `./install` and `./install --check` without Git metadata.
 
 To qualify a specific archive and an upgrade from an extracted older release,
-run `tests/install.sh` with `QWB_TEST_ARCHIVE` set to the tarball and
+run `tests/distribution/install.sh` with `QWB_TEST_ARCHIVE` set to the tarball and
 `QWB_TEST_LEGACY` set to the older release directory. Use
 `QWB_TEST_DOWNLOADS` to provide an offline copy of the pinned terminal source.

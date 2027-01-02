@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Isolated install, idempotence, migration, rollback and launch.
 # QWB_TEST_ARCHIVE can supply a release tarball for the fresh installation.
-# QWB_TEST_LEGACY can supply an extracted pre-harmonization release for the upgrade.
+# QWB_TEST_LEGACY can supply an extracted older release for the upgrade.
 # Needs the system packages and network (qmltermwidget sources), or for offline runs:
 #   QWB_TEST_DOWNLOADS=<dir with qmltermwidget-*.tar.gz>
 set -euo pipefail
 q2=$(command -v q2)
 export LC_ALL=C.UTF-8 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
-repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 tmp=$(mktemp -d /tmp/qwb-install.XXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
 unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE QML_IMPORT_PATH QML2_IMPORT_PATH
@@ -56,9 +56,18 @@ cmp "$old/files.json" "$new/files.json" && cmp "$old/ai-provider" "$new/ai-provi
     fail 'the original data changed'
 app=$XDG_DATA_HOME/quarto-workbench
 [[ $(readlink "$HOME/.local/bin/quarto-workbench") == "$app/current/bin/quarto-workbench" ]] || fail 'launcher link'
-[[ -e $XDG_DATA_HOME/applications/quarto-workbench.desktop ]] || fail 'desktop entry'
+entry=$XDG_DATA_HOME/applications/quarto-workbench.desktop
+desktop=$app/current/distribution/desktop/quarto-workbench.desktop
+compatibility=$app/current/share/quarto-workbench.desktop
+[[ $(readlink "$entry") == "$compatibility" && $entry -ef $desktop ]] || fail 'desktop entry'
+[[ -L $compatibility && ! -e $repo/share && ! -e $app/current/distribution/scripts/release.sh ]] ||
+    fail 'installed distribution layout'
 "$app/current/install" --check || fail 'check after install'
 [[ -z $(find "$app/current/" -lname "$repo/*") ]] || fail 'installed copy links into the sources'
+desktop_link=$(readlink "$compatibility")
+rm -- "$compatibility"
+if "$repo/install" --check > "$tmp/log" 2>&1; then fail 'missing desktop link passed verification'; fi
+ln -s -- "$desktop_link" "$compatibility"
 
 # A second run changes nothing, and never overwrites data that has moved on.
 printf '{"course":"/newer"}' > "$new/workbench/state.json"
@@ -77,7 +86,7 @@ run && cmp "$old/workbench/recovery/later.qmd" "$new/workbench/recovery/later.qm
 # Independent of the sources: installed from a copy that is then removed; repaired from the installed version.
 work=$tmp/repo
 cp -a -- "$repo" "$work"
-printf '\n# relocated\n' >> "$work/share/quarto-workbench.desktop"
+printf '\n# relocated\n' >> "$work/distribution/desktop/quarto-workbench.desktop"
 "$work/install" > "$tmp/log" 2>&1 || fail 'install from another directory'
 rm -rf -- "${work:?}"
 "$app/current/install" --check || fail 'check without the sources'
@@ -131,7 +140,6 @@ if "$work/install" > "$tmp/log" 2>&1; then fail 'a broken plugin installed'; fi
 # Inject a late failure after the missing launcher has been recreated. The new
 # launcher is removed, and the previous release and desktop link still work.
 rm -- "$HOME/.local/bin/quarto-workbench"
-entry=$XDG_DATA_HOME/applications/quarto-workbench.desktop
 entry_before=$(readlink "$entry")
 mkdir "$tmp/activation-stub"
 cat > "$tmp/activation-stub/mv" <<'SH'
@@ -171,6 +179,8 @@ if [[ ${QWB_TEST_LEGACY:-} ]]; then
         fi
         "$QWB_TEST_LEGACY/install" > "$tmp/log" 2>&1 || fail 'legacy install'
         app=$XDG_DATA_HOME/quarto-workbench
+        entry=$XDG_DATA_HOME/applications/quarto-workbench.desktop
+        entry_before=$(readlink "$entry")
         prior=$(readlink -f -- "$app/current")
         mkdir -p "$XDG_STATE_HOME/quarto-workbench/quickshell" "$XDG_CONFIG_HOME/quarto-workbench/ai"
         state=$XDG_STATE_HOME/quarto-workbench/quickshell/files.json
@@ -181,9 +191,13 @@ if [[ ${QWB_TEST_LEGACY:-} ]]; then
         run || fail 'upgrade from legacy'
         grep -q 'Native plugins already validated' "$tmp/log" || fail 'legacy plugins not reused'
         [[ $(readlink -f -- "$app/current") != "$prior" && -d $prior ]] || fail 'legacy release not retained'
+        [[ $(readlink "$entry") == "$entry_before" &&
+            $entry -ef $app/current/distribution/desktop/quarto-workbench.desktop ]] || fail 'upgraded desktop entry'
         [[ $(sha256sum -- "$state" "$settings") == "$before" ]] || fail 'legacy profile changed'
         "$prior/install" > "$tmp/log" 2>&1 || fail 'return to legacy release'
         [[ $(readlink -f -- "$app/current") == "$prior" ]] || fail 'legacy release not reactivated'
+        [[ $(readlink "$entry") == "$entry_before" && $entry -ef $prior/share/quarto-workbench.desktop ]] ||
+            fail 'desktop entry after rollback'
         run || fail 'repeat upgrade from legacy'
         "$app/current/install" --check || fail 'upgraded installation incomplete'
     )

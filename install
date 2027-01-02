@@ -27,7 +27,9 @@ else
     ui_title 'Quarto Workbench' 'Installation · local release'
 fi
 
-payload=(install packages.arch LICENSE shell.qml bin distribution src plugins share)
+desktop=distribution/desktop/quarto-workbench.desktop
+payload=(install LICENSE shell.qml bin src plugins distribution/packages.arch
+    distribution/scripts/installer-ui.sh "$desktop")
 launcher=$HOME/.local/bin/quarto-workbench
 launcher_target=$app_dir/current/bin/quarto-workbench
 entry=$data_home/applications/quarto-workbench.desktop
@@ -57,6 +59,10 @@ link_matches() {
     [[ $(readlink -- "$2" 2>/dev/null) == "$1" ]]
 }
 
+desktop_compatibility_present() {
+    link_matches "../$desktop" "$1/share/quarto-workbench.desktop"
+}
+
 check_packages() {
     local missing entry
     local -a packages
@@ -64,7 +70,7 @@ check_packages() {
         xdg-utils:'open a resource' glib2:'trash and open in Files operations' libnotify:'launcher messages')
     command -v pacman >/dev/null || die 'Arch Linux is required.'
     command -v flock >/dev/null || die 'Install util-linux for the installation lock.'
-    mapfile -t packages < <(grep -Ev '^[[:blank:]]*(#|$)' "$repo/packages.arch")
+    mapfile -t packages < <(grep -Ev '^[[:blank:]]*(#|$)' "$repo/distribution/packages.arch")
     if ! missing=$(pacman -T "${packages[@]}"); then
         [[ $missing ]] || die 'pacman could not verify the required packages.'
         ui_verdict error 'Required Arch packages are missing.' >&2
@@ -197,7 +203,8 @@ if (( $# )); then
     [[ $current -ef $app_dir/releases/$identity && $(release_identity "$current") == "$identity" ]] ||
         die 'The active release differs from these sources. Run ./install.'
     link_matches "$launcher_target" "$launcher" && [[ -x $launcher ]] &&
-        link_matches "$entry_target" "$entry" && [[ -f $entry ]] ||
+        link_matches "$entry_target" "$entry" && [[ -f $entry ]] &&
+        desktop_compatibility_present "$current" ||
         die 'The installed launcher or desktop entry is incomplete. Run ./install.'
     build=$(plugins_current) && probe_plugins "$build/qml" ||
         die 'The native plugins are missing, outdated or unloadable. Run ./install.'
@@ -225,9 +232,14 @@ if [[ ! -d $release ]]; then
     scratch+=("$stage")
     archive "$repo" | tar -C "$stage" -xpf -
     [[ $(release_identity "$stage") == "$identity" ]] || die 'Sources changed while preparing the release. Retry ./install.'
+    # Keep the published desktop link valid across upgrades and rollback.
+    mkdir -- "$stage/share"
+    ln -s -- "../$desktop" "$stage/share/quarto-workbench.desktop"
     repo=$stage
 else
-    [[ $(release_identity "$release") == "$identity" ]] || die "Installed release is damaged: $release"
+    [[ $(release_identity "$release") == "$identity" ]] &&
+        desktop_compatibility_present "$release" && [[ -f $release/share/quarto-workbench.desktop ]] ||
+        die "Installed release is damaged: $release"
     repo=$release
 fi
 

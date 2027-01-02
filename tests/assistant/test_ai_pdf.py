@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str((Path(__file__).resolve().parents[1] / "src/assistant/assistant_request.py").resolve().parent))
+sys.path.insert(0, str((Path(__file__).resolve().parents[2] / "src/assistant/assistant_request.py").resolve().parent))
 
 import assistant_request as assistant
 from document_pdf import PdfTools, PreparedPdf, page_selection, pdf_batches, prepare_pdf, spatial_text

@@ -475,7 +475,6 @@ class Regressions(unittest.TestCase):
     R1 is covered by Detached and Shell above."""
 
     def test_audit_reproductions_stay_fixed(self):
-        sys.path.insert(0, str(HERE / "audit"))
         import robustness
 
         printed = io.StringIO()

@@ -4,7 +4,7 @@ Synthetic data only, under /tmp and /dev/shm (two filesystems), isolated HOME an
 directories, fake clipboard, offscreen Quickshell. Observations, not
 tests: a fix is expected to turn "observed" into "not observed".
 
-    python3 -B tests/files/audit/robustness.py
+    python3 -B tests/files/robustness.py
 """
 import contextlib
 import importlib.util
@@ -20,7 +20,6 @@ import time
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
 sys.dont_write_bytecode = True
 from test_files import CONFIG, FAKE_COPY, FAKE_PASTE  # noqa: E402
 

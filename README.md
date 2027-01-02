@@ -68,7 +68,8 @@ keeps its own rendering and place in the source. Code cells run only when asked,
 Workbench is built around a QML interface, a Python backend and native plugins.
 
 ```text
-install, bin/, distribution/, share/  Installation and launch
+install, bin/                      Installation and launch
+distribution/                      Arch dependencies, desktop entry and release scripts
 shell.qml                          Quickshell entry point
 src/workbench/                     The window and its Resources and preview panes
   layout/ dock/ diagnostics/       Columns and headers, assistant and terminal dock, diagnostics
@@ -81,7 +82,6 @@ src/terminal/                      Terminal sessions
 src/platform/                      XDG paths, QML and Python
 src/ui/                            Theme and generic components
 plugins/                           Native plugins
-scripts/                           Release script
 tests/                             Test suites
 docs/                              Documentation
 ```

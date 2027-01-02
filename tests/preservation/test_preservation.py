@@ -9,9 +9,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_workbench import backend, project, qmd
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src/workbench/backend"))
+import backend
+import project
+import qmd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/files/operations"))
+sys.path.insert(0, str(ROOT / "src/files/operations"))
 import files
 import safety
 
