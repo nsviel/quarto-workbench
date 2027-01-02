@@ -719,7 +719,7 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 0
             height: Shared.Config.tabHeight
-            title: root.overview ? "Overview" : "Structure"
+            title: root.timelined ? "" : root.overview ? "Overview" : "Structure"
             glyph: ""
             actions: [
                 Shared.PopupActionButton {
