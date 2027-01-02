@@ -35,6 +35,20 @@ function slidesOf(node) {
     return result;
 }
 
+// If the original slide disappeared, choose the closest remaining source position.
+function closestSlide(tree, line) {
+    let closest = null;
+    let distance = Infinity;
+    for (const slide of slidesOf(tree)) {
+        const gap = Math.abs(slide.start - line);
+        if (gap <= distance) {
+            closest = slide;
+            distance = gap;
+        }
+    }
+    return closest;
+}
+
 // The part of a slide written on this line: the last range around it, parts going inwards.
 function partAt(node, line) {
     let found = -1;

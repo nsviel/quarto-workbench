@@ -1095,6 +1095,10 @@ Item {
         itemOf: index => root.itemAt(index)
         indexOf: (x, y) => root.indexAt(x, y + root.rulerHeight)
         control: (row, x, y) => {
+            if (row.column) {
+                root.app.switchPresentation(row.doc);
+                return true;
+            }
             const item = row.group ? root.itemAt(indexOf(x, y)) : null;
             // The button of the description, at the end of the segment in sight.
             if (!item || item.width <= 90)

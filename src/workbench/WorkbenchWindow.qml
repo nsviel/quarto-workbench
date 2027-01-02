@@ -77,7 +77,7 @@ FloatingWindow {
     property real editorShare: 0
     property real dockShare: 0
     property real resourceBrowserShare: 0
-    // Presentation -> {id, hash}: where it was left, to come back to it.
+    // Presentation -> structural selection and independent Slide target.
     property var visits: ({})
 
     // The opened folder is the project. A presentation is a document: the active one is `doc`.
@@ -129,8 +129,7 @@ FloatingWindow {
         workMaximized, dockMaximized, structureShare, toolsShare, editorShare, dockShare,
         resourceBrowserShare, dockKind, diagnosticsKind, modes, leftOut,
         overviewMaximized, overviewShare, overviewAssistantOpen, overviewAssistantShare, timelineZoom,
-        visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: anchorSlide(primary)?.hash ?? ""}})
-            : visits
+        visits: doc ? Object.assign({}, visits, {[doc]: currentVisit()}) : visits
     })
     property bool restored: false
     onPersistedChanged: if (restored) saveState.restart()
@@ -216,46 +215,89 @@ FloatingWindow {
             visits = persisted.visits;
     }
 
+    function slideVisit(target) {
+        const node = Logic.find(backend.trees[target.doc]?.tree, target.id);
+        return {id: target.id, hash: target.hash, line: node?.start};
+    }
+
+    function currentVisit() {
+        const data = backend.trees[doc];
+        const node = Logic.find(data?.tree, primary);
+        const anchor = anchorSlide(primary);
+        const preview = previewTarget?.doc === doc
+            ? Object.assign(slideVisit(previewTarget), {part: previewPart}) : visits[doc]?.preview ?? null;
+        const others = selection.filter(id => id !== primary).map(id => Logic.find(data?.tree, id))
+            .filter(Boolean).map(Logic.mark);
+        return {id: primary, hash: anchor?.hash ?? "", line: anchor?.start,
+            mark: node && node.kind !== "document" && node.kind !== "slide" ? Logic.mark(node) : "",
+            others, preview};
+    }
+
     // Where a presentation was left.
     function visitOf(path) {
-        return {doc: path, id: visits[path]?.id ?? "", hash: visits[path]?.hash ?? ""};
+        return Object.assign({doc: path}, visits[path]);
     }
 
     function switchPresentation(path) {
         if (path === doc)
             return;
         editor.whenSaved(() => {
-            const visit = visitOf(path);
             if (!backend.trees[path]) {
                 report("This presentation could not be read.", "warning");
                 return;
             }
-            expanded = Object.assign({}, expanded, {[path]: true});
-            resume(path, visit.id, visit.hash);
+            take(path);
         }, "switch");
     }
 
-    // Ids are positions: the slide is found again by its content first.
-    function resume(path, id, hash) {
+    function restoreSlide(data, visit) {
+        if (visit.id === "title" && data.hasTitle)
+            return {id: "title", hash: "title"};
+        const slides = Logic.slidesOf(data.tree);
+        const same = Logic.find(data.tree, visit.id);
+        if (same?.kind === "slide" && same.hash === visit.hash)
+            return same;
+        const matching = visit.hash ? slides.find(node => node.hash === visit.hash) : null;
+        if (matching)
+            return matching;
+        if (visit.line !== undefined)
+            return Logic.closestSlide(data.tree, visit.line);
+        return same?.kind === "slide" ? same : slides[0] ?? null;
+    }
+
+    function restorePreview(path, visit) {
         const data = backend.trees[path];
-        let chosen = id === "doc" || id === "title" && data.hasTitle ? id : "";
-        if (!chosen) {
-            const slides = Logic.slidesOf(data.tree);
-            const byHash = hash ? slides.find(node => node.hash === hash) : null;
-            const same = Logic.find(data.tree, id);
-            if (id?.startsWith("b")) {
-                // A block's first slide can identify it after renumbering.
-                const blocks = byHash ? Logic.ancestors(data.tree, byHash.id)
-                    .map(key => Logic.find(data.tree, key))
-                    .filter(node => node?.kind === "block" && Logic.slidesOf(node)[0]?.id === byHash.id) : [];
-                chosen = (blocks.find(node => node.id === id) ?? blocks[blocks.length - 1]
-                    ?? (same?.kind === "block" ? same : null))?.id ?? "doc";
-            } else {
-                const whole = same && same.kind !== "slide" && byHash && Logic.slidesOf(same)[0]?.id === byHash.id;
-                chosen = (whole ? same : byHash ?? same ?? slides[0])?.id ?? "doc";
-            }
+        const node = visit && data ? restoreSlide(data, visit) : null;
+        setPreview(path, node, node?.hash === visit?.hash ? visit?.part : -1);
+    }
+
+    function resume(visit) {
+        const {doc: path, id, hash} = visit;
+        const data = backend.trees[path];
+        const slide = restoreSlide(data, visit);
+        const same = Logic.find(data.tree, id);
+        let chosen = slide?.id ?? "doc";
+        if (id === "doc") {
+            chosen = id;
+        } else if (visit.mark || id?.startsWith("b")) {
+            const marked = !visit.mark ? "" : same && Logic.mark(same) === visit.mark ? same.id
+                : Logic.marked(data.tree, [visit.mark])[0];
+            const blocks = slide && slide.hash === hash ? Logic.ancestors(data.tree, slide.id)
+                .map(key => Logic.find(data.tree, key))
+                .filter(node => node?.kind === "block" && Logic.slidesOf(node)[0]?.id === slide.id) : [];
+            chosen = marked || blocks.find(node => node.id === id)?.id || blocks[blocks.length - 1]?.id
+                || (same?.kind === "block" && !visit.mark ? same.id : chosen);
+        } else if (same && same.kind !== "slide" && slide?.hash === hash
+                && Logic.slidesOf(same)[0]?.id === slide?.id) {
+            // A legacy section visit stored the hash of its opening slide.
+            chosen = same.id;
         }
-        setSelection(path, [chosen], chosen);
+        const part = slide?.hash === visit.preview?.hash ? visit.preview?.part : -1;
+        const ids = chosen === "doc" ? [chosen]
+            : [chosen, ...Logic.marked(data.tree, visit.others ?? []).filter(id => id !== chosen)];
+        setSelection(path, ids, chosen, true, part);
+        if (chosen === "doc" || Logic.find(data.tree, chosen)?.kind === "block")
+            restorePreview(path, visit.preview);
         revealSelection();
     }
 
@@ -323,7 +365,7 @@ FloatingWindow {
         expanded = Object.assign({}, expanded, {[path]: true});
         const visit = visitOf(path);
         if (backend.trees[path])
-            resume(path, visit.id, visit.hash);
+            resume(visit);
         else
             pendingSelect = visit;
     }
@@ -398,8 +440,8 @@ FloatingWindow {
             window.pendingSelect = null;
             editor.clear();
             window.forget("render:");
-            const visit = resume ? {doc: window.saved.doc, id: window.saved.primary, hash: window.saved.hash}
-                : window.visitOf(presentations[0]?.path ?? "");
+            const visit = resume ? Object.assign({id: window.saved.primary, hash: window.saved.hash},
+                window.visitOf(window.saved.doc)) : window.visitOf(presentations[0]?.path ?? "");
             const first = visit.doc;
             if (first) {
                 window.expanded = Object.assign({}, window.expanded, {[first]: true});
@@ -484,7 +526,9 @@ FloatingWindow {
         const matching = Logic.slidesOf(data.tree).find(node => node.hash === target.hash);
         const before = backend.before[path];
         const sameRow = current?.kind === "slide" && before && Logic.shape(before) === Logic.shape(data.tree);
-        setPreview(path, matching ?? (sameRow ? current : null), part);
+        const previous = Logic.find(before, target.id);
+        const closest = previous ? Logic.closestSlide(data.tree, previous.start) : null;
+        setPreview(path, matching ?? (sameRow ? current : closest), matching || sameRow ? part : -1);
     }
 
     // Typing not yet written: what is rendered is behind it.
@@ -620,7 +664,7 @@ FloatingWindow {
         lead = main;
         const slide = selectionSlide(main);
         followed = slide?.hash ?? "";
-        if (slide || Logic.find(backend.trees[path]?.tree, main)?.kind !== "block")
+        if (main !== "doc" && Logic.find(backend.trees[path]?.tree, main)?.kind !== "block")
             setPreview(path, slide, shownPart);
         // Selection is painted by the views. Only a document switch changes the tree rows.
         if (changedDocument)
@@ -840,7 +884,7 @@ FloatingWindow {
         if (pendingSelect && pendingSelect.doc === path) {
             const wanted = pendingSelect;
             pendingSelect = null;
-            resume(path, wanted.id, wanted.hash);
+            resume(wanted);
             // Nothing is written before the previous session has been taken up again.
             restored = true;
         } else if (path === doc && primary !== "doc" && primary !== "title" && editor.doc === path) {
@@ -862,8 +906,11 @@ FloatingWindow {
             const current = Logic.find(data.tree, primary);
             const moved = same && !(current && (current.hash === followed || current.kind !== "slide"));
             // Lines added above it, in the front matter for instance, leave the slide where it is.
+            const atLine = Logic.atLine(data.tree, editor.startLine);
+            const previous = Logic.find(before, primary);
             const node = moved ? same : same && current?.hash === followed ? current
-                : Logic.atLine(data.tree, editor.startLine);
+                : previous?.kind === "slide" && atLine?.kind !== "slide"
+                    ? Logic.closestSlide(data.tree, previous.start) ?? atLine : atLine;
             if (node && selection.length < 2) {
                 selection = [node.id];
                 primary = node.id;

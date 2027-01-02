@@ -153,6 +153,11 @@ one on a coloured background:
 - **Overview** (`Ctrl+Shift+O`) keeps the slide and lays the project out under
   it: see [below](#overview).
 
+The presentation selector and Timeline track headers return to each
+presentation's own selection and Slide preview, including on restart. A block
+selection keeps its preview target separate. If the remembered slide was deleted,
+Workbench uses the closest remaining source position.
+
 Both keep the same selection. In a narrow window, the names are shortened. On the
 right, the icons with tooltips:
 

@@ -3039,6 +3039,7 @@ def presentations_scenario(session):
         (folder / "style").mkdir()
         (folder / "style/own.scss").write_text(f".{name} {{ color: red; }}\n")
     (second / "content/second.csv").write_text("c\n")
+    session.second.write_text(session.second.read_text() + "\n## Epsilon\n\nFurther reading\n")
     original = session.first.read_text()
 
     def view():
@@ -3096,17 +3097,59 @@ def presentations_scenario(session):
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
     state = until(lambda v: v["overview"], "overview")
     assert state["name"] == "CM1" and state["columns"] == 2, state
-    choose(session, "CM2")
-    session.wait(lambda s: s["doc"] == str(session.second), "chosen in Overview")
-    assert session.call("click", "Editor").strip() == "true"
-    session.wait(lambda s: s["editor"].startswith("## Delta"), "same in the editor")
+    first_track, second_track = "CM/CM1/index.qmd", "CM/CM2/index.qmd"
+    session.call("mode", "timeline")
+    session.call("pressRow", second_track, second_track, "false")
+    session.wait(lambda s: s["editor"].startswith("## Delta"), "selection restored from a track header")
+    session.call("pressRow", second_track, "Epsilon", "false")
+    session.wait(lambda s: s["editor"].startswith("## Epsilon"), "second presentation's own slide")
+    session.call("pressRow", first_track, first_track, "false")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "first track restores its slide")
 
-    # Where each was left outlives the window.
+    # A block is a structural selection and keeps its presentation's preview target.
+    gamma = json.loads(session.call("previewState"))["slide"]
+    session.call("pressRow", first_track, "Intro", "false")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro"), "block selection")
+    choose(session, "CM2")
+    session.wait(lambda s: s["editor"].startswith("## Epsilon"), "top bar uses the same history")
+    session.call("pressRow", first_track, first_track, "false")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro"), "track restores the selected block")
+    assert json.loads(session.call("previewState"))["slide"] == gamma
+    session.call("mode", "sheet")
+    assert json.loads(session.call("previewState"))["slide"] == gamma
+    assert session.call("click", "Editor").strip() == "true"
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro"), "same block in the editor")
+
     session.persisted()
     session.restart()
-    session.wait(lambda s: s["doc"] == str(session.second) and s["render"] == "ok", "resumed")
-    choose(session, "CM1")
-    session.wait(lambda s: s["editor"].startswith("## Gamma"), "resumed in the other")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro") and s["render"] == "ok", "block resumed")
+    assert json.loads(session.call("previewState"))["slide"] == gamma
+    session.call("select", "Gamma", "single")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "slide to remember")
+    choose(session, "CM2")
+    session.wait(lambda s: s["editor"].startswith("## Epsilon"), "inactive presentation resumed after restart")
+
+    # Change an inactive presentation, so its remembered position must be resolved on return.
+    moved = original.replace("## Gamma\n\nthird\n\n", "").replace("## Welcome", "## Gamma\n\nthird\n\n## Welcome")
+    session.first.write_text(moved)
+    session.call("set", "overview", "true")
+    session.call("mode", "timeline")
+    session.until(lambda: [r["title"] for r in overview(session)["views"][0]["rows"]].index("Gamma")
+                  < [r["title"] for r in overview(session)["views"][0]["rows"]].index("Welcome"),
+                  "inactive timeline moved")
+    session.call("pressRow", first_track, first_track, "false")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "moved slide restored by identity")
+    choose(session, "CM2")
+    session.first.write_text(moved.replace("## Gamma\n\nthird\n\n", ""))
+    session.until(lambda: all(r["title"] != "Gamma" for r in overview(session)["views"][0]["rows"]),
+                  "inactive slide removed")
+    session.call("pressRow", first_track, first_track, "false")
+    session.wait(lambda s: s["editor"].startswith("## Welcome"), "nearest slide after deletion")
+    session.first.write_text(original)
+    session.call("set", "overview", "false")
+    session.wait(lambda s: "Gamma" in titles(s), "source restored")
+    session.call("select", "Gamma", "single")
+    session.wait(lambda s: s["editor"].startswith("## Gamma"), "Gamma selected again")
 
     # A presentation opened alone: nothing to choose, the same slide.
     session.call("openFolder", first)
