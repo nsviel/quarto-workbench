@@ -373,11 +373,6 @@ ShellRoot {
             mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
         }
 
-        function timelineHeightZoom(): void {
-            const slider = named(window.contentItem, "timelineTrackZoom");
-            mouse.mouseClick(slider, slider.width - 8, slider.height / 2);
-        }
-
         // A wheel notch over the lane of the timeline.
         function timelineWheel(x: int, delta: int, modifiers: int): void {
             const line = named(named(window.contentItem, "overview"), "timeline");

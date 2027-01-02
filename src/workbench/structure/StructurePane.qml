@@ -727,9 +727,14 @@ Item {
                     visible: root.timelined
                     compact: true
                     quiet: true
-                    text: timeline.item?.timed ? "Time" : "Slides"
+                    text: timeline.item?.timed ? "Time" : "Source"
                     tooltip: timeline.item?.timed ? "Switch to slide positions" : "Switch to planned time"
                     onClicked: root.app.timelineTime = !timeline.item?.timed
+                },
+                Shared.Caption {
+                    visible: root.timelined
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Zoom"
                 },
                 // The scale of the timeline, also with Ctrl and the wheel.
                 Shared.ThinSlider {
@@ -757,25 +762,6 @@ Item {
                     glyph: "󰡏"
                     tooltip: "Show the longest presentation whole"
                     onClicked: timeline.item?.fit()
-                },
-                Shared.Caption {
-                    visible: root.timelined
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Height"
-                },
-                Shared.ThinSlider {
-                    objectName: "timelineTrackZoom"
-                    visible: root.timelined
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 65
-                    accent: Shared.Config.accent
-                    handleShown: true
-                    from: 0.75
-                    to: 2
-                    stepSize: 0
-                    value: root.app.timelineTrackZoom
-                    Accessible.name: "Vertical zoom"
-                    onMoved: root.app.timelineTrackZoom = value
                 },
                 Shared.PopupActionButton {
                     objectName: "foldAll"

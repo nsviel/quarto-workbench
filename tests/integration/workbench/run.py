@@ -5006,20 +5006,11 @@ def time_scenario(session):
     assert header["height"] == 30 and header["boundary"] == 1
     assert alpha["ground"] == beta["ground"] != header["fill"] and beta["separator"] == 1
 
-    session.call("timelineHeightZoom")
-    vertical = wait(lambda line: cell(line, 0, "Alpha").get("height", 0) > alpha["height"] + 20,
-                    "height slider increases thumbnail space")
-    assert vertical["unit"] == timed["unit"] and vertical["content"] == timed["content"]
-    assert cell(vertical, 0, "Alpha")["width"] == alpha["width"]
-    assert vertical["tracks"][0]["blocks"][0]["width"] == header["width"]
-    check_ratio(vertical)
-
     session.call("timelineWheel", 400, 120, CTRL)
-    horizontal = wait(lambda line: line["unit"] > vertical["unit"], "horizontal Time zoom")
-    assert cell(horizontal, 0, "Alpha")["height"] == cell(vertical, 0, "Alpha")["height"]
+    horizontal = wait(lambda line: line["unit"] > timed["unit"] and fills(line, 2), "horizontal Time zoom")
+    assert cell(horizontal, 0, "Alpha")["height"] == alpha["height"]
     assert cell(horizontal, 0, "Beta")["time"] == beta["time"]
     assert cell(horizontal, 0, "Beta")["width"] == horizontal["unit"] * 2
-    session.call("set", "timelineTrackZoom", "1")
     session.call("set", "timelineTimeZoom", str(timed["unit"]))
     wait(lambda line: line["unit"] == timed["unit"] and fills(line, 2), "zoom restored")
 

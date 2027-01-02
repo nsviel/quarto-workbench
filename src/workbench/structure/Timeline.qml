@@ -196,8 +196,7 @@ Item {
         let y = 0;
         return tracks.map((track, i) => {
             const slideY = slideTops[i];
-            const base = heights[i] ?? Math.max(minimums[i], available / count);
-            const height = Math.max(84, slideY + pad + (base - slideY - pad) * app.timelineTrackZoom);
+            const height = heights[i] ?? Math.max(minimums[i], available / count);
             const place = {y, height, slideY, slideHeight: height - slideY - pad};
             y += height + 1;
             return place;
