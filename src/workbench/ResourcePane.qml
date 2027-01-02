@@ -409,10 +409,6 @@ ColumnLayout {
                                 elide: Text.ElideMiddle
                             }
                         }
-                        Shared.StatusTooltip {
-                            visible: handle.containsMouse
-                            text: cell.modelData.name
-                        }
                         Handle {
                             id: handle
                             anchors.fill: parent
