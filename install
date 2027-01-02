@@ -1,76 +1,81 @@
 #!/usr/bin/env bash
-# Installs Quarto Workbench for the current account. Arch Linux only.
-# Never uses sudo: missing system packages are listed with the command to run. q2 is not installed here.
-# Usage: ./install [--check]
-#   ./install          copies the application under $XDG_DATA_HOME/quarto-workbench and switches `current` to it;
-#                      the sources can then be removed. Running it again does nothing that is already done.
-#   ./install --check  read only: succeeds when this version is the installed one and is complete.
+# Install or verify a self-contained Quarto Workbench release on Arch Linux.
 set -euo pipefail
+umask 077
+
 repo=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)
 source "$repo/bin/common.sh"
-# What an installation is made of: the application runs from this copy alone.
-shipped=(install packages.arch LICENSE shell.qml bin share src plugins)
-mapfile -t packages < <(grep -Ev '^[[:blank:]]*(#|$)' "$repo/packages.arch")
-# The window works without them; one action each does not.
-optional=(hyprpicker:'colour pipette' kitty:'Open in terminal' wl-clipboard:'file clipboard'
-    xdg-utils:'open a resource' glib2:'trash and open in Files operations' libnotify:'launcher messages')
+source "$repo/distribution/scripts/installer-ui.sh"
 
-say() { printf '%s\n' "$*"; }
-die() { printf 'install: %s\n' "$*" >&2; exit 1; }
-scratch=()
-trap 'for path in "${scratch[@]}"; do rm -rf -- "$path"; done' EXIT
+phase=
+log=
+install_phase() {
+    [[ ! $phase ]] || ui_verdict ok "$phase"
+    phase=$1
+}
+die() {
+    ui_verdict error "$*" >&2
+    exit 1
+}
+trap 'status=$?; die "${phase:-Installation} (exit $status).${log:+ Log: $log}"' ERR
 
 (( $# == 0 )) || [[ $# == 1 && $1 == --check ]] || die 'Usage: ./install [--check]'
-(( EUID != 0 )) || die 'run it as your own account, not as root.'
-command -v pacman >/dev/null || die 'only Arch Linux is supported.'
+(( EUID != 0 )) || die 'Run ./install with your user account.'
+if (( $# )); then
+    ui_title 'Quarto Workbench' 'Installation verification'
+else
+    ui_title 'Quarto Workbench' 'Installation · local release'
+fi
+
+payload=(install packages.arch LICENSE shell.qml bin distribution src plugins share)
+launcher=$HOME/.local/bin/quarto-workbench
+launcher_target=$app_dir/current/bin/quarto-workbench
+entry=$data_home/applications/quarto-workbench.desktop
+entry_target=$app_dir/current/share/quarto-workbench.desktop
+scratch=()
+published_links=()
+committed=0
+cleanup() {
+    local path
+    if (( ! committed )); then
+        for path in "${published_links[@]}"; do rm -f -- "$path"; done
+    fi
+    for path in "${scratch[@]}"; do rm -rf -- "$path"; done
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+archive() {
+    tar -C "$1" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+        --mode='u+rwX,go+rX,go-w' --exclude=__pycache__ --exclude='*.py[cod]' -cf - -- "${payload[@]}"
+}
+release_identity() {
+    archive "$1" | sha256sum | cut -d ' ' -f1
+}
+link_matches() {
+    [[ $(readlink -- "$2" 2>/dev/null) == "$1" ]]
+}
 
 check_packages() {
     local missing entry
-    missing=$(pacman -T "${packages[@]}") || true
-    [[ -z $missing ]] || die "missing packages. Run:
-    sudo pacman -S --needed $(tr '\n' ' ' <<< "$missing")"
+    local -a packages
+    local -a optional=(hyprpicker:'colour pipette' kitty:'Open in terminal' wl-clipboard:'file clipboard'
+        xdg-utils:'open a resource' glib2:'trash and open in Files operations' libnotify:'launcher messages')
+    command -v pacman >/dev/null || die 'Arch Linux is required.'
+    command -v flock >/dev/null || die 'Install util-linux for the installation lock.'
+    mapfile -t packages < <(grep -Ev '^[[:blank:]]*(#|$)' "$repo/packages.arch")
+    if ! missing=$(pacman -T "${packages[@]}"); then
+        [[ $missing ]] || die 'pacman could not verify the required packages.'
+        ui_verdict error 'Required Arch packages are missing.' >&2
+        printf '    sudo pacman -S --needed %s\n' "$(tr '\n' ' ' <<< "$missing")" >&2
+        exit 1
+    fi
     for entry in "${optional[@]}"; do
-        pacman -T "${entry%%:*}" >/dev/null || say "Optional: ${entry%%:*} is not installed (${entry#*:})."
+        pacman -T "${entry%%:*}" >/dev/null ||
+            ui_verdict warning "Optional package ${entry%%:*} is missing (${entry#*:})."
     done
-}
-
-# The content of the shipped files: the name of an installed version.
-release_identity() (
-    set -o pipefail
-    cd -- "$repo" && find "${shipped[@]}" -type f ! -path '*/__pycache__/*' -print0 | LC_ALL=C sort -z |
-        xargs -0 -r sha256sum | sha256sum | cut -c1-20
-)
-
-# Copies the sources next to the installed versions; `current` does not move yet.
-stage_release() {
-    local identity staging
-    identity=$(release_identity) || die 'the sources cannot be read.'
-    release=$app_dir/releases/$identity
-    [[ ! -d $release ]] || return 0
-    ( umask 077 && mkdir -p -- "$app_dir/releases" )
-    staging=$(mktemp -d "$app_dir/releases/.staging.XXXXXXXX"); scratch+=("$staging")
-    ( cd -- "$repo" && tar -cf - --exclude=__pycache__ -- "${shipped[@]}" ) | tar -C "$staging" -xf -
-    mv -T -- "$staging" "$release"
-}
-
-# One rename: the previous version stays in use until the new one is complete. One earlier version is kept.
-activate_release() {
-    local previous old
-    previous=$(readlink -f -- "$app_dir/current" 2>/dev/null) || previous=
-    [[ $previous != "$release" ]] || return 0
-    ln -sfnT -- "releases/${release##*/}" "$app_dir/current.new"
-    mv -fT -- "$app_dir/current.new" "$app_dir/current"
-    for old in "$app_dir"/releases/*; do
-        [[ $old == "$release" || $old == "$previous" ]] || rm -rf -- "${old:?}"
-    done
-}
-
-check_installed() {
-    local current
-    current=$(readlink -f -- "$app_dir/current") && [[ ${current##*/} == "$(release_identity)" ]] &&
-        [[ $(readlink -- "$HOME/.local/bin/quarto-workbench") == "$app_dir/current/bin/quarto-workbench" ]] &&
-        [[ -e $data_home/applications/quarto-workbench.desktop ]] &&
-        plugins_current >/dev/null
+    find_q2 >/dev/null || ui_verdict warning 'Install Quarto 2 (q2) from https://github.com/quarto-dev/q2/releases.'
 }
 
 # Start a minimal shell that loads both plugins, offscreen, in a private runtime.
@@ -85,7 +90,7 @@ import QMLTermWidget 2.0
 
 ShellRoot {
     TextEdit { id: text }
-    QmdHighlighter { editor: text }
+    QmdHighlighter { editor: text.textDocument }
     // linearTextBlending only exists in the patched terminal built here.
     QMLTermWidget { visible: false; linearTextBlending: true }
     Component.onCompleted: { console.info("QWB_PROBE_READY"); Qt.callLater(Qt.quit); }
@@ -102,32 +107,32 @@ QML
 }
 
 install_plugins() {
-    local identity build imports previous
-    identity=$(plugins_identity) || die 'Quickshell or its Qt libraries cannot be read.'
+    local identity build temporary
+    identity=$(plugins_identity) || die 'Quickshell or its Qt libraries could not be read.'
     if plugins_present "$plugins_dir/$identity" &&
-        imports=$(plugins_import_path "$plugins_dir/$identity") && probe_plugins "$imports"; then
-        say 'Plugins: up to date'
+        probe_plugins "$plugins_dir/$identity/qml" >> "$log" 2>&1; then
+        ui_verdict ok 'Native plugins already validated'
         return
     fi
-    ( umask 077 && mkdir -p -- "$plugins_dir" "$cache_dir/downloads" )
-    # CMake and Ninja keep their paths: built in place, made visible by a link once it loads.
-    build=$(mktemp -d "$plugins_dir/build.XXXXXXXX"); scratch+=("$build")
-    say "Building the plugins (log: $cache_dir/build.log)"
-    { cmake -S "$repo/plugins" -B "$build" -G Ninja -DTERMINAL_DOWNLOAD_DIR="$cache_dir/downloads" &&
-        cmake --build "$build"; } > "$cache_dir/build.log" 2>&1 ||
-        { tail -n 30 "$cache_dir/build.log" >&2; die 'the plugins did not build.'; }
-    imports=$(plugins_import_path "$build") && plugins_present "$build" && probe_plugins "$imports" ||
-        die 'the built plugins do not load in Quickshell.'
-    rm -rf -- "${plugins_dir:?}/$identity"
-    ln -s -- "${build##*/}" "$plugins_dir/$identity"
-    scratch=("${scratch[@]/#$build}")
-    # An open window keeps reading its build: older ones only go while none runs.
-    if ! "$quickshell_binary" list --json --path "$repo/shell.qml" 2>/dev/null | grep -q '"pid"'; then
-        for previous in "$plugins_dir"/*; do
-            [[ $previous == "$plugins_dir/$identity" || $previous == "$build" ]] || rm -rf -- "$previous"
-        done
+
+    mkdir -p -- "$plugins_dir" "$cache_dir/downloads"
+    # CMake and Ninja embed their paths. Publish a link to the build after the probe.
+    build=$(mktemp -d "$plugins_dir/build.XXXXXXXX")
+    scratch+=("$build")
+    ui_block "Building native plugins. Log: $cache_dir/build.log"
+    if ! { cmake -S "$repo/plugins" -B "$build" -G Ninja -DTERMINAL_DOWNLOAD_DIR="$cache_dir/downloads" &&
+           cmake --build "$build"; } > "$cache_dir/build.log" 2>&1; then
+        tail -n 30 "$cache_dir/build.log" >&2
+        die "Native plugin build failed. Log: $cache_dir/build.log"
     fi
-    say 'Plugins: built and loaded'
+    plugins_present "$build" && probe_plugins "$build/qml" >> "$log" 2>&1 ||
+        die "The native plugins did not load in Quickshell. Log: $log"
+    temporary=$(mktemp -d -- "$plugins_dir/.publish.XXXXXXXX")
+    scratch+=("$temporary")
+    ln -s -- "${build##*/}" "$temporary/plugins"
+    mv -fT -- "$temporary/plugins" "$plugins_dir/$identity"
+    scratch=("${scratch[@]/#$build}")
+    ui_verdict ok 'Native plugins built and validated'
 }
 
 # Copy the data the Workbench had in the dotfiles. Originals stay; nothing here is overwritten.
@@ -135,10 +140,16 @@ copy_once() {
     local source=$1 destination=$2
     [[ -f $source && ! -e $destination && ! -L $destination ]] || return 0
     ( umask 077 && mkdir -p -- "${destination%/*}" )
-    cp --preserve=timestamps -- "$source" "$destination.part"
-    chmod 600 -- "$destination.part"
-    mv -- "$destination.part" "$destination"
-    say "Copied $source -> $destination"
+    local temporary
+    temporary=$(mktemp -- "${destination%/*}/.migration.XXXXXXXX")
+    scratch+=("$temporary")
+    cp --preserve=timestamps -- "$source" "$temporary"
+    if ln -T -- "$temporary" "$destination" 2>> "$log"; then
+        printf 'Copied %s -> %s\n' "$source" "$destination" >> "$log"
+    else
+        [[ -e $destination || -L $destination ]] || die "Could not copy $destination. Log: $log"
+    fi
+    rm -- "$temporary"
 }
 
 migrate_data() {
@@ -159,31 +170,86 @@ migrate_data() {
 }
 
 check_link() {
-    [[ ! -e $1 || -L $1 ]] || die "$1 exists and is not a link: it is left as it is."
+    if [[ -e $2 || -L $2 ]]; then
+        link_matches "$1" "$2" || die "Existing path retained: $2"
+    fi
 }
 
-link() {
-    local target=$1 link=$2
-    [[ $(readlink -- "$link" 2>/dev/null) != "$target" ]] || return 0
-    mkdir -p -- "${link%/*}"
-    ln -sfnT -- "$target" "$link"
+prepare_link() {
+    local target=$1 destination=$2 temporary
+    link_matches "$target" "$destination" && return 0
+    mkdir -p -- "${destination%/*}"
+    if [[ $destination != "$app_dir/current" ]]; then
+        ln -sT -- "$target" "$destination" || die "Could not publish $destination. Log: $log"
+        published_links+=("$destination")
+        return
+    fi
+    temporary=$(mktemp -d -- "${destination%/*}/.install.XXXXXXXX")
+    scratch+=("$temporary")
+    ln -s -- "$target" "$temporary/link"
+    mv -fT -- "$temporary/link" "$destination" || die "Could not activate $release. Log: $log"
 }
 
-launcher=$HOME/.local/bin/quarto-workbench
-entry=$data_home/applications/quarto-workbench.desktop
 if (( $# )); then
-    check_installed || exit 1
+    install_phase 'Installed release verified'
+    current=$(readlink -e -- "$app_dir/current") || die 'No active release. Run ./install.'
+    identity=$(release_identity "$repo")
+    [[ $current -ef $app_dir/releases/$identity && $(release_identity "$current") == "$identity" ]] ||
+        die 'The active release differs from these sources. Run ./install.'
+    link_matches "$launcher_target" "$launcher" && [[ -x $launcher ]] &&
+        link_matches "$entry_target" "$entry" && [[ -f $entry ]] ||
+        die 'The installed launcher or desktop entry is incomplete. Run ./install.'
+    build=$(plugins_current) && probe_plugins "$build/qml" ||
+        die 'The native plugins are missing, outdated or unloadable. Run ./install.'
+    install_phase ''
     exit 0
 fi
+
+install_phase 'Dependencies checked'
 check_packages
-check_link "$launcher"
-check_link "$entry"
-find_q2 >/dev/null || say 'Warning: q2 is not installed. The Workbench needs it: https://github.com/quarto-dev/q2/releases'
-stage_release
-repo=$release   # the plugins are built from the installed sources
+mkdir -p -- "$app_dir/releases" "$cache_dir"
+exec {lock}>>"$app_dir/install.lock"
+flock -w 60 "$lock" || die 'Another installation is in progress.'
+log=$cache_dir/install.log
+: > "$log"
+
+install_phase 'Release prepared'
+check_link "$launcher_target" "$launcher"
+check_link "$entry_target" "$entry"
+[[ ! -e $app_dir/current || -L $app_dir/current ]] || die "Existing path retained: $app_dir/current"
+identity=$(release_identity "$repo")
+release=$app_dir/releases/$identity
+stage=
+if [[ ! -d $release ]]; then
+    stage=$(mktemp -d -- "$app_dir/releases/.staging.XXXXXXXX")
+    scratch+=("$stage")
+    archive "$repo" | tar -C "$stage" -xpf -
+    [[ $(release_identity "$stage") == "$identity" ]] || die 'Sources changed while preparing the release. Retry ./install.'
+    repo=$stage
+else
+    [[ $(release_identity "$release") == "$identity" ]] || die "Installed release is damaged: $release"
+    repo=$release
+fi
+
+install_phase 'Native plugins validated'
 install_plugins
+if [[ $stage ]]; then mv -T -- "$stage" "$release"; fi
+
+install_phase 'User data checked'
 migrate_data
-activate_release
-link "$app_dir/current/bin/quarto-workbench" "$launcher"
-link "$app_dir/current/share/quarto-workbench.desktop" "$entry"
-say 'Installed. Start with: quarto-workbench [course folder]'
+
+install_phase 'Launchers and release active'
+if [[ ! -L $launcher ]]; then
+    prepare_link "$launcher_target" "$launcher"
+fi
+if [[ ! -L $entry ]]; then
+    prepare_link "$entry_target" "$entry"
+fi
+if [[ $(readlink -e -- "$app_dir/current" || :) != "$release" ]]; then
+    prepare_link "releases/${release##*/}" "$app_dir/current"
+fi
+committed=1
+install_phase ''
+ui_rule
+ui_verdict ok 'Quarto Workbench is ready'
+ui_block 'Start with: quarto-workbench [course folder]'

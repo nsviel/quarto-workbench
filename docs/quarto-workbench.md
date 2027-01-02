@@ -960,21 +960,38 @@ runs the provider's own command. The login is checked once that command ends.
 ./install --check  # read only
 ```
 
-Arch Linux only, under the user account, never with `sudo`. The script:
+Run the installer on Arch Linux from a checkout or an extracted release archive,
+under your user account. The terminal reports each completed phase, warnings and
+failures. The installer:
 
-1. checks the system packages of [`packages.arch`](../packages.arch) and, if some
-   are missing, shows the `sudo pacman -S --needed …` command then stops;
-2. copies the application into `$XDG_DATA_HOME/quarto-workbench/releases/<hash>`;
-3. compiles from that copy the two native plugins (highlighting, patched
-   `QMLTermWidget`) and checks that Quickshell loads them. The first run downloads
-   the pinned sources of qmltermwidget;
-4. copies the data of the former Workbench of the dotfiles (see below);
-5. switches the `current` link to this copy and links
-   `~/.local/bin/quarto-workbench` and the launcher entry.
+1. checks [the system packages](../packages.arch) and prints the
+   `sudo pacman -S --needed …` command if required packages are missing;
+2. takes an exclusive installation lock and stages a content-addressed release
+   under `$XDG_DATA_HOME/quarto-workbench/releases/`;
+3. reuses compatible native plugins, or builds the highlighter and patched
+   QMLTermWidget locally. Both paths test module loading in an isolated offscreen
+   Quickshell. The first build downloads the pinned QMLTermWidget sources if
+   absent from the cache;
+4. copies any missing data from the former dotfiles Workbench as described below;
+5. prepares the stable command and desktop links, then switches `current` with
+   a single rename. An already open window continues using its release.
 
-The installed environment does not depend on the sources: they can be moved or
-deleted. A failure before step 5 leaves the previous version in service, and an
-earlier version is kept.
+Run `./install` from the new archive to update. The extracted archive can be
+removed after installation. An unsuccessful activation keeps the existing
+`current` and removes any launcher links created by that attempt. Existing
+foreign paths at the launcher or desktop entry are reported and preserved.
+Successful copies of legacy data remain available if a later phase fails.
+
+To return to a retained release, run its `install` from
+`$XDG_DATA_HOME/quarto-workbench/releases/<hash>/`, then reopen Workbench.
+The retained releases and plugin builds may still be in use by open windows.
+The pre-harmonization installer can prune older releases and plugin builds.
+
+Use `./install --check` from the archive or active installation to compare the
+release contents, verify both launcher links and probe the native plugins.
+Verification leaves the installation and user profile unchanged. Installation
+diagnostics and compiler output go to `install.log` and `build.log` in
+`${XDG_CACHE_HOME:-$HOME/.cache}/quarto-workbench/`.
 
 `q2` (Quarto 2) is not installed by Workbench: it is a program of the machine,
 provided by the dotfiles or its
@@ -1229,7 +1246,7 @@ node tests/test_context.mjs
 tests/install.sh
 ```
 
-`--plugins` receives the import path that `./install` produces
+`--plugins` receives the import path assembled by the installed launcher
 (`<build>/terminal-resources:<build>/qml`). Without it, the colour, folding and
 sign-in scenarios do not run: that is not a qualification.
 
@@ -1636,7 +1653,11 @@ already placed elsewhere, runs `tests/install.sh`, builds
 `dist/quarto-workbench.tar.gz` from that commit then creates the release and its
 tag. To fix a published release, publish a higher version without moving the tag.
 
-Contract of the archive: a `quarto-workbench/` folder holding `install` (copies
-everything under `$XDG_DATA_HOME/quarto-workbench/` and switches `current`,
-without depending on the sources), `install --check` (read only) and, as needed,
-`packages.arch`.
+The archive extracts to `quarto-workbench/` and includes the installer, package
+list, terminal presentation code, launcher assets, application and native plugin
+sources. It supports `./install` and `./install --check` without Git metadata.
+
+To qualify a specific archive and an upgrade from an extracted older release,
+run `tests/install.sh` with `QWB_TEST_ARCHIVE` set to the tarball and
+`QWB_TEST_LEGACY` set to the older release directory. Use
+`QWB_TEST_DOWNLOADS` to provide an offline copy of the pinned terminal source.

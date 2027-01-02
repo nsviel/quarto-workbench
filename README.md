@@ -2,7 +2,7 @@
 
 A Quickshell desktop editor for Quarto Reveal.js presentations on Arch Linux. Open a project folder to navigate slides, edit `.qmd` source, and preview rendered presentations.
 
-Download `quarto-workbench.tar.gz` from the [latest stable release](https://github.com/nsviel/quarto-workbench/releases/latest). Install [Quarto 2 (`q2`)](https://github.com/quarto-dev/q2/releases) separately and make it available on your PATH. The installer lists missing Arch packages and compiles native plugins locally. It needs access to GitHub during installation.
+Download `quarto-workbench.tar.gz` from the [latest stable release](https://github.com/nsviel/quarto-workbench/releases/latest). Install [Quarto 2 (`q2`)](https://github.com/quarto-dev/q2/releases) separately and make it available on your PATH. The installer lists missing Arch packages and compiles native plugins locally. The first native build downloads pinned sources from GitHub if they are absent from the local cache.
 
 ```sh
 tar -xzf quarto-workbench.tar.gz
@@ -11,7 +11,7 @@ cd quarto-workbench
 quarto-workbench
 ```
 
-Choose **Open folder** on first launch, or pass a project directory to `quarto-workbench`. Run `./install --check` from the extracted archive to verify the installed version.
+Choose **Open folder** on first launch, or pass a project directory to `quarto-workbench`. Run `./install --check` from the extracted archive to verify the active release, launchers and native plugins. To update, run `./install` from the new archive. Installation logs are in `${XDG_CACHE_HOME:-$HOME/.cache}/quarto-workbench/`. See the [installation guide](docs/quarto-workbench.md#installation) for the installed layout and recovery.
 
 See the [v0.1.0 documentation](https://github.com/nsviel/quarto-workbench/blob/v0.1.0/docs/quarto-workbench.md) for the current stable release. The [documentation on `main`](docs/quarto-workbench.md) covers current development.
 
@@ -68,7 +68,7 @@ keeps its own rendering and place in the source. Code cells run only when asked,
 Workbench is built around a QML interface, a Python backend and native plugins.
 
 ```text
-install, bin/, share/              Installation and launch
+install, bin/, distribution/, share/  Installation and launch
 shell.qml                          Quickshell entry point
 src/workbench/                     The window and its Resources and preview panes
   layout/ dock/ diagnostics/       Columns and headers, assistant and terminal dock, diagnostics

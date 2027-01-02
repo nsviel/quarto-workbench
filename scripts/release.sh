@@ -19,7 +19,7 @@ head=$(git rev-parse HEAD)
 refs=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}") || die 'the tags of origin cannot be read.'
 tagged=$(printf '%s\n' "$refs" | tail -n 1 | cut -f1)
 [ -z "$tagged" ] || [ "$tagged" = "$head" ] || die "$tag already designates another commit: choose a new version."
-sh tests/install.sh
+bash tests/install.sh
 mkdir -p dist
 git archive --format=tar.gz --prefix="$name/" -o "dist/$name.tar.gz" "$head"
 gh release create "$tag" "dist/$name.tar.gz" --target "$head" --title "$name $tag" --latest "$@"
