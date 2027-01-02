@@ -332,6 +332,7 @@ class Renderer(threading.Thread):
         self.failed.pop(str(path), None)
         self.publish("render", doc=str(path), state="ok", log=log, warnings=len(warnings), exact=exact,
              slides=len(deck.slides), rev=document.revision,
+             fragmentCounts=[slide["fragments"] for slide in deck.slides],
              numbers={node: [index + 1 for index in indexes] for node, indexes in mapping.items()},
              skippedCode=executable and not executed)
         with self.lock:

@@ -424,6 +424,7 @@ ShellRoot {
             return JSON.stringify({visible: preview.visible, height: preview.height,
                 width: preview.width, detail: preview.detail, number: named(preview, "slideNumber").text, maximized: preview.maximized,
                 slide: preview.slide?.hash ?? "", image: preview.image.split("/").pop(),
+                fragment: preview.fragment, fragments: preview.fragments, capturedFragment: preview.exact?.fragment ?? -1,
                 board: named(window.contentItem, "overview").visible,
                 boardHeight: named(window.contentItem, "overview").height});
         }

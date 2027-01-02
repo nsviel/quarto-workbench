@@ -29,32 +29,45 @@ ColumnLayout {
         step = back ? Math.max(0, (pages?.length ?? 1) - 1)
             : Math.max(0, part);
         toLastState = false;
-        fragment = -1;
-        exact = null;
+        resetFragments();
         if (back)
             app.showPart(step);
     }
     onPartChanged: if (step !== Math.max(0, part)) {
         step = Math.max(0, part);
+        resetFragments();
+    }
+    onNumberingChanged: if (numbering) resetFragments()
+
+    function resetFragments() {
         fragment = -1;
         exact = null;
     }
-    onImagesChanged: exact = null
 
     // The states of a quiz slide first, then the neighbouring slide.
     function go(direction) {
         const next = step + direction;
         if (next >= 0 && next < pages.length) {
             step = next;
-            exact = null;
+            resetFragments();
             app.showPart(next);
-            return;
+            return true;
         }
         const id = app.neighbourSlide(direction);
         if (!id)
-            return;
+            return false;
         toLastState = direction < 0;
         app.showSlide(id, slide.doc);
+        return true;
+    }
+
+    function wheelStep(direction) {
+        const shown = fragment < 0 ? fragments : fragment;
+        const next = shown + direction;
+        if (next >= 0 && next <= fragments)
+            request(step, next);
+        else if (go(direction) && direction > 0 && fragments > 0)
+            request(step, 0);
     }
 
     function browseWheel(event) {
@@ -80,22 +93,33 @@ ColumnLayout {
 
         event.accepted = true;
         const phased = event.phase !== Qt.NoScrollPhase;
-        if (!phased && !wheelBurst.running && !pixels.y && Math.abs(angles.y) >= 120
-                && event.device?.type !== PointerDevice.TouchPad) {
-            go(delta.y < 0 ? 1 : -1);
+        if (!phased && !pixels.y && event.device?.type !== PointerDevice.TouchPad) {
+            detent.restart();
+            detent.remainder += angles.y;
+            const clicks = Math.trunc(detent.remainder / 120);
+            detent.remainder -= clicks * 120;
+            for (let count = 0; count < Math.abs(clicks); count++)
+                wheelStep(clicks < 0 ? 1 : -1);
             return;
         }
 
-        // A gesture turns one page. For devices without scroll phases, silence ends the burst.
+        // A touchpad gesture advances once. Without phases, silence ends the gesture.
         if (!phased)
             wheelBurst.restart();
         if (!wheelBurst.turned) {
             wheelBurst.travel += delta.y / (pixels.y ? 48 : 120);
             if (Math.abs(wheelBurst.travel) >= 1 - 1e-6) {
                 wheelBurst.turned = true;
-                go(wheelBurst.travel < 0 ? 1 : -1);
+                wheelStep(wheelBurst.travel < 0 ? 1 : -1);
             }
         }
+    }
+
+    Timer {
+        id: detent
+        interval: 180
+        property int remainder: 0
+        onTriggered: remainder = 0
     }
 
     Timer {
@@ -116,6 +140,7 @@ ColumnLayout {
         : !app.renderNumbering(slide?.doc ?? backend.current) ? "Outdated" : "Up to date"
     readonly property var numbering: slide ? app.renderNumbering(slide.doc) : null
     readonly property var pages: numbering?.numbers[slide.id] ?? []
+    readonly property int fragments: numbering?.fragmentCounts?.[pages[step] - 1] ?? exact?.fragments ?? 0
     readonly property string navigationNumber: {
         if (!slide)
             return "";
@@ -131,18 +156,15 @@ ColumnLayout {
     function request(nextStep, nextFragment) {
         if (!slide)
             return;
+        fragment = nextFragment;
         backend.send("preview", {doc: slide.doc, hash: slide.hash, step: nextStep, fragment: nextFragment});
     }
 
     function received(event) {
-        if (event.type !== "preview" || !slide || event.doc !== slide.doc || event.hash !== slide.hash)
-            return;
-        step = event.step;
-        fragment = event.fragment;
-        fragments = event.fragments;
-        exact = event;
+        if (event.type === "preview" && slide && event.doc === slide.doc && event.hash === slide.hash
+                && event.step === step && event.fragment === fragment)
+            exact = event;
     }
-    property int fragments: 0
 
     // Height at which the slide takes the whole width, its controls right under it.
     function heightFor(wide) {

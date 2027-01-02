@@ -364,9 +364,11 @@ DESCRIBE = """(() => {
     const at = Reveal.getIndices(slide);
     const heading = slide.querySelector(':scope > h1, :scope > h2') || slide.querySelector('h1, h2');
     legend = slide.getAttribute('legend') || slide.dataset.legend || legend;
+    const fragments = [...slide.querySelectorAll('.fragment')];
+    const steps = new Set(fragments.map(fragment => fragment.getAttribute('data-fragment-index') ?? fragment));
     return {h: at.h, v: at.v || 0, id: slide.id || '', title: heading ? heading.textContent : '',
             quiz: slide.dataset.quizNumber || '', html: clean(slide), legend,
-            fragments: slide.querySelectorAll('.fragment').length};
+            fragments: steps.size};
   });
 })()"""
 

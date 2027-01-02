@@ -855,6 +855,9 @@ def arrows_scenario(session):
     def on(title):
         session.wait(lambda s: s["editor"].startswith("## " + title), title, 15)
 
+    session.first.write_text(session.first.read_text().replace(
+        "third", 'third\n\n[first]{.fragment fragment-index="0"} [together]{.fragment fragment-index="0"}'
+                 '\n\n[second]{.fragment fragment-index="1"}'))
     session.wait(lambda s: True, "empty window")
     session.call("openFolder", session.course)
     session.wait(lambda s: s["render"] == "ok", "first render")
@@ -880,6 +883,35 @@ def arrows_scenario(session):
     on("Beta")
     session.call("key", 0x01000012)
     on("Alpha")
+
+    # Reveal fragment groups are steps between rendered pages, in either direction.
+    def wheel(delta, count=1):
+        session.call("previewWheel", 0, delta, count, 0)
+
+    def fragment(index):
+        def read():
+            state = json.loads(session.call("previewState"))
+            return state if state["fragment"] == index and state["capturedFragment"] == index else None
+        shown = session.until(read, f"fragment {index} captured", 10)
+        assert shown["fragments"] == 2, shown
+
+    session.call("select", "Beta", "single")
+    wheel(-120)
+    on("Gamma")
+    fragment(0)
+    wheel(-120)
+    fragment(1)
+    wheel(-120)
+    fragment(2)
+    wheel(-120)
+    on("{.center}")
+    wheel(120)
+    on("Gamma")
+    assert json.loads(session.call("previewState"))["fragment"] == -1
+    wheel(120, 2)
+    fragment(0)
+    wheel(120)
+    on("Beta")
 
 
 # Stands for the Teaching quiz filter: a question slide, then one slide per .answer block.
@@ -1056,12 +1088,21 @@ def quiz_scenario(session, shots=None):
     session.call("select", "Before", "single")
     wheel(120)
     assert parts()["cursor"] == "Before", parts()
-    wheel(-240)
-    shown(-1, quiz, "one page even for a large delta")
+    wheel(-120)
+    session.until(lambda: parts()["cursor"] == quiz and parts()["step"] == 0, "one page for one detent")
+    def preview():
+        return json.loads(session.call("previewState"))
+    count = preview()["fragments"]
+    assert count > 0, "the rendered question has a fragment"
+    for index in range(count + 1):
+        session.until(lambda: preview()["capturedFragment"] == index, f"question fragment {index}")
+        assert parts()["cursor"] == quiz and parts()["step"] == 0, parts()
+        if index < count:
+            wheel(-120)
     wheel(-20, 5)
     assert parts()["step"] == 0, parts()
-    wheel(-20, 9)
-    shown(1, "Answer 1", "one page for a run of fractional detents")
+    wheel(-20, 1)
+    shown(1, "Answer 1", "one page for one accumulated detent")
     session.call("previewWheel", 120, 0, 1, 0)
     session.call("previewWheel", 0, -120, 1, 0x04000000)
     assert parts()["step"] == 1, parts()

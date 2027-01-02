@@ -164,9 +164,9 @@ Then, after a separator:
 - **Present** opens the current presentation at its first slide, in a Chromium
   window (see [Presenting](#presenting)).
 
-Scroll down over the slide image to go to the next rendered page, or up for the
-previous page, in Editor and Overview. The wheel follows the same order as the
-buttons below the slide, including quiz pages. A touchpad gesture moves one page.
+Scroll over the slide image in Editor or Overview. Each wheel detent or touchpad
+gesture moves one step. Scroll down to reveal the next fragment or open the next
+rendered page, including quiz pages. Scroll up to reverse that sequence.
 
 A click on the Slide header folds the preview. In Overview, Assistant can stay
 open beside the folded preview. In Editor, until their splitters have been
