@@ -5,11 +5,9 @@ import QtQuick.Shapes
 import "../../ui" as Shared
 
 // The structures of the source as brackets in the margin, over the line numbers and a few lanes.
-// Pointing at one tints its lines and names it after its first line, where nothing is hidden; a click
-// on the guide or the name selects or deselects it, a right click lists what to do with it. A guide
-// that can fold starts from a triangle on its first line, pointing down when open and right when
-// folded; the triangle folds, the line under it selects. Folded, the triangle stands alone and the
-// ellipsis after the header selects in place of the guide.
+// Pointing at one tints its lines. A click on the guide selects or deselects the structure, and a
+// right click opens its menu. The triangle folds the structure; it points down when open and right
+// when folded. The ellipsis after a folded header selects in place of the guide.
 // Paragraphs only show under the pointer. The text itself is left to the editor.
 Item {
     id: root
@@ -18,7 +16,7 @@ Item {
     required property var view          // its Flickable
     required property var field         // its TextEdit
     required property real lanesX       // where the lanes start, after the line numbers
-    property var boxes: []              // {first, last, kind, label, node, top, bottom, lane, endX, endY, endHeight}
+    property var boxes: []              // {first, last, kind, label, node, top, bottom, lane}
     property var hovered: null
     // What has a delegate: the guides of the lines on screen and of a screen around them.
     readonly property var drawn: {
@@ -66,15 +64,13 @@ Item {
         const rect = offset => field.positionToRectangle(folding.shown(offset));
         boxes = list.map(item => {
             const head = rect(starts[item.first - first]);
-            const after = item.first - first + 1;
-            const end = rect(after < starts.length ? starts[after] - 1 : field.length);
             const next = item.last - first + 1;
             // A slide goes on over the room to write after it.
             const tail = item.kind === "slide" || item.kind === "section"
                 ? rect(starts[editor.roomEnd(item.last) - first])
                 : rect(next < starts.length ? starts[next] - 1 : field.length);
-            return Object.assign({top: head.y, bottom: tail.y + tail.height, endX: end.x, endY: end.y,
-                endHeight: end.height, headHeight: head.height, away: folding.hides(item.first - first),
+            return Object.assign({top: head.y, bottom: tail.y + tail.height,
+                headHeight: head.height, away: folding.hides(item.first - first),
                 foldable: folding.foldable(item), folded: !!folding.folded(item),
                 lane: Math.min(lanes - 1, depth.get(item))}, item);
         });
@@ -123,17 +119,6 @@ Item {
 
     function release() {
         leave.restart();
-    }
-
-    // Going along the first line towards the name keeps it there.
-    function travel(y) {
-        if (!hovered)
-            return;
-        const line = y + view.contentY;
-        if (line >= hovered.endY - 4 && line < hovered.endY + hovered.endHeight + 4)
-            leave.stop();
-        else if (!leave.running)
-            leave.start();
     }
 
     // A click selects the structure, a second one leaves it. A right click keeps it selected for
@@ -257,38 +242,6 @@ Item {
             root.view.contentY = Math.max(0, Math.min(root.view.contentHeight - root.view.height,
                 root.view.contentY - step));
             root.hovered = root.at(wheel.x, wheel.y);
-        }
-    }
-
-    // The name, after the first line of the structure, only while it is pointed at.
-    Rectangle {
-        id: chip
-        objectName: "structureLabel"
-        visible: root.hovered !== null && !root.hovered.folded
-        x: root.width + (root.hovered ? Math.max(0, Math.min(root.hovered.endX + 12,
-            root.view.width - width - 12)) : 0)
-        y: root.hovered ? Math.max(0, root.hovered.endY - root.view.contentY) : 0
-        width: name.implicitWidth + 10
-        height: name.implicitHeight + 2
-        radius: Shared.Config.controlRadius
-        color: Shared.Config.surfaceRaised
-        border.color: root.hovered ? root.colour(root.hovered.kind) : "transparent"
-
-        Shared.Caption {
-            id: name
-            anchors.centerIn: parent
-            text: root.hovered?.label ?? ""
-            color: Shared.Config.textSecondary
-            font.pixelSize: Shared.Config.popupFontMini
-        }
-        MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: Qt.PointingHandCursor
-            onEntered: leave.stop()
-            onExited: leave.restart()
-            onClicked: mouse => root.act(root.hovered, mouse.button, this, mouse.x, mouse.y)
         }
     }
 

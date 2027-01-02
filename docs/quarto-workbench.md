@@ -485,9 +485,9 @@ of its slides. Paragraphs only appear under the pointer.
 
 | Gesture in the margin | Effect |
 |---|---|
-| Hovering a bracket | lines tinted, name after the first line |
+| Hovering a bracket | lines tinted |
 | Hovering right of the brackets | paragraph, else the innermost structure |
-| Click on the bracket or the name | selects the whole structure, delimiters included, without scrolling; a second click deselects it |
+| Click on the bracket | selects the whole structure, delimiters included, without scrolling; a second click deselects it |
 | Right click | selects it, then **Copy**, **Duplicate**, **Delete**, **Ask the assistant** |
 
 **Structure selection.** A click in the margin, or keyboard expansion to several

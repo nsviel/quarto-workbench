@@ -999,7 +999,7 @@ ShellRoot {
             const closing = named(item, "foldClosing");
             return JSON.stringify({marker: marker.text, closing: closing.text,
                 afterMarker: !closing.visible || closing.x >= marker.x + marker.width,
-                label: named(pane("EditorPane").margin, "structureLabel").visible});
+                label: !!named(pane("EditorPane").margin, "structureLabel")});
         }
         function clickFold(line: int): bool {
             const item = named(window.contentItem, "fold:" + line);
@@ -1020,19 +1020,13 @@ ShellRoot {
                 mouse.mouseClick(margin, x, y, button);
             else
                 mouse.mouseMove(margin, x, y);
-            return JSON.stringify({hovered: margin.hovered?.label ?? "", contentY: margin.view.contentY});
+            return JSON.stringify({hovered: margin.hovered?.label ?? "", contentY: margin.view.contentY,
+                label: !!named(margin, "structureLabel")});
         }
 
         function assistantScope(): string {
             const dock = pane("Dock");
             return window.dockKind + " " + (dock.panel(dock.assistant)?.scope ?? "");
-        }
-
-        // The name of the structure pointed at, clicked where it stands.
-        function clickLabel(): void {
-            const label = named(pane("EditorPane").margin, "structureLabel");
-            mouse.mouseMove(label, label.width / 2, label.height / 2);
-            mouse.mouseClick(label, label.width / 2, label.height / 2);
         }
 
         // A click in the source, right where the cursor already is.

@@ -1366,7 +1366,7 @@ def selection_scenario(session):
 
 
 def margin_scenario(session, shots=None):
-    """The brackets of the margin: hover names one, a click selects it, the menu acts on it."""
+    """The margin highlights brackets on hover, selects them on click, and opens their menu."""
     def state():
         return json.loads(session.call("editorState"))
 
@@ -1397,20 +1397,15 @@ def margin_scenario(session, shots=None):
     assert [found[name]["lane"] for name in ("columns", "column", "fragment")] == [0, 1, 2], found
     line = found["fragment"]["height"] / 3
 
-    # Hovering a guide names it; right of the guides, the paragraph shows.
+    # Hovering identifies the guide without showing a label.
     fragment = found["fragment"]
-    assert point(fragment["x"], fragment["y"])["hovered"] == "fragment"
+    hover = point(fragment["x"], fragment["y"])
+    assert hover["hovered"] == "fragment" and not hover["label"], hover
     if shots:
         session.grab(shots / "margin-hover.png")
     paragraph = found["paragraph"] if found["paragraph"]["top"] < found["columns"]["top"] else None
     assert paragraph, found
     assert point(fragment["x"], found["columns"]["top"] - 2 * line - 2)["hovered"] == "paragraph"
-
-    # Its name, after the first line, selects it too.
-    point(fragment["x"], fragment["y"])
-    session.call("clickLabel")
-    assert selected() == "::: {.fragment}\ninside\n:::", selected()
-    session.call("keyWith", LEFT, ALT | SHIFT)
 
     # A click selects all of it, delimiters included, without scrolling; Shrink comes back.
     cursor = state()["cursor"]
@@ -1426,16 +1421,11 @@ def margin_scenario(session, shots=None):
     session.call("keyWith", LEFT, ALT | SHIFT)
     assert selected() == "" and not state()["block"] and state()["cursor"] == cursor, state()
 
-    # A second click on a selected structure leaves it, by its bracket as by its name.
+    # A second click on a selected structure leaves it.
     point(found["column"]["x"], found["column"]["y"], LEFT_BUTTON)
     assert state()["block"], state()
     point(found["column"]["x"], found["column"]["y"], LEFT_BUTTON)
     assert not state()["block"] and state()["cursor"] == cursor and state()["text"] == source, state()
-    point(fragment["x"], fragment["y"])
-    session.call("clickLabel")
-    assert state()["block"], state()
-    session.call("clickLabel")
-    assert not state()["block"], state()
 
     # Ctrl+C keeps it, Escape leaves it, typing goes to the cursor, Ctrl+X takes it away.
     point(found["fragment"]["x"], found["fragment"]["y"], LEFT_BUTTON)

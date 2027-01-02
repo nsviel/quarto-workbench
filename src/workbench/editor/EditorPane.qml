@@ -1162,11 +1162,6 @@ Item {
                 contentHeight: field.height
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                // Only watches the pointer: the editor keeps every click.
-                HoverHandler {
-                    onPointChanged: if (hovered)
-                        structureMargin.travel(point.position.y - view.contentY)
-                }
                 onContentYChanged: root.updateNumbers()
 
                 Item {
