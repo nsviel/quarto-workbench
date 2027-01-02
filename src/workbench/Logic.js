@@ -415,30 +415,35 @@ function tracks(rows) {
     return result;
 }
 
-// Blocks own the clock. A nested block fits inside its parent's budget; an
-// overrun extends the enclosing block. Slides never contribute to the plan.
+// A visible slide contributes one minute unless its block has a budget.
 function timePlan(tree, draft) {
     const blocks = {};
     const issues = [];
     function allocate(node) {
         if (node.kind === "slide")
-            return 0;
+            return {blocks: 0, slides: node.hidden ? 0 : 60};
         const label = node.kind === "document" ? "Presentation" : node.title || "Block " + node.id.slice(1);
         if (node.durationProblem)
             issues.push(label + " · " + node.durationProblem);
-        const children = node.children.reduce((sum, child) => sum + allocate(child), 0);
-        const duration = draft?.id === node.id ? draft.seconds
-            : node.duration ?? (node.kind === "block" ? 60 : null);
-        if (duration != null && children > duration && (node.duration != null || draft?.id === node.id))
-            issues.push(label + " · over by " + clock(children - duration));
+        const children = {blocks: 0, slides: 0};
+        for (const child of node.children) {
+            const part = allocate(child);
+            children.blocks += part.blocks;
+            children.slides += part.slides;
+        }
+        const duration = draft?.id === node.id ? draft.seconds : node.duration;
+        const minimum = node.kind === "block" ? children.blocks : children.blocks + children.slides;
+        if (duration != null && minimum > duration)
+            issues.push(label + " · over by " + clock(minimum - duration));
         if (node.kind !== "block")
             return children;
-        const total = Math.max(duration, children);
-        blocks[node.id] = {duration, total, room: total - children};
-        return total;
+        const budget = duration ?? children.blocks + children.slides;
+        const total = Math.max(budget, children.blocks);
+        blocks[node.id] = {duration: budget, room: total - children.blocks};
+        return {blocks: total, slides: 0};
     }
-    const total = tree ? allocate(tree) : 0;
-    return {blocks, total, target: tree?.duration ?? null, issues};
+    const plan = tree ? allocate(tree) : {blocks: 0, slides: 0};
+    return {blocks, total: plan.blocks + plan.slides, target: tree?.duration ?? null, issues};
 }
 
 function clock(seconds) {

@@ -37,13 +37,13 @@ Item {
     property real zoomDensityUnit: unit
     readonly property real densityUnit: zoomSettle.running ? zoomDensityUnit : unit
     readonly property int boundaryHit: 5
-    readonly property int untimedWidth: 64
-    readonly property int untimedHeight: 44
+    readonly property int markerWidth: 12
+    readonly property int markerPitch: 14
 
     function detailed(number, spot) {
         const axis = axisOf(number);
         const span = axis?.slides[spot];
-        return !!span && (span.from === span.to ? untimedWidth : (span.to - span.from) * densityUnit) >= pictureUnit;
+        return !!span && (span.to - span.from) * densityUnit >= pictureUnit;
     }
 
     function blockColor(row) {
@@ -119,74 +119,84 @@ Item {
         return (number === draftTrack ? draftTiming : timings[number])?.axis;
     }
 
-    // Place blocks in source order using only their budgets. Direct slides
-    // are laid out in the space left after the nested blocks.
+    // Walk the source order. The block budget sets the widths of its direct
+    // slide cells after accounting for the nested blocks.
     function timeAxis(track, plan, rows) {
         const slides = [];
         const blocks = {};
         const open = [];
         const counts = {};
         for (const cell of track.cells) {
-            const parents = rows[cell]?.blocks;
+            const row = rows[cell];
+            const parents = row?.blocks;
             const key = parents?.[parents.length - 1];
-            if (key)
+            if (key && !row.slide?.hidden)
                 counts[key] = (counts[key] ?? 0) + 1;
         }
-        let end = 0;
+        let minutes = 0;
         let spot = 0;
         let group = 0;
+        const close = depth => {
+            while (open.length > depth) {
+                const block = open.pop();
+                minutes += block.reserve;
+                blocks[block.index].to = minutes;
+            }
+        };
         while (spot < track.cells.length || group < track.blocks.length) {
             const block = track.blocks[group];
             const cell = track.cells[spot];
             if (block && (cell === undefined || block.index < cell)) {
-                open.splice(block.level);
+                close(block.level);
                 const row = rows[block.index];
-                const planned = plan.blocks[row?.id];
-                const parent = open[open.length - 1];
-                const from = parent?.next ?? end;
-                const to = from + (planned?.total ?? 0) / 60;
-                const room = (planned?.room ?? 0) / 60;
-                blocks[block.index] = {from, to};
-                if (parent)
-                    parent.next = to;
-                else
-                    end = to;
-                open.push({next: from, slideX: to - room, slideWidth: room / (counts[row?.key] || 1)});
+                const room = (plan.blocks[row?.id]?.room ?? 0) / 60;
+                const count = counts[row?.key] ?? 0;
+                blocks[block.index] = {from: minutes, to: minutes};
+                open.push({index: block.index, width: count ? room / count : 0, reserve: count ? 0 : room});
                 ++group;
                 continue;
             }
-            open.splice(rows[cell]?.blocks.length ?? 0);
-            const parent = open[open.length - 1];
-            const from = parent?.slideX ?? end;
-            const to = from + (parent?.slideWidth ?? 0);
-            if (parent)
-                parent.slideX = to;
-            slides.push({from, to});
+            const row = rows[cell];
+            close(row?.blocks.length ?? 0);
+            const from = minutes;
+            if (!row?.slide?.hidden)
+                minutes += open[open.length - 1]?.width ?? 1;
+            slides.push({from, to: minutes});
             ++spot;
         }
-        return {slides, blocks, end};
+        close(0);
+        return {slides, blocks, end: minutes};
     }
 
-    // Slides without room in a block are placed in a separate strip. It can
-    // scroll past the last ruler mark without extending the planned time.
+    // Zero-width cells are drawn as markers at their ruler position. Stack
+    // overlapping markers within the track without extending its time.
     readonly property var slideLayouts: tracks.map((track, number) => {
         const panes = [];
-        const bySpot = [];
-        let stripEnd = 0;
+        const inside = [];
+        const markers = [];
+        const lanes = [];
+        let previous = -1;
+        let lane = 0;
         for (const [spot, span] of (axisOf(number)?.slides ?? []).entries()) {
+            const from = span.from * unit;
             const untimed = span.from === span.to;
-            const left = untimed ? Math.max(span.from * unit, stripEnd) : span.from * unit;
-            const right = untimed ? left + untimedWidth : span.to * unit;
-            if (untimed)
-                stripEnd = right;
-            const cell = {spot, from: left, to: right, untimed};
+            const to = untimed ? from + markerWidth : span.to * unit;
+            const cell = {spot, from, to, untimed, index: panes.length};
+            if (untimed) {
+                if (from !== previous)
+                    lane = 0;
+                while (lane < lanes.length && lanes[lane] > from)
+                    ++lane;
+                cell.lane = lane;
+                lanes[lane++] = to + 1;
+                previous = from;
+                markers.push(cell);
+            } else {
+                inside.push(cell);
+            }
             panes.push(cell);
-            bySpot[spot] = cell;
         }
-        panes.sort((a, b) => a.from - b.from || a.spot - b.spot);
-        panes.forEach((cell, index) => cell.index = index);
-        return {panes, bySpot, stripEnd, strip: panes.filter(cell => cell.untimed),
-            inside: panes.filter(cell => !cell.untimed)};
+        return {panes, inside, markers, markerHeight: lanes.length * markerPitch};
     })
 
     readonly property real longest: tracks.reduce((most, track, number) =>
@@ -195,10 +205,10 @@ Item {
     readonly property real laneWidth: Math.max(1, width - headerWidth)
     readonly property real bodyHeight: Math.max(1, height - rulerHeight - along.height)
     // Room past the longest track, where a drop appends.
-    readonly property real contentWidth: Math.max(longest * unit, ...slideLayouts.map(track => track.stripEnd)) + 48
+    readonly property real contentWidth: longest * unit + 48
     readonly property var layout: {
         const slideTops = tracks.map(track => pad + Math.max(1, track.levels) * barHeight);
-        const minimums = slideTops.map((top, i) => Math.max(84, top + pad + 34 + (slideLayouts[i]?.stripEnd ? untimedHeight : 0)));
+        const minimums = slideTops.map((top, i) => Math.max(84, top + pad + 34 + (slideLayouts[i]?.markerHeight ?? 0)));
         // Reserve minimum heights for deep block stacks, then share the rest among the tracks.
         let available = bodyHeight - tracks.length;
         let count = tracks.length;
@@ -214,8 +224,8 @@ Item {
         return tracks.map((track, i) => {
             const slideY = slideTops[i];
             const height = heights[i] ?? Math.max(minimums[i], available / count);
-            const slideHeight = height - slideY - pad - (slideLayouts[i]?.stripEnd ? untimedHeight : 0);
-            const place = {y, height, slideY, slideHeight, stripTop: slideY + slideHeight};
+            const slideHeight = height - slideY - pad - (slideLayouts[i]?.markerHeight ?? 0);
+            const place = {y, height, slideY, slideHeight, markerTop: slideY + slideHeight};
             y += height + 1;
             return place;
         });
@@ -268,11 +278,11 @@ Item {
     function windowOf(geometry) {
         const cells = geometry?.panes ?? [];
         let first = lowerBound(cells, scrollX);
-        for (const row of [geometry?.inside ?? [], geometry?.strip ?? []]) {
-            const previous = row[lowerBound(row, scrollX) - 1];
-            if (previous?.to > scrollX)
-                first = Math.min(first, previous.index);
-        }
+        const inside = geometry?.inside ?? [];
+        const previous = inside[lowerBound(inside, scrollX) - 1];
+        if (previous?.to > scrollX)
+            first = Math.min(first, previous.index);
+        first = Math.min(first, lowerBound(cells, scrollX - markerWidth));
         const end = Math.min(cells.length, lowerBound(cells, scrollX + laneWidth) + 2);
         return {first, count: end - first};
     }
@@ -322,9 +332,9 @@ Item {
         if (!place)
             return;
         const span = placeOf(index);
-        const cell = pane.rows[index]?.slide ? slideLayouts[at]?.bySpot[pane.rows[index].number - 1] : null;
-        const top = cell?.untimed ? place.y + place.stripTop : place.y;
-        const bottom = place.y + place.height;
+        const cell = pane.rows[index]?.slide ? slideLayouts[at]?.panes[pane.rows[index].number - 1] : null;
+        const top = cell?.untimed ? place.y + place.markerTop + cell.lane * markerPitch : place.y;
+        const bottom = cell?.untimed ? top + markerPitch : place.y + place.height;
         if (top < scrollY)
             scrollY = clampY(top);
         else if (bottom > scrollY + bodyHeight)
@@ -370,8 +380,17 @@ Item {
         const place = layout[number];
         if (inside < place.slideY)
             return -1;
-        const untimed = inside >= place.stripTop;
-        const cells = untimed ? slideLayouts[number]?.strip : slideLayouts[number]?.inside;
+        if (inside >= place.markerTop) {
+            const markers = slideLayouts[number]?.markers ?? [];
+            const lane = Math.floor((inside - place.markerTop) / markerPitch);
+            const first = lowerBound(markers, along - markerWidth);
+            for (let i = first; i < markers.length && markers[i].from <= along; ++i) {
+                if (markers[i].lane === lane && along < markers[i].to)
+                    return track.cells[markers[i].spot];
+            }
+            return -1;
+        }
+        const cells = slideLayouts[number]?.inside;
         if (!cells?.length)
             return -1;
         const next = lowerBound(cells, along);
@@ -392,7 +411,7 @@ Item {
         if (index < 0 || index === tracks[number].head)
             return {index: tracks[number].head, ratio: 0.5};
         const span = placeOf(index);
-        const cell = pane.rows[index]?.slide ? slideLayouts[number]?.bySpot[pane.rows[index].number - 1] : null;
+        const cell = pane.rows[index]?.slide ? slideLayouts[number]?.panes[pane.rows[index].number - 1] : null;
         const left = cell?.from ?? span.from * unit;
         const right = cell?.to ?? span.to * unit;
         return {index, ratio: (x - headerWidth + scrollX - left) / (right - left || 3)};
@@ -546,8 +565,8 @@ Item {
         const geometry = slideLayouts[current + direction];
         if (!geometry)
             return -1;
-        const cell = slideLayouts[current]?.bySpot[pane.rows[index]?.number - 1];
-        const rows = cell?.untimed ? geometry.strip : geometry.inside;
+        const cell = slideLayouts[current]?.panes[pane.rows[index]?.number - 1];
+        const rows = cell?.untimed ? geometry.markers : geometry.inside;
         const candidates = rows.length ? rows : geometry.panes;
         const x = cell?.from ?? (placeOf(index)?.from ?? 0) * unit;
         const next = lowerBound(candidates, x);
@@ -595,7 +614,7 @@ Item {
         zoomSettle.restart();
     }
 
-    // Fit the longest planned sequence of blocks.
+    // Fit the longest presentation.
     function fit() {
         zoomTo((laneWidth - 48) / Math.max(1, longest));
         scrollX = 0;
@@ -922,10 +941,10 @@ Item {
                                 border.color: selected ? Shared.Config.accent : covered ? Shared.Config.accentHover
                                     : Shared.Config.textMuted
                                 x: geometry?.from ?? 0
-                                y: untimed ? track.place.stripTop : track.place.slideY
+                                y: untimed ? track.place.markerTop + geometry.lane * root.markerPitch : track.place.slideY
                                 z: slideInsertion.visible ? 2 : 0
                                 width: length
-                                height: untimed ? root.untimedHeight : track.place.slideHeight
+                                height: untimed ? root.markerPitch - 2 : track.place.slideHeight
                                 border.width: width < 8 ? 0 : selected || covered ? 2
                                     : !root.pane.dragging && root.pane.hoverIndex === at ? 1 : 0
 
@@ -1033,16 +1052,6 @@ Item {
                         width: parent.width - x - 8
                         text: root.budgetText(track.plan)
                         color: track.plan?.issues.length ? Shared.Config.accent : Shared.Config.textMuted
-                        font.pixelSize: Shared.Config.popupFontMini
-                    }
-                    Shared.Caption {
-                        visible: !!track.geometry?.stripEnd
-                        x: 10
-                        y: track.place.stripTop ?? 0
-                        width: parent.width - x - 8
-                        height: root.untimedHeight
-                        text: "Outside time scale"
-                        color: Shared.Config.textMuted
                         font.pixelSize: Shared.Config.popupFontMini
                     }
                 }

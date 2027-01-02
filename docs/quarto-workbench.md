@@ -195,7 +195,7 @@ editor on it.
 
 - All tracks share a ruler in elapsed planned minutes and seconds and scroll
   together. The displayed tracks share the available height below the ruler.
-  Deep block stacks and untimed slide strips can require vertical
+  Deep block stacks and stacked hidden-slide markers can require vertical
   scrolling. Pictures fit their cells in their native proportions.
 - The header of a track stays in place: it gives the presentation, its slides,
   hidden slides and quizzes, marks the active one with an accented bar, and stands
@@ -203,12 +203,12 @@ editor on it.
 - Each block has a coloured header above its slides, which sit on neutral dark surfaces. Its width represents
   its allocated duration. It
   shows the title, slide count and, where there is room, its description.
-  Slides outside blocks appear in a separate band. A block keeps its budget
+  Slides outside blocks appear on the same ruler. An explicitly timed block keeps its budget
   even when empty.
 - The horizontal **Zoom** ranges from 3 to 240 pixels per planned minute.
   The graduation adapts to the scale. `Ctrl`+wheel zooms around the pointer.
   The slider zooms around the visible selection or the middle of the viewport.
-  The fit button starts at the beginning and fits the longest sequence of planned blocks
+  The fit button starts at the beginning and fits the longest presentation
   within the zoom range. Cells under 48 pixels wide use muted block colors.
   At 48 pixels and above they show pictures after interactive zoom settles.
 - A section is told by its title slide, marked at its left, which selects and
@@ -237,25 +237,25 @@ comments immediately after its opening marker, beside its title and description.
 <!-- /BLOC -->
 ```
 
-A block without a valid explicit duration uses one minute. Durations accept
-seconds (`90s`), minutes (`20min`), hours (`1h`), or a clock value (`1:30`).
-A number alone is in minutes. The track header shows the sum of the top-level
-blocks, the presentation target and the remaining time or overrun. Nested
-blocks use space within their parent; they extend the parent if their total
-exceeds its budget. Invalid or repeated block durations appear in the track
-header tooltip.
+A visible source slide counts as one minute by default, both inside blocks
+without an explicit budget and outside blocks. A quiz counts as one slide.
+Hidden slides stay on the track as individual markers and do not advance the
+ruler. Durations accept seconds (`90s`), minutes (`20min`), hours (`1h`), or a
+clock value (`1:30`). A number alone is in minutes.
 
-The slides inside a block share its available display space. Their count,
-visibility and rendered page count leave the block budget unchanged. Slides
-outside a block, and slides without display space in a block, appear in a
-separate selectable strip. The strip can scroll beyond the last ruler mark.
-Existing slide duration comments stay in the QMD and have no effect on the plan.
+An explicit block budget replaces its default duration. Nested blocks keep
+their own budgets, extending the enclosing block when theirs exceed its
+budget. The remaining width is shared by the visible slides directly in the
+block. The track header shows the total, the presentation target and the
+remaining time or overrun. Invalid or repeated block durations appear in the
+track header tooltip. Existing slide duration comments stay in the QMD and
+have no effect on the plan.
 
 Drag a block header’s right boundary to adjust its duration in whole seconds.
 The tooltip shows the draft. Release to write the comment or press Escape to
 cancel. Double-click the displayed duration or choose **Edit planned
 duration…** for precise input. **Reset duration** removes the block comment and
-restores the one-minute default. Undo and redo use the existing history.
+restores the default of one minute per visible slide. Undo and redo use the existing history.
 Implicit block durations are calculated without editing the QMD.
 
 #### Contact Sheet
@@ -1253,7 +1253,7 @@ slide and back. `execution` records what `q2` is asked: code cells run for
 Render with execution alone. `modes` covers the Timeline and the Contact Sheet:
 alignment and scale, the shared selection and preview, block descriptions,
 operations across tracks, the presentations shown, the splitter. `time` covers
-adaptive track heights, native thumbnail proportions, untimed slide strips, block budget
+adaptive track heights, native thumbnail proportions, hidden-slide markers, block budget
 allocation and live duration editing with undo and redo. `sheet` covers the
 blocks of the Contact Sheet and the rendered and source numbers in the tree;
 `numbering` covers a 92-page deck with a three-page quiz and a failed render;
