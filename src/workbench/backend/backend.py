@@ -564,9 +564,6 @@ class Workbench:
         if initial:
             return
         changed = {root for root, state in current.items() if root in previous and previous[root] != state}
-        affected = {state[0] for root in changed for state in (previous[root], current[root]) if state}
-        for physical in sorted(affected):
-            emit("extensionSourcesChanged", identity=f"extensions:{physical}")
         documents = [item["path"] for item in self.listed if project.project_root(Path(item["path"])) in changed]
         if documents:
             self.renderer.invalidate_extensions(documents)
@@ -780,24 +777,45 @@ class Workbench:
     def command_preview(self, doc, hash, step=0, fragment=-1):
         self.renderer.submit("preview", Path(doc), hash, int(step), int(fragment))
 
-    def command_extension_source(self, identity, token, name=""):
-        """Read only the file chosen by the user, from a context already discovered by Workbench."""
+    def command_extension_source(self, identity, token, instruction=""):
+        """Prepare a bounded view of the discovered extensions directory for this turn."""
         try:
             directory = self.extension_contexts[identity]
-            if name:
-                result = contexts.source_snapshot(directory, name)
-            else:
-                _, files = render.inventory(directory, extension=True)
-                names = []
-                for relative, path in sorted(files.items()):
-                    try:
-                        candidate = contexts.source_path(directory, str(relative))
-                        if candidate.resolve() == candidate and path.stat().st_size <= contexts.SOURCE_LIMIT:
-                            names.append(str(relative))
-                    except (OSError, ValueError):
-                        pass
-                result = {"files": names[:500], "truncated": len(names) > 500}
-            emit("extensionSource", token=token, identity=identity, **result)
+            _, files = render.inventory(directory, extension=True)
+            names, sources = [], []
+            inventory_budget, source_budget = 16000, 54000
+            truncated = False
+            for relative in sorted(files):
+                name = str(relative)
+                try:
+                    candidate = contexts.source_path(directory, name)
+                    if candidate.resolve() != candidate:
+                        continue
+                except (OSError, ValueError):
+                    continue
+                size = len(json.dumps(name)) + 2
+                if size > inventory_budget or len(names) >= 500:
+                    truncated = True
+                    continue
+                inventory_budget -= size
+                names.append(name)
+            # A path or filename mentioned in the prompt gets first use of the source budget.
+            query = instruction.casefold()
+            ordered = sorted(names, key=lambda name: not (
+                name.casefold() in query or Path(name).name.casefold() in query))
+            for name in ordered:
+                if source_budget <= 0:
+                    break
+                try:
+                    snapshot = contexts.source_snapshot(directory, name)
+                except (OSError, UnicodeError, ValueError):
+                    continue
+                size = len(json.dumps({"name": name, "source": snapshot["source"]})) + 2
+                if size <= source_budget:
+                    source_budget -= size
+                    sources.append(dict(snapshot, name=name))
+            emit("extensionSource", token=token, identity=identity, files=names, sources=sources,
+                 truncated=truncated or len(sources) < len(names))
         except (KeyError, OSError, UnicodeError, ValueError, render.RenderError) as error:
             emit("extensionSource", token=token, identity=identity, error=str(error))
 

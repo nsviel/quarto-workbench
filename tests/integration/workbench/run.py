@@ -5867,7 +5867,11 @@ esac
         return json.loads(request_file.read_text())
 
     def reply(answer, replacement=""):
-        release.write_text(json.dumps({"answer": answer, "replacement": replacement}))
+        request = json.loads(request_file.read_text())
+        result = {"answer": answer, "replacement": replacement}
+        if request["executionContext"]["mode"] == "extensions":
+            result["sourceFile"] = "proof/proof.lua" if replacement else ""
+        release.write_text(json.dumps(result))
 
     session.wait(lambda s: True, "empty window")
     session.call("openFolder", course)
@@ -5901,13 +5905,14 @@ esac
     assert ext["execution"]["directory"] == str(shared)
     assert ext["execution"]["logical"] == str(course / "alpha/_extensions")
     assert ext["execution"]["gitRoot"] == str(shared)
-    wait_state(lambda s: s["files"] == ["proof/_extension.yml", "proof/proof.lua", "second/style.css"],
-               "approved extension sources")
-    session.accepted("click", "Extension source")
-    session.accepted("pick", "proof/proof.lua")
+    assert not geometry("Extension source")
     request = ask("Explain this shortcode.")
     assert request["executionContext"]["directory"] == str(shared)
-    assert request["context"]["source"] == shortcode("SharedOne") and "document" not in request["context"]
+    context_data = request["context"]
+    assert context_data["availableSources"] == ["proof/_extension.yml", "proof/proof.lua", "second/style.css"]
+    sources = {entry["name"]: entry["source"] for entry in context_data["sources"]}
+    assert sources["proof/proof.lua"] == shortcode("SharedOne") and "second/style.css" in sources
+    assert "document" not in context_data
 
     show("beta")
     assert state()["waiting"] and state()["execution"]["identity"] == ext["execution"]["identity"]
@@ -5969,14 +5974,16 @@ esac
     new_source = shared / "second/new.css"
     new_source.write_text("/* new extension source */")
     shared_invalidations()
-    wait_state(lambda s: "second/new.css" in s["files"], "new extension source listed")
+    added_request = ask("Which sources are available?")
+    assert "second/new.css" in added_request["context"]["availableSources"]
+    reply("The folder includes a new CSS source.")
+    wait_state(lambda s: not s["waiting"], "inventory question complete")
     session.call("watchExtensionInvalidations")
     new_source.rename(new_source.with_name("renamed.css"))
     new_source.with_name("renamed.css").unlink()
     shared_invalidations()
-    wait_state(lambda s: "second/new.css" not in s["files"], "removed extension source unlisted")
-
-    ask("Edit the shortcode.")
+    edit_request = ask("Edit the shortcode.")
+    assert "second/new.css" not in edit_request["context"]["availableSources"]
     reply("Draft ready.", shortcode("Reviewed"))
     wait_state(lambda s: s["proposal"], "extension proposal")
     assert lua.read_text() == shortcode("SharedTwo")
@@ -6005,7 +6012,6 @@ esac
     session.wait(lambda s: s["doc"] == str(documents["beta"]) and s["render"] == "ok", "workspace restored", 45)
     restored = wait_state(lambda s: s["mode"] == "extensions" and s["draft"] == "Persisted extension draft",
                           "shared session restored")
-    assert restored["file"] == "proof/proof.lua"
     assert restored["history"][-1]["reply"] == "Replacement ready. Bearer [redacted]"
     session.call("closeAssistant", 1)
     session.accepted("click", "New session")

@@ -417,7 +417,6 @@ Item {
                 onConversationChanged: root.saveGroup(identity)
                 onScopeChanged: if (!root.switching && started) root.saveGroup(identity)
                 onDraftChanged: if (!root.switching && started) root.saveGroup(identity)
-                onExtensionFileChanged: if (!root.switching && started) root.saveGroup(identity)
                 onSessionProviderChanged: if (!root.switching && started) root.saveGroup(identity)
             }
         }

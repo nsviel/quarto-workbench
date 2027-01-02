@@ -970,10 +970,10 @@ over approximately 15 KB can be discussed without offering a replacement.
 **Extensions** uses the `_extensions/` directory of that compilation context and
 is disabled if the directory is absent or inaccessible. Hover over the context
 selector to see the logical path, the physical directory if different, and any
-Git worktree boundary. **Extension source** selects a single file to share with
-the assistant. It lists up to 500 supported UTF-8 source files (40 KB each),
-including shortcodes, filters, styles, scripts, templates and documentation.
-Choose the file before requesting a reviewable edit. This workflow replaces an
+Git worktree boundary. Each request includes an inventory of supported sources
+in the directory and as much UTF-8 source as fits in the request. Mention a
+relative path in the prompt to give that file priority. A proposed edit must
+name one file whose full source was included. This workflow replaces an
 existing file after review, checks its bytes and identity and the Git boundary,
 and saves a before image under the Workbench XDG state directory. Use the usual
 editor and Git workflow for creating or deleting files, repository operations,

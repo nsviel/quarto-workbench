@@ -81,7 +81,8 @@ SOURCE_LIMIT = 40_000
 def source_path(directory, name):
     relative = Path(name)
     if (relative.is_absolute() or not relative.parts or relative.suffix.lower() not in SOURCE_SUFFIXES
-            or any(part in (".", "..") or part.startswith(".") or ignored(part) for part in relative.parts)):
+            or any(part in (".", "..") or part.startswith(".") or ignored(part)
+                   or Path(part).stem.casefold() in {"credentials", "secrets", "auth", "tokens"} for part in relative.parts)):
         raise ValueError("Choose a supported extension source file.")
     return directory / relative
 

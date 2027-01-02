@@ -17,7 +17,6 @@ Item {
     property bool tooltipsEnabled: true
     property Component proposalContent
     property Component contextContent
-    property Component contextOptions
     property bool newConversationVisible: true
     property bool framed: true
     // Typed and not sent yet.
@@ -600,7 +599,7 @@ Item {
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                visible: contextPicker.active || optionsPicker.active
+                visible: contextPicker.active
                 height: visible ? implicitHeight : 0
                 spacing: Shared.Config.compactSpacing
 
@@ -611,15 +610,6 @@ Item {
                     sourceComponent: root.contextContent
                 }
 
-                Item { Layout.fillWidth: true }
-
-                Loader {
-                    id: optionsPicker
-                    Layout.maximumWidth: contextRow.width * 0.55
-                    active: root.contextOptions !== null
-                    visible: active
-                    sourceComponent: root.contextOptions
-                }
             }
 
             Flow {

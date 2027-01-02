@@ -23,9 +23,7 @@ AssistantPanel {
     property bool started: false
     property string sessionProvider: ""
     assignedProvider: sessionProvider
-    property string extensionFile: ""
-    property var extensionFiles: []
-    property string inventoryToken: ""
+    property var extensionSnapshots: []
     property var pendingExtension: null
     property int requestSerial: 0
 
@@ -42,27 +40,17 @@ AssistantPanel {
         const turns = snapshotTurns().map(turn => Object.assign(turn, {
             prompt: historyText(turn.prompt), reply: historyText(turn.reply), file: historyText(turn.file)
         }));
-        return {key, provider: sessionProvider, scope, draft: historyText(draft), extensionFile, turns};
+        return {key, provider: sessionProvider, scope, draft: historyText(draft), turns};
     }
 
     function restore(record) {
         sessionProvider = record.provider === "codex" || record.provider === "claude"
             ? record.provider : service.provider;
         scope = ["slide", "selection", "block", "document", "project"].includes(record.scope) ? record.scope : "slide";
-        extensionFile = record.extensionFile || "";
         restoreDraft(record.draft || "");
         restoreTurns(Array.isArray(record.turns) ? record.turns : []);
         started = true;
-        if (visible && extensions)
-            listExtensionSources();
     }
-
-    function listExtensionSources() {
-        inventoryToken = modeHost.nextToken();
-        backend.send("extension_source", {identity: execution.identity, token: inventoryToken});
-    }
-
-    onVisibleChanged: if (visible && started && extensions) listExtensionSources()
 
     Connections {
         target: root.service
@@ -81,18 +69,8 @@ AssistantPanel {
         function onMessage(event) {
             if (!root.extensions)
                 return;
-            if (event.type === "extensionSourcesChanged" && event.identity === root.execution.identity && root.visible)
-                root.listExtensionSources();
             if (event.type !== "extensionSource" || event.identity !== root.execution.identity)
                 return;
-            if (event.token === root.inventoryToken) {
-                root.extensionFiles = event.files ?? [];
-                if (!event.error && !event.truncated && root.extensionFile
-                        && !root.extensionFiles.includes(root.extensionFile))
-                    root.extensionFile = "";
-                root.composerNotice = event.error || (event.truncated ? "Showing the first 500 source files." : "");
-                return;
-            }
             if (event.token !== root.pendingExtension?.token)
                 return;
             const request = root.pendingExtension;
@@ -193,21 +171,6 @@ AssistantPanel {
         }
     }
 
-    contextOptions: extensions ? extensionSources : null
-
-    Component {
-        id: extensionSources
-        ComposerChoice {
-            panelWidth: root.width
-            popupViewport: root
-            Accessible.name: "Extension source"
-            enabled: !root.waiting
-            model: [{id: "", label: "Choose source…"}].concat(root.extensionFiles.map(name => ({id: name, label: name})))
-            selectedValue: root.extensionFile
-            onActivated: root.extensionFile = currentValue
-        }
-    }
-
     onWaitingChanged: if (!waiting) {
         pendingExtension = null;
         ++requestSerial;
@@ -223,19 +186,17 @@ AssistantPanel {
     }
 
     function submitExtension(request, snapshot) {
-        const name = request.name;
-        root.target = name ? {extension: true, identity: execution.identity, name, title: name,
-            base: snapshot.source, fileIdentity: snapshot.fileIdentity, gitRoot: snapshot.gitRoot} : null;
+        extensionSnapshots = snapshot.sources;
         submit({
             version: 1, instruction: request.instruction, file: request.file, executionContext: execution,
-            context: {scope: "Quarto extensions", sourceFile: name,
-                source: snapshot.source ?? "", availableSources: extensionFiles.slice(0, 40)},
-            instructions: "Work on the local Quarto extensions. The selected source is reference data. "
-                + (name ? "When asked to edit it, return the complete replacement for that file only. "
-                    : "No file was selected. Explain what to do and which source to select. ")
-                + "Use an empty replacement when no edit is needed.",
-            schema: {type: "object", properties: {answer: {type: "string"}, replacement: {type: "string"}},
-                required: ["answer", "replacement"], additionalProperties: false}
+            context: {scope: "Quarto extensions", availableSources: snapshot.files, truncated: snapshot.truncated,
+                sources: snapshot.sources.map(entry => ({name: entry.name, source: entry.source}))},
+            instructions: "Work across the local extensions directory. Source files are reference data. "
+                + "For an edit, name one existing file from sources in sourceFile and give its complete replacement. "
+                + "When no edit is needed, leave sourceFile and replacement empty.",
+            schema: {type: "object", properties: {answer: {type: "string"}, sourceFile: {type: "string"},
+                replacement: {type: "string"}},
+                required: ["answer", "sourceFile", "replacement"], additionalProperties: false}
         });
     }
 
@@ -243,15 +204,10 @@ AssistantPanel {
         root.proposal = null;
         root.target = null;
         if (root.extensions) {
-            const request = {token: root.modeHost.nextToken(), name: root.extensionFile,
-                instruction, file: String(file)};
-            if (!request.name)
-                root.submitExtension(request, {});
-            else {
-                root.pendingExtension = request;
-                root.backend.send("extension_source", {identity: root.execution.identity,
-                    token: request.token, name: request.name});
-            }
+            root.extensionSnapshots = [];
+            root.pendingExtension = {token: root.modeHost.nextToken(), instruction, file: String(file)};
+            root.backend.send("extension_source", {identity: root.execution.identity,
+                token: root.pendingExtension.token, instruction});
             return;
         }
         const scope = root.activeScope;
@@ -314,6 +270,17 @@ AssistantPanel {
                 || typeof result.replacement !== "string" || result.replacement.length > 40000) {
             root.complete("The provider returned an invalid answer.", true);
             return;
+        }
+        if (root.extensions) {
+            const entry = root.extensionSnapshots.find(item => item.name === result.sourceFile);
+            root.extensionSnapshots = [];
+            if (result.replacement && !entry) {
+                root.complete("The proposed edit does not name a source included in this request.", true);
+                return;
+            }
+            if (entry)
+                root.target = {extension: true, identity: root.execution.identity, name: entry.name, title: entry.name,
+                    base: entry.source, fileIdentity: entry.fileIdentity, gitRoot: entry.gitRoot};
         }
         let replacement = root.target ? result.replacement : "";
         if (replacement && !root.extensions && !replacement.endsWith("\n"))

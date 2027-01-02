@@ -1598,7 +1598,7 @@ ShellRoot {
             return {mode: dock.mode, extensions: dock.extensionsAvailable, execution: dock.execution,
                 scope: panel?.scope, activeScope: panel?.activeScope, scopes: panel?.scopes,
                 history: panel?.snapshotTurns(), waiting: panel?.waiting,
-                draft: panel?.draft, files: panel?.extensionFiles, file: panel?.extensionFile,
+                draft: panel?.draft,
                 proposal: !!panel?.proposal, sendRadius: send?.background?.radius};
         }
 
