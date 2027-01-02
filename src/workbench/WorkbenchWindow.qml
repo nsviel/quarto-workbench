@@ -2066,8 +2066,14 @@ FloatingWindow {
                     acceptedButtons: Qt.AllButtons
                     hoverEnabled: true
                     onWheel: wheel => wheel.accepted = true
+                    onClicked: mouse => {
+                        if (mouse.button === Qt.LeftButton
+                                && !pickerFrame.contains(mapToItem(pickerFrame, mouse.x, mouse.y)))
+                            window.closePicker();
+                    }
                 }
                 Rectangle {
+                    id: pickerFrame
                     anchors.centerIn: parent
                     width: Math.min(820, parent.width - 40)
                     height: Math.min(560, parent.height - 40)
