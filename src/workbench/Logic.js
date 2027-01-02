@@ -521,14 +521,16 @@ function outermost(tree, ids) {
 }
 
 // What a selected section or block carries along: id -> true.
-function covered(tree, ids) {
+function covered(tree, ids, excludedKind) {
     const result = {};
     if (tree) {
-        for (const node of outermost(tree, ids))
-            walk(node, item => {
-                if (item !== node)
-                    result[item.id] = true;
-            });
+        for (const node of outermost(tree, ids)) {
+            if (node.kind !== excludedKind)
+                walk(node, item => {
+                    if (item !== node)
+                        result[item.id] = true;
+                });
+        }
     }
     return result;
 }

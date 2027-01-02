@@ -31,11 +31,12 @@ Rectangle {
     readonly property bool selected: pane.isSelected(row)
     // Carried along by a selected section or block.
     readonly property bool covered: !selected && !!row && row.doc === app.doc && pane.covered[row.id] === true
+    property bool highlightCovered: covered
     readonly property bool cut: !!row && row.doc === app.clipboard?.doc && app.cutIds.includes(row.id)
 
     color: ground
-    border.width: selected || covered ? 2 : 1
-    border.color: selected ? Shared.Config.accent : covered ? Shared.Config.accentHover
+    border.width: selected || highlightCovered ? 2 : 1
+    border.color: selected ? Shared.Config.accent : highlightCovered ? Shared.Config.accentHover
         : pane.hoverIndex === at ? Shared.Config.textMuted : Shared.Config.border
     opacity: cut ? 0.45 : row?.node?.hidden ? 0.4 : 1
 
@@ -77,7 +78,7 @@ Rectangle {
     }
     // Too small for a frame to be seen, the selection fills the slide.
     Rectangle {
-        visible: !root.pictured && (root.selected || root.covered)
+        visible: !root.pictured && (root.selected || root.highlightCovered)
         anchors.fill: parent
         color: root.selected ? Shared.Config.accent : Shared.Config.accentHover
     }

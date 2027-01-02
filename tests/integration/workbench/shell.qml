@@ -271,12 +271,14 @@ ShellRoot {
                                 ready: image.status === Image.Ready,
                                 image: [image.paintedWidth, image.paintedHeight,
                                     image.implicitWidth, image.implicitHeight],
-                                untimed: child.untimed});
+                                untimed: child.untimed, highlightCovered: child.highlightCovered});
                         }
                         if (child.objectName === "timelineBlock" && child.row)
                             blocks.push({title: child.title, x: x(child), width: child.width,
                                 height: child.height, fill: String(named(child, "blockHeaderFill").color),
-                                boundary: named(child, "blockBoundary").width, selected: child.selected});
+                                boundary: named(child, "blockBoundary").width, boundaryHeight: named(child, "blockBoundary").height,
+                                border: named(child, "blockSelectionOutline").visible ? named(child, "blockSelectionOutline").border.width : 0,
+                                selected: child.selected});
                         child.children.forEach(inside);
                     };
                     inside(item);
@@ -350,12 +352,14 @@ ShellRoot {
             return true;
         }
 
-        function resizeBlockHold(document: string, title: string, dx: real): string {
+        function resizeBlockHold(document: string, title: string, dx: real, fromBottom: bool): string {
             const line = named(window.contentItem, "timeline");
             const header = rowItem(document, title).item;
             if (!header)
                 return "";
-            const at = header.mapToItem(window.contentItem, header.width, header.height / 2);
+            const boundary = named(header, "blockBoundary");
+            const at = boundary.mapToItem(window.contentItem, boundary.width,
+                fromBottom ? boundary.height - 2 : header.height / 2);
             mouse.mouseMove(window.contentItem, at.x, at.y);
             const handle = named(line, "durationHandle");
             const target = handle.visible ? line.pane.rows[handle.at].title : "";

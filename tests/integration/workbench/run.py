@@ -5022,7 +5022,7 @@ def time_scenario(session):
                for item in (cell(timed, 0, "Welcome"), cell(timed, 1, "Delta")))
     assert two["total"] == 60 and two["summary"].startswith("0:30 over")
     assert "0:00" in [mark[0] for mark in timed["marks"]]
-    assert one["blocks"][0]["boundary"] == 2
+    assert one["blocks"][0]["boundary"] == 4 and one["blocks"][0]["boundaryHeight"] > one["blocks"][0]["height"]
     check_ratio(timed)
 
     session.call("set", "timelineZoom", "20")
@@ -5030,7 +5030,14 @@ def time_scenario(session):
                    "compact block cells")
     assert cell(compact, 0, "Alpha")["ground"] == cell(compact, 0, "Beta")["ground"]
     assert cell(compact, 0, "Welcome")["width"] == compact["unit"]
-    assert session.call("resizeBlockHold", path, "Intro", 20).strip() == "Intro"
+    session.call("pressRow", path, "Intro", "false")
+    selected = wait(lambda line: line["tracks"][0]["blocks"][0]["selected"], "block selected")
+    assert selected["tracks"][0]["blocks"][0]["border"] == 2
+    for title in ("Alpha", "Beta"):
+        slide = cell(selected, 0, title)
+        assert not slide["highlightCovered"] and slide["border"] == 0
+        assert slide["ground"] == cell(compact, 0, title)["ground"]
+    assert session.call("resizeBlockHold", path, "Intro", 20, "true").strip() == "Intro"
     draft = wait(lambda line: line["draft"] == 240, "live compact block resize")
     assert not draft["dragging"] and session.first.read_text() == first
     assert cell(draft, 0, "Alpha")["width"] == cell(draft, 0, "Beta")["width"] == 40
@@ -5075,13 +5082,13 @@ def time_scenario(session):
     session.call("key", ESCAPE)
 
     session.call("set", "timelineZoom", str(unit))
-    assert session.call("resizeBlockHold", path, "Second", unit).strip() == "Second"
+    assert session.call("resizeBlockHold", path, "Second", unit, "false").strip() == "Second"
     wait(lambda line: line["draft"] == 180, "draft for the final block")
     session.call("key", ESCAPE)
     session.call("release", 0)
     wait(lambda line: line["draft"] is None and line["tracks"][0]["total"] == 420, "Escape cancels")
     assert session.first.read_text() == resized
-    assert session.call("resizeBlockHold", path, "Second", unit).strip() == "Second"
+    assert session.call("resizeBlockHold", path, "Second", unit, "false").strip() == "Second"
     session.call("release", 0)
     inserted = resized.replace("<!-- BLOC: Second -->", "<!-- BLOC: Second -->\n<!-- duration: 3:00 -->")
     session.wait(lambda s: session.first.read_text() == inserted, "new block comment inserted at release")
