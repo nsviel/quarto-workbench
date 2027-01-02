@@ -658,6 +658,10 @@ ShellRoot {
             return folder;
         }
         function resourceKey(key: int): void { pane("ResourcePane").handleKey(key); }
+        function sourceMenu(): void {
+            pane("EditorPane").textField.forceActiveFocus();
+            mouse.keyClick(Qt.Key_F10, Qt.ShiftModifier);
+        }
         function rightClick(label: string): bool {
             const item = control(window.contentItem, label);
             if (item)

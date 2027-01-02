@@ -1,5 +1,4 @@
 import QtQuick
-import "FileTypes.js" as Types
 
 // The actions the contextual menu adds to the operations of the provider. Each entry of `list`
 // says where it shows; adding one takes no change to the browser.
@@ -15,20 +14,10 @@ QtObject {
         { text: "Open in terminal", glyph: "󰆍", group: "open", on: ["blank", "folder"],
             tool: "terminal", path: "disk",
             request: paths => ({ op: "terminal", target: paths[0] }) },
-        { text: "Open in Zed", glyph: "󰅩", group: "open", on: ["blank", "folder", "file"], several: true,
-            tool: "editor", path: "disk", accepts: entry => entry.dir || editable(entry),
-            request: paths => ({ op: "editor", sources: paths }) },
         { text: "Copy path", glyph: "󰌷", group: "clipboard", on: ["blank", "folder", "file"], several: true,
             tool: "clipboard", path: "text",
             request: paths => ({ op: "text", lines: paths }) }
     ]
-
-    // Whether a text editor makes something of the file; an unknown type is given the benefit.
-    function editable(entry) {
-        const binary = ["archive", "pdf", "spreadsheet", "data", "presentation", "image", "audio",
-            "video", "executable"];
-        return !binary.includes(Types.typeOf(entry.name, entry.mime, "file")) && !/\.(docx?|odt)$/i.test(entry.name);
-    }
 
     // Menu entries for the selected `entries`, or for the current folder when there are none.
     function offered(provider, entries) {

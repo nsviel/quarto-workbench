@@ -182,9 +182,8 @@ moved, the slide takes the width
 of the centre (at most half of the height) and the dock 60 % of the right column;
 afterwards the chosen shares are kept. In Editor, a thin horizontal splitter
 separates the preview from the QMD source. Right-click the splitter to fold or
-unfold the source, or right-click the source to maximise it, restore the split,
-rename the selection, or fold code. The source menu also opens with
-`Shift+F10`. Use `Ctrl+F` for find and replace, `Ctrl+Z` to undo, and
+unfold the source. Use `Shift+F10` in the source to open the menu for maximising
+the editor, restoring the split, renaming the selection or folding code. Use `Ctrl+F` for find and replace, `Ctrl+Z` to undo, and
 `Ctrl+Shift+Z` to redo.
 
 ### Overview
@@ -416,7 +415,7 @@ unfolded and selected. Folders themselves are not imported.
 
 Right-click the header or empty space and choose **Open in File Manager** for
 the resource folder. The menu on a directory can open that directory. The menu
-on a file offers **Insert in the editor**, **Open**, and the actions of Files: Zed, terminal, copy of the path or of the file, **Rename**
+on a file offers **Insert in the editor**, **Open**, and the actions of Files: terminal, copy of the path or of the file, **Rename**
 and **Trash**. Renaming or trashing does not rewrite the references of the
 documents.
 
@@ -1630,7 +1629,7 @@ was not tried. The real courses were not replayed.
 - Appearance compared with the former Workbench, 20/43/37 layout.
 - Typing in the terminals and in the name of a tab.
 - Assistant login and one real question to each.
-- Eyedropper, **Present**, **Open in terminal**, **Open in Zed**.
+- Eyedropper, **Present**, **Open in terminal**.
 
 ## Publishing a release
 

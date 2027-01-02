@@ -328,7 +328,7 @@ class Browser(Temporary):
                          [f"--detach --start-as=normal --directory {work}",
                           f"--detach --start-as=normal --directory {work}/dir"])
         self.assertEqual((work / "notes.md").read_text(), "")
-        self.assertEqual((self.root / "zed.log").read_text().splitlines(), [f"{work}/a b#c%20?.txt"])
+        self.assertFalse((self.root / "zed.log").exists(), "the browser has no Zed menu action")
         self.assertEqual((self.root / "clipboard.text").read_text(), f"{work}/dir\n{work}/a b#c%20?.txt")
         saved = json.loads(preferences.read_text())
         self.assertEqual((saved["location"], saved["favorites"], saved["showHidden"]), ("/saved", ["/fav"], False))

@@ -445,14 +445,14 @@ ShellRoot {
 
             // Contextual menus.
             [() => rightClick(""), () => browser.contextMenu.opened, () => {
-                check(listed() === "New folder,New file,-,Paste,Copy path,-,Open in terminal,Open in Zed,Refresh", "blank menu: " + listed());
+                check(listed() === "New folder,New file,-,Paste,Copy path,-,Open in terminal,Refresh", "blank menu: " + listed());
                 check(browser.selection.length === 0, "blank clears the selection");
                 shell.changes = 0;
                 choose("Open in terminal");
             }],
             [() => {}, () => shell.changes === 1 && !browser.contextMenu.visible, () => ok("terminal here")],
             [() => rightClick("dir"), () => browser.contextMenu.opened, () => {
-                check(listed() === "Open,Open in terminal,Open in Zed,-,Copy,Cut,Rename,Copy path,-,Trash", "folder menu: " + listed());
+                check(listed() === "Open,Open in terminal,-,Copy,Cut,Rename,Copy path,-,Trash", "folder menu: " + listed());
                 check(browser.selection.map(entry => entry.name).join() === "dir", "right click selects");
                 shell.changes = 0;
                 choose("Open in terminal");
@@ -461,16 +461,16 @@ ShellRoot {
             [() => rightClick("new"), () => browser.contextMenu.opened, () => choose("Rename")],
             [() => {}, () => browser.prompt === "rename", () => browser.cancelPrompt()],
             [() => rightClick("a b#c%20?.txt"), () => browser.contextMenu.opened, () => {
-                check(listed() === "Open,Open in Zed,-,Copy,Cut,Rename,Copy path,-,Trash", "file menu: " + listed());
+                check(listed() === "Open,-,Copy,Cut,Rename,Copy path,-,Trash", "file menu: " + listed());
                 shell.changes = 0;
-                choose("Open in Zed");
+                choose("Copy path");
             }],
             [() => {}, () => shell.changes === 1 && !browser.contextMenu.visible, () => {
-                ok("file in Zed");
+                ok("file path copied");
                 navigation.select(row("dir"), false, true);
             }],
             [() => rightClick("dir"), () => browser.contextMenu.opened, () => {
-                check(listed() === "Open in Zed,-,Copy,Cut,Copy path,-,Trash", "several entries: " + listed());
+                check(listed() === "Copy,Cut,Copy path,-,Trash", "several entries: " + listed());
                 shell.changes = 0;
                 choose("Copy path");
             }],
@@ -505,12 +505,10 @@ ShellRoot {
                 const offered = (...entries) => browser.contextActions.offered(all,
                     entries.map(([name, dir, link]) => ({ id: "/w/" + name, name: name, dir: dir, link: link || "" })))
                     .map(action => action.text).join();
-                check(offered() === "Open in terminal,Open in Zed,Copy path", "blank: " + offered());
-                for (const name of ["photo.png", "a.pdf", "a.tar.gz", "a.docx", "data.parquet"])
+                check(offered() === "Open in terminal,Copy path", "blank: " + offered());
+                for (const name of ["photo.png", "a.pdf", "main.py", "notes.md", "unknown.xyz", "table.csv"])
                     check(offered([name, false]) === "Copy path", name + ": " + offered([name, false]));
-                for (const name of ["main.py", "notes.md", "Makefile", "LICENCE", "unknown.xyz", "table.csv"])
-                    check(offered([name, false]) === "Open in Zed,Copy path", name + ": " + offered([name, false]));
-                check(offered(["a", true], ["b", true]) === "Open in Zed,Copy path", "two folders");
+                check(offered(["a", true], ["b", true]) === "Copy path", "two folders");
                 check(offered(["a.txt", false], ["b.png", false]) === "Copy path", "a mix with an image");
                 check(offered(["gone", false, "broken"]) === "Copy path", "broken link");
                 browser.visible = true;

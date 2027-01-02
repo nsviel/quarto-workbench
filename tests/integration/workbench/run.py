@@ -727,9 +727,11 @@ def pointer(session, shot):
     click("Assistant 1")
     when(lambda s: s["dock"]["open"] and s["dock"]["kind"] == "assistant", "unfolded by a tab")
     session.accepted("rightClick", "qmdSource")
+    assert session.call("pick", "Maximize editor").strip() == "false", "no context menu on the source"
+    session.call("sourceMenu")
     session.accepted("pick", "Maximize editor")
     when(lambda s: not s["layout"]["preview"], "editor maximized from its context menu")
-    session.accepted("rightClick", "qmdSource")
+    session.call("sourceMenu")
     session.accepted("pick", "Restore split")
     when(lambda s: s["layout"]["preview"] > 60, "split restored from the editor menu")
     click("maximizeDock")
@@ -1254,16 +1256,16 @@ def titles_scenario(session, shots=None):
     source = session.first.read_text()
     assert not field("rowName")["visible"]
 
-    session.accepted("rightClick", "qmdSource")
+    session.call("sourceMenu")
     session.accepted("pick", "Rename")
     session.accepted("accept_field", "one")
     titled("one")
-    session.accepted("rightClick", "qmdSource")
+    session.call("sourceMenu")
     session.accepted("pick", "Rename")
     session.accepted("accept_field", "")
     session.wait(lambda s: s["editor"] == bare, "rename cleared from the source menu")
     assert session.call("keyboardIn", "EditorPane").strip() == "true"
-    session.accepted("rightClick", "qmdSource")
+    session.call("sourceMenu")
     session.accepted("pick", "Rename")
     session.accepted("accept_field", "one")
     titled("one")
@@ -2310,16 +2312,16 @@ def folding_scenario(session, shots=None):
     arrow("columns")
     until(lambda: folding()["folds"] == [start], "the inner one stays")
 
-    # The source context menu folds every structure shown, including nested ones.
+    # The keyboard menu folds every structure shown, including nested ones.
     session.call("cursor", position(head + 2))
-    session.accepted("rightClick", "qmdSource")
+    session.call("sourceMenu")
     session.accepted("pick", "Fold all code")
     until(lambda: len(folding()["folds"]) == 4, "all folded")
     assert [chip["count"] for chip in folding()["chips"]] == [7, 3], folding()
     code_line = folding()["chips"][-1]["line"]
     assert json.loads(session.call("foldSuffix", code_line))["closing"] == "```"
     assert editor()["text"] == source and editor()["cursor"] < position(3 + 2), editor()
-    session.accepted("rightClick", "qmdSource")
+    session.call("sourceMenu")
     session.accepted("pick", "Unfold all code")
     until(lambda: not folding()["folds"], "all opened")
     assert folding()["numbers"] == full["numbers"], folding()

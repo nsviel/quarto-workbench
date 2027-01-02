@@ -1313,9 +1313,9 @@ Item {
                             syntaxTimer.restart();
                     }
                     onCursorRectangleChanged: if (activeFocus) root.ensureVisible()
-                    // A click in the source leaves the structure, even where the cursor already is.
+                    // A left click in the source leaves the structure, even at the cursor.
                     PointHandler {
-                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        acceptedButtons: Qt.LeftButton
                         onActiveChanged: if (active)
                             root.structural = false
                     }
@@ -1332,10 +1332,6 @@ Item {
                         }
                         if (root.completions.length && cursorPosition < root.completionFrom)
                             root.completions = [];
-                    }
-                    TapHandler {
-                        acceptedButtons: Qt.RightButton
-                        onTapped: point => root.app.openEditorMenu(field, point.position)
                     }
                     onActiveFocusChanged: if (!activeFocus) root.flush()
                     onSelectionStartChanged: if (!root.acting) Qt.callLater(folds.reveal)
