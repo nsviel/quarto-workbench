@@ -896,7 +896,7 @@ def arrows_scenario(session):
         assert shown["fragments"] == 2, shown
 
     session.call("select", "Beta", "single")
-    wheel(-120)
+    wheel(-40)
     on("Gamma")
     fragment(0)
     wheel(-120)
@@ -910,7 +910,7 @@ def arrows_scenario(session):
     assert json.loads(session.call("previewState"))["fragment"] == -1
     wheel(120, 2)
     fragment(0)
-    wheel(120)
+    wheel(40)
     on("Beta")
 
 
@@ -1099,9 +1099,7 @@ def quiz_scenario(session, shots=None):
         assert parts()["cursor"] == quiz and parts()["step"] == 0, parts()
         if index < count:
             wheel(-120)
-    wheel(-20, 5)
-    assert parts()["step"] == 0, parts()
-    wheel(-20, 1)
+    wheel(-20, 6)
     shown(1, "Answer 1", "one page for one accumulated detent")
     session.call("previewWheel", 120, 0, 1, 0)
     session.call("previewWheel", 0, -120, 1, 0x04000000)

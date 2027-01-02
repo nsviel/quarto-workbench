@@ -93,13 +93,10 @@ ColumnLayout {
 
         event.accepted = true;
         const phased = event.phase !== Qt.NoScrollPhase;
-        if (!phased && !pixels.y && event.device?.type !== PointerDevice.TouchPad) {
-            detent.restart();
-            detent.remainder += angles.y;
-            const clicks = Math.trunc(detent.remainder / 120);
-            detent.remainder -= clicks * 120;
-            for (let count = 0; count < Math.abs(clicks); count++)
-                wheelStep(clicks < 0 ? 1 : -1);
+        const device = event.device?.type;
+        const mouseDetent = !phased && device === PointerDevice.Mouse && Math.abs(angles.y) >= 120;
+        if (device !== PointerDevice.TouchPad && (!pixels.y || mouseDetent)) {
+            detent.add(angles.y);
             return;
         }
 
@@ -117,9 +114,34 @@ ColumnLayout {
 
     Timer {
         id: detent
-        interval: 180
+        interval: 90
         property int remainder: 0
-        onTriggered: remainder = 0
+        property bool stepped: false
+
+        function add(delta) {
+            if (delta * remainder < 0) {
+                remainder = 0;
+                stepped = false;
+            }
+            remainder += delta;
+            const clicks = Math.trunc(remainder / 120);
+            remainder -= clicks * 120;
+            if (clicks)
+                stepped = true;
+            restart();
+            for (let count = 0; count < Math.abs(clicks); count++)
+                root.wheelStep(clicks < 0 ? 1 : -1);
+        }
+
+        // Some wheels report less than 120 for a complete detent. Give split packets a chance
+        // to add up, then count a short burst once if it has not already produced a step.
+        onTriggered: {
+            const delta = stepped ? 0 : remainder;
+            remainder = 0;
+            stepped = false;
+            if (delta)
+                root.wheelStep(delta < 0 ? 1 : -1);
+        }
     }
 
     Timer {
