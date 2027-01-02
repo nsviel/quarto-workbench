@@ -1752,36 +1752,41 @@ FloatingWindow {
 
                 // Widths kept from a larger window must leave the other columns usable.
                 function structureFit(wanted) {
-                    return Math.max(structureMinimum, Math.min(wanted, width - workMinimum - splitterWidth
-                        - (window.toolsOpen ? toolsMinimum + splitterWidth : 0)));
+                    const reserved = Math.round((toolsMinimum + splitterWidth) * toolsDivider.panelProgress);
+                    return Math.max(structureMinimum, Math.min(wanted, width - workMinimum - splitterWidth - reserved));
                 }
-                // The left column is that of Editor.
-                readonly property bool structureShown: window.structureOpen && !window.overview
-                function toolsFit(wanted, available = width) {
-                    return Math.max(toolsMinimum, Math.min(wanted, available - workMinimum - splitterWidth
-                        - (structureShown ? structureWidth + splitterWidth : 0)));
+                function toolsFit(wanted, available = width, reserved = workX) {
+                    return Math.max(toolsMinimum, Math.min(wanted, available - workMinimum - splitterWidth - reserved));
                 }
                 readonly property real structureWidth: Math.round(structureFit(width * window.structureShare))
                 readonly property real toolsWidth: Math.round(toolsFit(width * window.toolsShare))
-                readonly property real workX: structureShown ? structureWidth + splitterWidth : 0
-                readonly property real workWidth: window.overview ? width : width - workX
-                    - (window.toolsOpen ? toolsWidth + splitterWidth : 0)
+                readonly property real workX: window.overview ? 0 : structureDivider.extent
+                readonly property real workWidth: window.overview ? width : width - workX - toolsDivider.extent
 
                 // The left column: the active presentation to edit.
-                StructurePane {
-                    id: tree
-                    visible: columns.structureShown
-                    width: columns.structureWidth
+                Item {
+                    width: structureDivider.revealedWidth
                     height: parent.height
-                    backend: backend
-                    app: window
-                    thumbWidth: Math.max(96, Math.min(176, width * 0.3))
+                    visible: !window.overview && (structureDivider.panelOpen || width > 0)
+                    clip: true
+
+                    StructurePane {
+                        id: tree
+                        width: columns.structureWidth
+                        height: parent.height
+                        backend: backend
+                        app: window
+                        thumbWidth: Math.max(96, Math.min(176, width * 0.3))
+                    }
                 }
                 Splitter {
+                    id: structureDivider
                     objectName: "structureSplitter"
-                    visible: columns.structureShown
-                    x: columns.structureWidth
-                    width: implicitWidth
+                    animatePanel: window.restored
+                    panelOpen: window.structureOpen
+                    panelWidth: columns.structureWidth
+                    visible: !window.overview && width > 0
+                    x: revealedWidth
                     height: parent.height
                     onMoved: delta => window.structureShare
                         = columns.structureFit(columns.structureWidth + delta) / columns.width
@@ -1800,7 +1805,7 @@ FloatingWindow {
                     upper: above
                     lower: below
                     upperHeader: preview.implicitHeight
-                    upperOpen: window.overview ? window.overviewPreviewOpen || window.overviewAssistantOpen : window.previewOpen
+                    upperOpen: window.overview ? window.overviewPreviewOpen || above.assistantShown : window.previewOpen
                     lowerOpen: window.overview || window.editorOpen
                     maximized: window.overview ? window.overviewMaximized : window.workMaximized
                     share: window.overview ? window.overviewShare : window.editorShare
@@ -1843,13 +1848,14 @@ FloatingWindow {
                     }
                     Item {
                         id: above
-                        readonly property bool assistantShown: window.overview && window.overviewAssistantOpen
+                        readonly property bool assistantShown: window.overview
+                            && (assistantDivider.panelOpen || assistantDivider.revealedWidth > 0)
                         readonly property real assistantWidth: Math.round(
-                            columns.toolsFit(width * window.overviewAssistantShare, width))
+                            columns.toolsFit(width * window.overviewAssistantShare, width, 0))
 
                         PreviewPane {
                             id: preview
-                            width: parent.width - (above.assistantShown ? above.assistantWidth + columns.splitterWidth : 0)
+                            width: parent.width - (window.overview ? assistantDivider.extent : 0)
                             height: open ? parent.height : implicitHeight
                             open: window.overview ? window.overviewPreviewOpen : window.previewOpen
                             onToggled: window.foldPane("preview")
@@ -1862,74 +1868,94 @@ FloatingWindow {
                         }
 
                         Splitter {
+                            id: assistantDivider
                             objectName: "overviewAssistantSplitter"
-                            visible: above.assistantShown
+                            animatePanel: window.restored
+                            panelOpen: window.overviewAssistantOpen
+                            panelWidth: above.assistantWidth
+                            visible: window.overview && width > 0
                             x: preview.width
-                            width: implicitWidth
                             height: parent.height
                             onMoved: delta => window.overviewAssistantShare
-                                = columns.toolsFit(above.assistantWidth - delta, above.width) / above.width
+                                = columns.toolsFit(above.assistantWidth - delta, above.width, 0) / above.width
                         }
-                        Rectangle {
-                            id: overviewAssistant
-                            objectName: "overviewAssistantSurface"
+                        Item {
+                            anchors.right: parent.right
                             visible: above.assistantShown
-                            x: preview.width + columns.splitterWidth
-                            width: above.assistantWidth
+                            width: assistantDivider.revealedWidth
                             height: parent.height
-                            color: Shared.Config.surfacePanel
+                            clip: true
+
+                            Rectangle {
+                                id: overviewAssistant
+                                objectName: "overviewAssistantSurface"
+                                anchors.right: parent.right
+                                width: above.assistantWidth
+                                height: parent.height
+                                color: Shared.Config.surfacePanel
+                            }
                         }
                     }
                 }
 
                 Splitter {
+                    id: toolsDivider
                     objectName: "toolsSplitter"
-                    visible: !window.overview && window.toolsOpen
-                    x: columns.width - columns.toolsWidth - width
-                    width: implicitWidth
+                    animatePanel: window.restored
+                    panelOpen: window.toolsOpen
+                    panelWidth: columns.toolsWidth
+                    visible: !window.overview && width > 0
+                    x: columns.width - extent
                     height: parent.height
                     onMoved: delta => window.toolsShare
                         = columns.toolsFit(columns.toolsWidth - delta) / columns.width
                 }
                 // Resources over the dock of assistants and terminals.
                 Item {
-                    id: side
-                    visible: !window.overview && window.toolsOpen
-                    x: columns.width - columns.toolsWidth + 4
-                    y: 4
-                    width: columns.toolsWidth - 8
-                    height: parent.height - 8
+                    anchors.right: parent.right
+                    visible: !window.overview && (toolsDivider.panelOpen || width > 0)
+                    width: toolsDivider.revealedWidth
+                    height: parent.height
+                    clip: true
 
-                    Rectangle {
-                        objectName: "toolsSurface"
-                        z: -1
-                        anchors.fill: parent
-                        anchors.margins: -Shared.Config.compactSpacing
-                        color: Shared.Config.surfacePanel
-                    }
+                    Item {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 4
+                        y: 4
+                        width: columns.toolsWidth - 8
+                        height: parent.height - 8
 
-                    SplitColumn {
-                        id: tools
-                        width: parent.width
-                        height: parent.height
-                        name: "toolsColumnSplitter"
-                        upper: resources
-                        lower: editorDock
-                        lowerHeader: dock.headerHeight
-                        lowerOpen: window.dockOpen
-                        maximized: window.dockMaximized ? "lower" : ""
-                        share: window.dockShare
-                        preferred: height * 0.6
-                        onShareChosen: share => window.dockShare = share
-
-                        ResourcePane {
-                            id: resources
-                            split: window.resourceSplit
-                            onSplitMoved: share => window.resourceSplit = share
-                            backend: backend
-                            app: window
+                        Rectangle {
+                            objectName: "toolsSurface"
+                            z: -1
+                            anchors.fill: parent
+                            anchors.margins: -Shared.Config.compactSpacing
+                            color: Shared.Config.surfacePanel
                         }
-                        Item { id: editorDock }
+
+                        SplitColumn {
+                            id: tools
+                            width: parent.width
+                            height: parent.height
+                            name: "toolsColumnSplitter"
+                            upper: resources
+                            lower: editorDock
+                            lowerHeader: dock.headerHeight
+                            lowerOpen: window.dockOpen
+                            maximized: window.dockMaximized ? "lower" : ""
+                            share: window.dockShare
+                            preferred: height * 0.6
+                            onShareChosen: share => window.dockShare = share
+
+                            ResourcePane {
+                                id: resources
+                                split: window.resourceSplit
+                                onSplitMoved: share => window.resourceSplit = share
+                                backend: backend
+                                app: window
+                            }
+                            Item { id: editorDock }
+                        }
                     }
                 }
 
@@ -1942,6 +1968,7 @@ FloatingWindow {
                     service: assistantService
                     overlay: content
                     foldedHeight: tools.unfolded
+                    overviewOpen: above.assistantShown
                 }
             }
         }

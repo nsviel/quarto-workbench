@@ -4148,10 +4148,45 @@ def modes_scenario(session):
     def layout():
         return session.state()["layout"]
 
+    def exercise_panel(name, label):
+        def read():
+            return json.loads(session.call("panelMotion", name))
+
+        start = read()
+        session.accepted("click", label)
+        mid = session.until(lambda: (state if 0 < (state := read())["progress"] < 1 else None),
+                            f"{label} mid-close", 3, read)
+        assert mid["moving"] and 0 < mid["revealed"] < start["revealed"], mid
+        assert mid["preview"] > start["preview"], (start, mid)
+        session.accepted("click", label)
+        restored = session.until(lambda: (state if (state := read())["progress"] == 1 else None),
+                                 f"{label} reversed and open", 3, read)
+        assert restored == start, (start, restored)
+
+        session.accepted("click", label)
+        closed = session.until(lambda: (state if (state := read())["progress"] == 0 else None),
+                               f"{label} closed", 3, read)
+        assert closed["revealed"] == 0 and closed["preview"] > mid["preview"], closed
+        session.accepted("click", label)
+        opening = session.until(lambda: (state if 0 < (state := read())["progress"] < 1 else None),
+                                f"{label} mid-open", 3, read)
+        session.accepted("click", label)
+        session.until(lambda: read() == closed, f"{label} reversed and closed", 3, read)
+        session.accepted("click", label)
+        session.until(lambda: read() == start, f"{label} width restored", 3, read)
+        if label == "Assistant":
+            assert {(state["boardX"], state["board"]) for state in (start, mid, restored, closed, opening)} == {
+                (start["boardX"], start["board"])}, (start, mid, closed, opening)
+        assert session.call("same").strip() == "true", label
+
     session.call("newAssistant")
     session.call("compose", "Draft retained across views")
     session.call("newTerminal")
     editor_layout = session.stable(layout)
+    session.call("mark")
+    exercise_panel("structureSplitter", "Structure")
+    exercise_panel("toolsSplitter", "Tools")
+    assert session.stable(layout) == editor_layout
     editor_dock = session.state()["dock"]
     assert editor_dock["kind"] == "terminal" and editor_dock["pid"], editor_dock
     session.call("set", "overview", "true")
@@ -4173,8 +4208,10 @@ def modes_scenario(session):
     resized = session.stable(layout)
     assert abs(resized["dockWidth"] - initial["dockWidth"] - 60) <= 2, resized
     assert abs(resized["preview"] - initial["preview"] - 40) <= 2, resized
+    exercise_panel("overviewAssistantSplitter", "Assistant")
     session.accepted("click", "Hide Assistant (Ctrl+`)")
-    hidden = session.stable(layout)
+    session.settle()
+    hidden = layout()
     assert hidden["dockWidth"] == 0 and hidden["previewWidth"] == hidden["overview"], hidden
     assert hidden["preview"] == resized["preview"], hidden
     session.call("set", "overview", "false")
@@ -4185,7 +4222,8 @@ def modes_scenario(session):
     session.call("set", "overview", "true")
     assert session.stable(layout) == hidden
     session.accepted("click", "Assistant")
-    assert session.stable(layout) == resized
+    session.settle()
+    assert layout() == resized
     session.accepted("click", "Assistant")
     session.call("mode", "timeline")
     session.call("set", "overviewShare", "0")
@@ -4549,7 +4587,8 @@ def modes_scenario(session):
     assert abs(preview()["boardHeight"] - moved["boardHeight"]) <= 2, (preview(), moved)
     assert layout()["dockWidth"] == 0, layout()
     session.accepted("click", "Assistant")
-    assert session.stable(layout)["dockWidth"] == resized["dockWidth"], layout()
+    session.settle()
+    assert layout()["dockWidth"] == resized["dockWidth"], layout()
     session.accepted("click", "Assistant")
     session.call("mode", "timeline")
     until(line, lambda t: t["unit"] == 90, "scale kept")

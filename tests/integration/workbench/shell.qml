@@ -728,9 +728,19 @@ ShellRoot {
             return find(window.contentItem, name);
         }
 
+        function panelMotion(name: string): string {
+            const divider = named(window.contentItem, name);
+            const board = named(window.contentItem, "overview");
+            const preview = pane("PreviewPane");
+            return JSON.stringify({progress: divider.panelProgress, moving: divider.panelMoving,
+                revealed: divider.revealedWidth, preview: preview.width, board: board.width,
+                boardX: board.mapToItem(window.contentItem, 0, 0).x});
+        }
+
         // Everything the layout decides, to tell when it has stopped moving.
         function geometry(): string {
-            return widths() + JSON.stringify([layoutState(), dockState(), diagnosticsState()]);
+            return widths() + JSON.stringify([layoutState(), dockState(), diagnosticsState(),
+                ...["structureSplitter", "toolsSplitter", "overviewAssistantSplitter"].map(panelMotion)]);
         }
         // What the window will remember.
         function persisted(): string { return JSON.stringify(window.persisted); }

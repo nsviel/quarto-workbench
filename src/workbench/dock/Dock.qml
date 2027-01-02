@@ -16,8 +16,9 @@ Item {
     // Height of the body while folded, so that hidden sessions keep a usable size.
     property real foldedHeight: 300
 
+    property bool overviewOpen: app.overviewAssistantOpen
     readonly property bool assistantOnly: app.overview
-    readonly property bool open: assistantOnly ? app.overviewAssistantOpen : app.dockOpen
+    readonly property bool open: assistantOnly ? overviewOpen : app.dockOpen
     readonly property string kind: assistantOnly ? "assistant" : app.dockKind
     readonly property real headerHeight: header.height
     readonly property var terminals: terminalLoader.item?.service ?? null
