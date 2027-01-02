@@ -246,7 +246,7 @@ remaining time or overrun. Invalid or repeated block durations appear in the
 track header tooltip. Existing slide duration comments stay in the QMD and
 have no effect on the plan.
 
-Drag a block header’s right boundary to adjust its duration in whole seconds.
+Drag anywhere along a block’s right divider to adjust its duration in whole seconds.
 The tooltip shows the draft. Release to write the comment or press Escape to
 cancel. Double-click the displayed duration or choose **Edit planned
 duration…** for precise input. **Reset duration** removes the block comment and

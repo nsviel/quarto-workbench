@@ -36,7 +36,13 @@ Item {
 
     property real zoomDensityUnit: unit
     readonly property real densityUnit: zoomSettle.running ? zoomDensityUnit : unit
-    readonly property int boundaryHit: 5
+    readonly property int boundaryWidth: 4
+    readonly property int boundaryHit: 6
+    readonly property var selectionCoverage: Logic.covered(pane.backend.trees[app.doc]?.tree, app.selection, "block")
+
+    function boundaryInsets(width) {
+        return {left: Math.min(boundaryHit, width * 0.35), right: Math.min(boundaryWidth, width * 0.35)};
+    }
     readonly property int markerWidth: 12
     readonly property int markerPitch: 14
 
@@ -56,7 +62,7 @@ Item {
                 || y < rulerHeight || y >= rulerHeight + bodyHeight)
             return -1;
         const at = y - rulerHeight + scrollY;
-        const number = layout.findIndex(place => at >= place.y && at < place.y + place.height - pad);
+        const number = layout.findIndex(place => at >= place.y && at < place.y + place.height);
         if (number < 0)
             return -1;
         const track = tracks[number];
@@ -65,13 +71,14 @@ Item {
         let bestLevel = -1;
         for (const block of track.blocks) {
             const top = layout[number].y + pad + block.level * barHeight;
-            if (at < top || at >= top + barHeight)
+            if (at < top)
                 continue;
             const span = segmentSpan(number, block);
             const width = segmentWidth(number, block);
             const delta = x - (headerWidth + span.from * unit + width - scrollX);
             const distance = Math.abs(delta);
-            if (delta < -Math.min(boundaryHit, width * 0.35) || delta >= Math.min(3, width * 0.35)
+            const insets = boundaryInsets(width);
+            if (delta < -insets.left || delta >= insets.right
                     || distance > bestDistance || (distance === bestDistance && block.level <= bestLevel))
                 continue;
             candidate = block.index;
@@ -816,18 +823,25 @@ Item {
                                 readonly property color headerColor: root.blockColor(row)
                                 Rectangle {
                                     objectName: "blockBoundary"
-                                    visible: segment.width > width
-                                    y: -segment.y
-                                    width: 2
-                                    height: track.place.height
+                                    x: segment.width - width
+                                    width: Math.min(root.boundaryWidth, segment.width * 0.35)
+                                    height: track.place.height - segment.y
+                                    z: 1
                                     color: Shared.Config.textDim
                                 }
                                 Rectangle {
                                     objectName: "blockHeaderFill"
                                     anchors.fill: parent
-                                    color: !root.pane.dragging && root.pane.hoverIndex === segment.at
+                                    color: !segment.selected && !root.pane.dragging && root.pane.hoverIndex === segment.at
                                         ? Qt.lighter(segment.headerColor, 1.12) : segment.headerColor
-                                    border.width: segment.selected ? 2 : 0
+                                }
+                                Rectangle {
+                                    objectName: "blockSelectionOutline"
+                                    anchors.fill: parent
+                                    visible: segment.selected
+                                    z: 2
+                                    color: "transparent"
+                                    border.width: 2
                                     border.color: Shared.Config.accent
                                 }
                                 // The title stays in sight while its block is.
@@ -938,14 +952,15 @@ Item {
                                 ground: untimed ? Shared.Config.surfaceControl : !pictured && row?.within
                                     ? Qt.tint(Shared.Config.surfaceRaised, Qt.alpha(root.blockColor(row), 0.22))
                                     : Shared.Config.surfaceRaised
-                                border.color: selected ? Shared.Config.accent : covered ? Shared.Config.accentHover
+                                highlightCovered: covered && root.selectionCoverage[row?.id] === true
+                                border.color: selected ? Shared.Config.accent : highlightCovered ? Shared.Config.accentHover
                                     : Shared.Config.textMuted
                                 x: geometry?.from ?? 0
                                 y: untimed ? track.place.markerTop + geometry.lane * root.markerPitch : track.place.slideY
                                 z: slideInsertion.visible ? 2 : 0
                                 width: length
                                 height: untimed ? root.markerPitch - 2 : track.place.slideHeight
-                                border.width: width < 8 ? 0 : selected || covered ? 2
+                                border.width: width < 8 ? 0 : selected || highlightCovered ? 2
                                     : !root.pane.dragging && root.pane.hoverIndex === at ? 1 : 0
 
                                 Rectangle {
@@ -1139,12 +1154,12 @@ Item {
             ? root.rulerHeight + place.y - root.scrollY + root.pad + segment.level * root.barHeight : 0
         readonly property real spanWidth: segment ? root.segmentWidth(track, segment) : 0
         readonly property real edgeX: span ? root.headerWidth + span.from * root.unit + spanWidth - root.scrollX : 0
-        readonly property real insideWidth: Math.min(root.boundaryHit, spanWidth * 0.35)
-        x: Math.max(root.headerWidth, edgeX - insideWidth)
+        readonly property var insets: root.boundaryInsets(spanWidth)
+        x: Math.max(root.headerWidth, edgeX - insets.left)
         y: Math.max(root.rulerHeight, cellY)
-        width: !span ? 0 : edgeX - x + Math.min(3, spanWidth * 0.35)
+        width: !span ? 0 : edgeX - x + insets.right
         height: place ? Math.max(0, Math.min(root.rulerHeight + root.bodyHeight,
-            cellY + root.barHeight) - y) : 0
+            root.rulerHeight + place.y + place.height - root.scrollY) - y) : 0
         visible: pressed || (!!span && x >= root.headerWidth && edgeX <= root.width
             && height > 0 && !root.pane.dragging)
         hoverEnabled: true
@@ -1154,7 +1169,7 @@ Item {
         Rectangle {
             visible: durationHandle.containsMouse || durationHandle.pressed
             x: Math.max(0, durationHandle.edgeX - parent.x - width)
-            width: Math.min(3, parent.width)
+            width: Math.min(root.boundaryWidth, parent.width)
             height: parent.height
             color: Shared.Config.accent
         }
