@@ -310,7 +310,7 @@ def smoke_scenario(session):
     session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
     surfaces = json.loads(session.call("surfaceHierarchy"))
     assert surfaces == {"bar": "#191919", "left": "#0c0c0c", "work": "#141516",
-                        "tools": "#0c0c0c", "separator": "#262626", "thickness": 1,
+                        "overview": "#141516", "tools": "#0c0c0c", "separator": "#262626", "thickness": 1,
                         "previewInWork": True, "workspaceInWork": True, "toolsInSide": True}, surfaces
     appearance = json.loads(session.call("qmdAppearance"))
     assert not appearance["headerPresent"] and appearance["sourceTop"] == 0, appearance
@@ -4254,6 +4254,7 @@ def modes_scenario(session):
         assert preview()["slide"] == found["slide"], (mode, preview())
         surfaces = json.loads(session.call("surfaceHierarchy"))
         assert not surfaces["left"] and surfaces["work"] == "#141516", (mode, surfaces)
+        assert surfaces["overview"] == ("#101112" if mode == "timeline" else "#141516"), (mode, surfaces)
         assert surfaces["previewInWork"] and surfaces["workspaceInWork"], (mode, surfaces)
     for label in ("Editor", "Overview (Ctrl+Shift+O)"):
         assert session.call("click", label).strip() == "true"

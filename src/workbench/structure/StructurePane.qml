@@ -120,8 +120,8 @@ Item {
         z: -1
         objectName: "structureGround"
         anchors.fill: parent
-        visible: !root.overview
-        color: Shared.Config.surfacePanel
+        visible: !root.overview || root.timelined
+        color: root.timelined ? Shared.Config.surfaceTimeline : Shared.Config.surfacePanel
     }
 
     // --- Views ----------------------------------------------------------------------------------

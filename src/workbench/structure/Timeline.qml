@@ -692,7 +692,7 @@ Item {
     Rectangle {
         width: parent.width
         height: root.rulerHeight
-        color: Shared.Config.surfaceWork
+        color: Shared.Config.surfaceTimeline
     }
     Item {
         id: ruler
@@ -950,8 +950,8 @@ Item {
                                 readonly property int thumbnailPriority: selected ? 0
                                     : x + width > root.scrollX && x < root.scrollX + root.laneWidth ? 1 : 2
                                 ground: untimed ? Shared.Config.surfaceControl : !pictured && row?.within
-                                    ? Qt.tint(Shared.Config.surfaceWork, Qt.alpha(root.blockColor(row), 0.22))
-                                    : Shared.Config.surfaceWork
+                                    ? Qt.tint(Shared.Config.surfaceTimeline, Qt.alpha(root.blockColor(row), 0.22))
+                                    : Shared.Config.surfaceTimeline
                                 highlightCovered: covered && root.selectionCoverage[row?.id] === true
                                 border.color: selected ? Shared.Config.accent : highlightCovered ? Shared.Config.accentHover
                                     : Shared.Config.textMuted
@@ -1021,7 +1021,7 @@ Item {
                     height: parent.height
                     color: selected ? Shared.Config.accentSurface
                         : !root.pane.dragging && root.pane.hoverIndex === track.entry.head ? Shared.Config.surfaceHover
-                        : Shared.Config.surfaceWork
+                        : Shared.Config.surfaceTimeline
 
                     Rectangle {
                         objectName: "activeTrack"

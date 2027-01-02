@@ -1381,7 +1381,7 @@ ShellRoot {
 
         function surfaceHierarchy(): string {
             const scene = window.contentItem;
-            const left = named(scene, "structureGround");
+            const left = named(named(scene, "tree").pane, "structureGround");
             const work = named(scene, "workSurface");
             const tools = named(scene, "toolsSurface");
             const rule = named(scene, "workSplitter").children[0];
@@ -1396,6 +1396,7 @@ ShellRoot {
                 bar: swatch(named(scene, "mainBarSurface")),
                 left: swatch(left),
                 work: swatch(work),
+                overview: swatch(named(named(scene, "overview"), "structureGround")) || swatch(work),
                 tools: swatch(tools),
                 separator: String(rule.color),
                 thickness: rule.height,
