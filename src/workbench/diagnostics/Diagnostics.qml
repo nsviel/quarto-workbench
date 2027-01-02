@@ -59,24 +59,10 @@ Item {
         onClicked: root.app.diagnosticsKind = kind
     }
 
-    Rectangle {
-        z: -1
-        anchors.fill: parent
-        anchors.margins: -Shared.Config.compactSpacing
-        color: Shared.Config.surfaceWork
-    }
-
     Item {
         id: header
         width: parent.width
         height: Shared.Config.secondaryTabHeight
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -Shared.Config.compactSpacing
-            anchors.bottomMargin: 0
-            color: Shared.Config.surfaceHeader
-        }
 
         RowLayout {
             anchors.fill: parent

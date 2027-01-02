@@ -998,13 +998,6 @@ Item {
         onTriggered: root.flush()
     }
 
-    Rectangle {
-        z: -1
-        anchors.fill: parent
-        anchors.margins: -Shared.Config.compactSpacing
-        color: Shared.Config.surfaceWork
-    }
-
     ColumnLayout {
         anchors.fill: parent
         spacing: Shared.Config.compactSpacing

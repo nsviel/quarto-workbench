@@ -8,7 +8,7 @@ Rectangle {
     property bool treeRow: false
 
     radius: Shared.Config.controlRadius
-    color: selected ? (treeRow ? Shared.Config.treeSelection : Shared.Config.accentSurface)
+    color: selected ? Shared.Config.accentSurface
         : highlighted ? (treeRow ? Shared.Config.treeHover : Shared.Config.surfaceHover)
         : stripe < 0 ? "transparent"
         : stripe % 2 === 0 ? Shared.Config.rowBase : Shared.Config.rowAlternate

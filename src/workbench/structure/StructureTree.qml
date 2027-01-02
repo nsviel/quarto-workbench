@@ -145,27 +145,6 @@ Item {
             width: list.width
             height: illustrated ? Math.round(root.thumbWidth * 9 / 16) + 6 : 26
 
-            // The open blocks around a row of the structure, each a lighter area from its header to
-            // its last row shown.
-            Repeater {
-                model: line.row?.areas?.length ?? 0
-                delegate: Rectangle {
-                    required property int index
-                    readonly property var area: line.row?.areas?.[index] ?? ({depth: 0})
-                    readonly property int round: Shared.Config.secondaryTabRadius
-                    objectName: "groupArea"
-                    x: 2 + area.depth * root.pane.indent
-                    y: area.top ? 1 : 0
-                    width: line.width - x - 4
-                    height: line.height - y - (area.bottom ? 1 : 0)
-                    color: Shared.Config.surfaceStructureBlock
-                    topLeftRadius: area.top ? round : 0
-                    topRightRadius: area.top ? round : 0
-                    bottomLeftRadius: area.bottom ? round : 0
-                    bottomRightRadius: area.bottom ? round : 0
-                }
-            }
-
             // What is selected or pointed at: a rounded area from the row's indentation.
             Rectangle {
                 objectName: "rowHighlight"
@@ -174,7 +153,7 @@ Item {
                 width: line.width - x - 4
                 height: line.height - 2 * y
                 radius: Shared.Config.secondaryTabRadius
-                color: line.selected ? Shared.Config.treeSelection
+                color: line.selected ? Shared.Config.accentSurface
                     : line.target && root.pane.dropWhere === "inside" ? Shared.Config.dropTargetSurface
                     : line.covered ? Shared.Config.surfaceHover
                     : root.pane.hoverIndex === line.at ? Shared.Config.treeHover : "transparent"

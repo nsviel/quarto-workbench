@@ -12,7 +12,7 @@ Rectangle {
     property int at: -1                 // the row of the pane it shows
     property bool pictured: true        // room for a picture
     property bool onScreen: true        // else none is loaded
-    property color ground: Shared.Config.surfaceRaised
+    property color ground: Shared.Config.surfaceWork
     readonly property var app: pane.app
     readonly property var row: pane.rows[at] ?? null
     readonly property var images: row?.slide ? pane.backend.thumbs[row.doc]?.[row.slide.hash] ?? [] : []

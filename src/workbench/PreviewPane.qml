@@ -123,7 +123,6 @@ ColumnLayout {
     PaneHeader {
         id: header
         Layout.fillWidth: true
-        above: Shared.Config.compactSpacing
         title: "Slide"
         detail: root.detail
         open: root.open
@@ -145,18 +144,13 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
 
-        Rectangle {
-            anchors.fill: parent
-            color: Shared.Config.surfaceViewport
-        }
-
         Item {
             id: space
             y: Math.max(0, Math.floor((height - frame.height) / 2))
             width: area.width
             height: area.height - controls.height - root.spacing
 
-            Rectangle {
+            Item {
                 id: frame
                 objectName: "slideFrame"
                 readonly property real ratio: picture.implicitHeight > 0
@@ -164,8 +158,6 @@ ColumnLayout {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.floor(Math.max(0, Math.min(space.width, space.height * ratio)))
                 height: Math.floor(width / ratio)
-                color: Shared.Config.surfaceViewport
-                border.color: Shared.Config.border
                 Image {
                     id: picture
                     anchors.fill: parent

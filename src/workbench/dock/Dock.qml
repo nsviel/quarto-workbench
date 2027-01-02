@@ -113,13 +113,6 @@ Item {
         function onRestoredChanged() { root.ensure(); }
     }
 
-    Rectangle {
-        z: -1
-        anchors.fill: parent
-        anchors.margins: -Shared.Config.compactSpacing
-        color: root.app.dockKind === "assistant" ? Shared.Config.surfaceConversation : Shared.Config.surfaceWork
-    }
-
     ListModel {
         id: assistants
         ListElement { key: 1 }
@@ -129,13 +122,6 @@ Item {
         id: header
         width: parent.width
         height: Shared.Config.tabHeight
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -Shared.Config.compactSpacing
-            anchors.bottomMargin: 0
-            color: Shared.Config.surfaceHeader
-        }
 
         Shared.Separator {
             anchors.left: parent.left

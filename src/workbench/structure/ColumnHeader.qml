@@ -21,7 +21,7 @@ Rectangle {
         && !header.pane.dropProblem
     color: selected ? Shared.Config.accentSurface
         : target ? Shared.Config.dropTargetSurface
-        : header.pane.hoverIndex === header.head ? Shared.Config.surfaceHover : Shared.Config.surfaceHeader
+        : header.pane.hoverIndex === header.head ? Shared.Config.surfaceHover : Shared.Config.surfaceWork
 
     readonly property bool active: !!header.headRow && header.headRow.doc === header.app.doc
 

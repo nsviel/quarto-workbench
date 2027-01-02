@@ -120,7 +120,8 @@ Item {
         z: -1
         objectName: "structureGround"
         anchors.fill: parent
-        color: root.overview ? Shared.Config.surfacePanel : Shared.Config.surfaceStructure
+        visible: !root.overview
+        color: Shared.Config.surfacePanel
     }
 
     // --- Views ----------------------------------------------------------------------------------
@@ -688,11 +689,10 @@ Item {
         }
     }
 
-    Rectangle {
+    Item {
         id: header
         width: parent.width
         height: Shared.Config.tabHeight + Shared.Config.compactSpacing
-        color: Shared.Config.surfaceHeader
         ViewControl {
             id: modeControl
             visible: root.overview

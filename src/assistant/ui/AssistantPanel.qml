@@ -670,7 +670,7 @@ Item {
             Rectangle {
                 anchors.fill: parent
                 radius: Shared.Config.secondaryTabRadius ?? Shared.Config.controlRadius
-                color: Shared.Config.rowAlternate
+                color: Shared.Config.surfacePanel
                 border.width: Shared.Config.borderWidth
                 border.color: Shared.Config.border
             }

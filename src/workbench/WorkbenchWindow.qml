@@ -21,7 +21,7 @@ FloatingWindow {
     id: window
 
     title: "Quarto Workbench"
-    color: Shared.Config.surface
+    color: Shared.Config.surfacePanel
     implicitWidth: 1500
     implicitHeight: 900
     minimumSize: Qt.size(720, 480)
@@ -1414,13 +1414,13 @@ FloatingWindow {
         id: content
         objectName: "surface"
         anchors.fill: parent
-        background: Rectangle { color: Shared.Config.surface }
+        background: Rectangle { color: Shared.Config.surfacePanel }
         font.family: Shared.Config.fontFamily
         font.pixelSize: Shared.Config.interfaceFontSize
         palette.window: Shared.Config.surfacePanel
         palette.windowText: Shared.Config.text
         palette.base: Shared.Config.surfaceRaised
-        palette.alternateBase: Shared.Config.surfaceStructure
+        palette.alternateBase: Shared.Config.rowAlternate
         palette.text: Shared.Config.text
         palette.button: Shared.Config.surfaceControl
         palette.buttonText: Shared.Config.text
@@ -1443,9 +1443,10 @@ FloatingWindow {
 
         // The toolbar is the header of the window.
         Rectangle {
+            objectName: "mainBarSurface"
             width: parent.width
             height: columns.y - Shared.Config.borderWidth
-            color: Shared.Config.surfaceTopBar
+            color: Shared.Config.surface
         }
 
         Shared.ActionMenu { id: editorMenu; parent: content }
@@ -1702,6 +1703,13 @@ FloatingWindow {
                             window.editorShare = share;
                     }
 
+                    Rectangle {
+                        objectName: "workSurface"
+                        z: -1
+                        anchors.fill: parent
+                        anchors.margins: -Shared.Config.compactSpacing
+                        color: Shared.Config.surfaceWork
+                    }
                     Item {
                         id: below
                         EditorPane {
@@ -1721,13 +1729,6 @@ FloatingWindow {
                             app: window
                             overview: true
                         }
-                    }
-                    Rectangle {
-                        z: -1
-                        visible: preview.visible
-                        anchors.fill: preview
-                        anchors.margins: -Shared.Config.compactSpacing
-                        color: Shared.Config.surfacePanel
                     }
                     PreviewPane {
                         id: preview
@@ -1761,6 +1762,14 @@ FloatingWindow {
                     width: columns.toolsWidth - 8
                     height: parent.height - 8
 
+                    Rectangle {
+                        objectName: "toolsSurface"
+                        z: -1
+                        anchors.fill: parent
+                        anchors.margins: -Shared.Config.compactSpacing
+                        color: Shared.Config.surfacePanel
+                    }
+
                     // The two panes above keep their least height.
                     function diagnosticsFit(wanted) {
                         const least = diagnostics.headerHeight + 48;
@@ -1784,13 +1793,6 @@ FloatingWindow {
                         preferred: height * 0.6
                         onShareChosen: share => window.dockShare = share
 
-                        Rectangle {
-                            z: -1
-                            visible: resources.visible
-                            anchors.fill: resources
-                            anchors.margins: -Shared.Config.compactSpacing
-                            color: Shared.Config.surfacePanel
-                        }
                         ResourcePane {
                             id: resources
                             open: window.resourcesOpen

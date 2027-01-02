@@ -4,12 +4,11 @@ Description=Quarto Workbench
 Opacity=1
 
 [Background]
-# surfaceWork of the theme.
-Color=15,15,15
+# Same RGB as Config.surfacePanel. The native terminal reads its own palette.
+Color=12,12,12
 
 [BackgroundIntense]
-# surfaceWork of the theme.
-Color=15,15,15
+Color=12,12,12
 
 [Foreground]
 Color=234,234,234

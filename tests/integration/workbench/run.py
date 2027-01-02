@@ -308,6 +308,10 @@ def smoke_scenario(session):
     opened(session)
     session.call("select", "Alpha", "single")
     session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    surfaces = json.loads(session.call("surfaceHierarchy"))
+    assert surfaces == {"bar": "#191919", "left": "#0c0c0c", "work": "#141516",
+                        "tools": "#0c0c0c", "separator": "#262626", "thickness": 1,
+                        "previewInWork": True, "workspaceInWork": True, "toolsInSide": True}, surfaces
     appearance = json.loads(session.call("qmdAppearance"))
     assert not appearance["headerPresent"] and appearance["sourceTop"] == 0, appearance
     assert appearance["sourceFont"] == "JetBrainsMono Nerd Font Mono", appearance
@@ -3293,6 +3297,8 @@ exec /bin/sh "$@"
     assert now["kind"] == "terminal" and now["open"], now
     assert [tab["title"] for tab in now["tabs"]] == ["Claude sign-in"], "that session alone, no shell beside it"
     session.until(lambda: state()["tabs"][0]["focused"], "keyboard in the terminal", 10, state)
+    terminal = state()["tabs"][0]
+    assert terminal["fill"] == "#0c0c0c" and terminal["scheme"] == "QuartoWorkbench", terminal
 
     answer.write_text("0")
     now = reached("ready", "signed in")
@@ -4245,6 +4251,9 @@ def modes_scenario(session):
         session.settle()
         assert (view()["doc"], view()["selection"]) == (str(session.first), selected), (mode, view())
         assert preview()["slide"] == found["slide"], (mode, preview())
+        surfaces = json.loads(session.call("surfaceHierarchy"))
+        assert not surfaces["left"] and surfaces["work"] == "#141516", (mode, surfaces)
+        assert surfaces["previewInWork"] and surfaces["workspaceInWork"], (mode, surfaces)
     for label in ("Editor", "Overview (Ctrl+Shift+O)"):
         assert session.call("click", label).strip() == "true"
         session.settle()
@@ -4583,7 +4592,7 @@ def sheet_scenario(session):
     press("Lead")
     session.call("set", "overview", "false")
 
-    # Numbers of the source under the titles, open blocks on their own ground, rounded highlights.
+    # Numbers below titles, a uniform panel ground, and inset rounded highlights.
     def read():
         return json.loads(session.call("structureLook"))
 
@@ -4600,11 +4609,8 @@ def sheet_scenario(session):
     assert (found["Part"]["number"], found["Part"]["beside"]) == ("6", False), found["Part"]
     assert all(row["below"] and row["radius"] > 0 and row["inset"] for row in found.values()), found
     assert all(found[title]["bold"] for title in ("First", "Part", "Second")), found
-    assert found["First"]["area"][0] > 0 and found["First"]["area"][1] == 0, found["First"]
-    assert found["A1"]["area"] == [0, 0] and found["A2"]["area"][1] > 0, (found["A1"], found["A2"])
-    assert found["Lead"]["area"] is None and found["Between"]["area"] is None, found
-    # A block is recessed in a lighter panel, its rows without the line to their thumbnail.
-    assert found["A1"]["grounds"] == ["#171717", "#121212"], found["A1"]
+    assert all(row["ground"] == "#0c0c0c" for row in found.values()), found
+    assert {row["selectedFill"] for row in found.values()} - {""} == {"#304650"}, found
     assert [found[title]["joined"] for title in ("Lead", "A1", "A2", "B1", "Last")] \
         == [True, False, False, False, True], found
 

@@ -52,19 +52,10 @@ Singleton {
     readonly property int tooltipRowHeight: 18
 
     // Core palette
-    readonly property color surface: "#1A1A1A"
+    readonly property color surface: "#191919"
     readonly property color surfaceRaised: "#1b1b1b"
-    // From the window up: panels, then the areas one writes in, then their headers.
-    readonly property color surfacePanel: surface
-    readonly property color surfaceWork: "#0F0F0F"
-    // Under a tree of the structure, and the areas of its open blocks, recessed in it.
-    readonly property color surfaceStructure: "#171717"
-    readonly property color surfaceStructureBlock: "#121212"
-    // The bar of the window, over the headers of the panes.
-    readonly property color surfaceTopBar: surface
-    // Around the slide shown.
-    readonly property color surfaceViewport: "#000000"
-    readonly property color surfaceHeader: "#1E2022"
+    readonly property color surfacePanel: "#0c0c0c"
+    readonly property color surfaceWork: "#141516"
     // A separator that can be dragged.
     readonly property int splitterSize: 5
     readonly property color splitter: border
@@ -83,17 +74,15 @@ Singleton {
     readonly property color syntaxPunctuation: "#c5c8c6"
     readonly property color surfaceHover: "#262626"
     readonly property color surfaceControl: "#292929"
-    readonly property color secondaryTabSelection: "#36464e"
-    readonly property color border: Qt.lighter(surfaceHeader, 1.25)
+    readonly property color secondaryTabSelection: accentSurface
+    readonly property color border: "#262626"
     readonly property color scrollbarThumb: Qt.alpha(textSecondary, 0.60)
     readonly property color scrollbarPressed: textSecondary
     readonly property color focusRing: Qt.alpha(accent, 0.72)
     readonly property color modalScrim: "#a0000000"
     readonly property color reviewScrim: "#c0000000"
     readonly property color additionSurface: "#14351f"
-    readonly property color surfaceConversation: Qt.darker(surfaceWork, 1.35)
     readonly property color treeHover: Qt.alpha(text, 0.045)
-    readonly property color treeSelection: Qt.alpha(secondaryTabSelection, 0.72)
     readonly property color dropTargetSurface: Qt.alpha(secondaryTabSelection, 0.90)
     readonly property color buttonDangerHover: "#723b42"
     readonly property color textPrimary: "#d0d0d0"
@@ -102,7 +91,7 @@ Singleton {
     readonly property color textSecondary: "#a8a8a8"
     readonly property color textDim: "#6e6e6e"
     readonly property color accent: "#7ca7cf"
-    readonly property color accentSurface: "#254155"
+    readonly property color accentSurface: "#304650"
     readonly property color success: "#4CAF50"
     // File type colours are also looked up by name from FileTypes.js.
     readonly property color archive: "#CEAD6D"
@@ -119,7 +108,7 @@ Singleton {
     readonly property color danger: "#ff1744"
     readonly property color buttonDangerText: danger
     readonly property color dangerSurface: "#3a171b"
-    readonly property color accentHover: "#31506b"
+    readonly property color accentHover: Qt.lighter(accentSurface, 1.2)
     readonly property color conversationUserSurface: "#354B61"
     readonly property color rowAlternate: "#141414"
     readonly property color rowBase: surfaceWork

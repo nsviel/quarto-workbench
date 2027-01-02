@@ -481,7 +481,7 @@ ShellRoot {
                     if (!item)
                         continue;
                     const number = named(item, "rowNumber"), label = named(item, "rowLabel");
-                    const highlight = named(item, "rowHighlight"), area = named(item, "groupArea");
+                    const highlight = named(item, "rowHighlight");
                     const ground = named(board.pane, "structureGround");
                     found.push({title: item.row.title, kind: item.row.kind, height: item.height,
                         label: label.text,
@@ -489,9 +489,9 @@ ShellRoot {
                         beside: number.visible && item.height < 40 && number.x >= label.x + label.width,
                         below: !number.visible || item.height < 40 || number.y >= label.y + (label.height + label.contentHeight) / 2 - 1
                             && number.y + number.height <= item.height,
-                        area: area ? [area.topLeftRadius, area.bottomLeftRadius] : null,
                         joined: named(item, "rowJoin").visible,
-                        grounds: [String(ground.color), area ? String(area.color) : ""],
+                        ground: String(ground.color),
+                        selectedFill: item.selected ? String(highlight.color) : "",
                         radius: highlight.radius, inset: highlight.x > 0 && highlight.width < item.width,
                         bold: label.font.bold});
                 }
@@ -712,7 +712,8 @@ ShellRoot {
                 kind: window.dockKind, open: window.dockOpen,
                 tabs: dock.terminalSessions.map(session => ({title: session.title, finished: session.finished,
                     code: session.exitCode, selected: dock.terminals.selected === session,
-                    focused: session.terminal.activeFocus}))});
+                    focused: session.terminal.activeFocus, fill: String(session.terminal.fillColor),
+                    scheme: session.terminal.colorScheme}))});
         }
         function signInInTerminal(provider: string): void { pane("Dock").service.login.start(provider, true); }
 
@@ -1372,6 +1373,33 @@ ShellRoot {
                 terminals: dock.terminalSessions.length,
                 selected: dock.terminals?.selected?.title ?? "",
                 pid: dock.terminals?.selected?.terminal.session.getShellPID() ?? 0};
+        }
+
+        function surfaceHierarchy(): string {
+            const scene = window.contentItem;
+            const left = named(scene, "structureGround");
+            const work = named(scene, "workSurface");
+            const tools = named(scene, "toolsSurface");
+            const rule = named(scene, "workSplitter").children[0];
+            const swatch = (item) => item.visible ? String(item.color) : "";
+            const within = (item, surface) => {
+                const start = item.mapToItem(surface, 0, 0);
+                return start.x >= 0 && start.y >= 0 && start.x + item.width <= surface.width
+                    && start.y + item.height <= surface.height;
+            };
+            const workspace = window.overview ? named(scene, "overview") : pane("EditorPane");
+            return JSON.stringify({
+                bar: swatch(named(scene, "mainBarSurface")),
+                left: swatch(left),
+                work: swatch(work),
+                tools: swatch(tools),
+                separator: String(rule.color),
+                thickness: rule.height,
+                previewInWork: within(pane("PreviewPane"), work),
+                workspaceInWork: within(workspace, work),
+                toolsInSide: [pane("ResourcePane"), pane("Dock"), pane("Diagnostics")]
+                    .every(item => within(item, tools))
+            });
         }
 
         function qmdAppearance(): string {
