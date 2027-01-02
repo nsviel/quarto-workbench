@@ -20,8 +20,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         text: header.glyph
         color: Shared.Config.textPrimary
-        font.family: Shared.Config.fontFamily
-        font.pixelSize: Shared.Config.popupFontTitle
+        font.family: Shared.Config.iconFontFamily
+        font.pixelSize: Shared.Config.iconSize
     }
 
     Text {

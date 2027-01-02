@@ -279,7 +279,7 @@ Item {
                 height: parent.height - 2
                 color: selected ? Shared.Config.accentSurface
                     : root.pane.dragging && root.pane.dropIndex === line.entry.head && !root.pane.dropProblem
-                        ? Shared.Config.buttonHover
+                        ? Shared.Config.dropTargetSurface
                     : root.pane.hoverIndex === line.entry.head ? Shared.Config.surfaceHover
                     : Qt.alpha(root.tint(row), 0.14)
 
@@ -322,6 +322,7 @@ Item {
                     anchors.rightMargin: 8
                     anchors.verticalCenter: groupFold.verticalCenter
                     text: "󰦨"
+                    font.family: Shared.Config.iconFontFamily
                     color: group.row?.node?.description ? Shared.Config.textSecondary : Shared.Config.textDim
                 }
                 Shared.Caption {

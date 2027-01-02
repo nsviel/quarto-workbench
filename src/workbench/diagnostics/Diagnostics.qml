@@ -175,7 +175,7 @@ Item {
                     color: entry.modelData.severity === "error" ? Shared.Config.textPrimary
                         : Shared.Config.textSecondary
                     selectionColor: Shared.Config.accentSurface
-                    font.family: Shared.Config.fontFamily
+                    font.family: Shared.Config.codeFontFamily
                     font.pixelSize: Shared.Config.popupFontSecondary
                 }
             }

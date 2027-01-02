@@ -32,7 +32,7 @@ TabButton {
                 anchors.verticalCenter: parent.verticalCenter
                 text: tab.glyph
                 color: tabLabel.color
-                font.family: Shared.Config.fontFamily
+                font.family: Shared.Config.iconFontFamily
                 font.pixelSize: tab.secondary ? Shared.Config.secondaryTabFontSize : Shared.Config.popupFontTitle
             }
 
@@ -72,8 +72,8 @@ TabButton {
 
     background: Rectangle {
         radius: tab.secondary ? Shared.Config.secondaryTabRadius : Shared.Config.controlRadius
-        border.width: tab.secondary && tab.selected && tab.visualFocus ? Shared.Config.borderWidth : 0
-        border.color: Shared.Config.textSecondary
+        border.width: tab.visualFocus ? Shared.Config.borderWidth : 0
+        border.color: Shared.Config.focusRing
         color: tab.secondary && tab.selected ? Shared.Config.secondaryTabSelection
             : tab.hovered || tab.visualFocus ? Shared.Config.surfaceHover : "transparent"
 

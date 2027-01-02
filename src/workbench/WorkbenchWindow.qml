@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -151,7 +152,6 @@ FloatingWindow {
     }
 
     Component.onCompleted: {
-        Shared.Config.layered = true;
         try {
             saved = JSON.parse(stateFile.text() || "{}") || {};
         } catch (_) {
@@ -857,6 +857,28 @@ FloatingWindow {
             window[name + "Open"] = true;
     }
 
+    function openEditorMenu(anchor, point) {
+        const subject = window.selectedName;
+        editorMenu.entries = [
+            {text: editorOpen ? "Fold the editor" : "Unfold the editor", run: () => foldPane("editor")},
+            {text: workMaximized === "lower" ? "Restore split" : "Maximize editor", run: () => maximizePane("editor")}
+        ].concat(editorOpen ? [
+            {separator: true},
+            {text: "Find and replace", shortcut: "Ctrl+F", run: () => editor.openSearch()},
+            ...(editor.folding.available && editor.foldables.length ? [{
+                text: editor.allFolded ? "Unfold all code" : "Fold all code",
+                run: () => editor.folding.all(editor.foldables, !editor.allFolded)
+            }] : []),
+            ...(subject?.editable ? [{
+                text: "Rename", run: () => prompt.ask("Name", subject.value, value => {
+                    if (value !== subject.value)
+                        window.renameNode(subject, value);
+                }, true, editor.textField)
+            }] : [])
+        ] : []);
+        editorMenu.openAt(anchor, point.x, point.y);
+    }
+
     // --- Dock -----------------------------------------------------------------------------------
 
     // Brings the dock into view, unfolded.
@@ -1380,13 +1402,33 @@ FloatingWindow {
         }
     }
 
+    Shortcut {
+        sequence: "Ctrl+F5"
+        enabled: !folderPicker.active && window.doc !== ""
+        onActivated: window.renderWithExecution()
+    }
+
     // --- Interface ------------------------------------------------------------------------------
 
-    Rectangle {
+    Controls.Control {
         id: content
         objectName: "surface"
         anchors.fill: parent
-        color: Shared.Config.surface
+        background: Rectangle { color: Shared.Config.surface }
+        font.family: Shared.Config.fontFamily
+        font.pixelSize: Shared.Config.interfaceFontSize
+        palette.window: Shared.Config.surfacePanel
+        palette.windowText: Shared.Config.text
+        palette.base: Shared.Config.surfaceRaised
+        palette.alternateBase: Shared.Config.surfaceStructure
+        palette.text: Shared.Config.text
+        palette.button: Shared.Config.surfaceControl
+        palette.buttonText: Shared.Config.text
+        palette.highlight: Shared.Config.accentSurface
+        palette.highlightedText: Shared.Config.textPrimary
+        palette.placeholderText: Shared.Config.textMuted
+        palette.mid: Shared.Config.scrollbarThumb
+        palette.dark: Shared.Config.scrollbarPressed
         focus: true
         // Undo and redo from any pane. A text field or a terminal keeps these keys for itself.
         Keys.onPressed: event => {
@@ -1405,6 +1447,8 @@ FloatingWindow {
             height: columns.y - Shared.Config.borderWidth
             color: Shared.Config.surfaceTopBar
         }
+
+        Shared.ActionMenu { id: editorMenu; parent: content }
 
         ColumnLayout {
             anchors.fill: parent
@@ -1440,6 +1484,7 @@ FloatingWindow {
                             spacing: Shared.Config.compactSpacing
                             Shared.Caption {
                                 text: "\ueaf7"
+                                font.family: Shared.Config.iconFontFamily
                                 font.pixelSize: Shared.Config.iconSize
                             }
                             Shared.Caption {
@@ -1453,6 +1498,7 @@ FloatingWindow {
                             }
                             Shared.Caption {
                                 text: "\ueab4"
+                                font.family: Shared.Config.iconFontFamily
                                 color: Shared.Config.textSecondary
                             }
                         }
@@ -1483,6 +1529,7 @@ FloatingWindow {
                             Shared.Caption {
                                 objectName: "presentationGlyph"
                                 text: "\udb81\udc28"
+                                font.family: Shared.Config.iconFontFamily
                                 font.pixelSize: Shared.Config.iconSize
                             }
                             Shared.Caption {
@@ -1494,6 +1541,7 @@ FloatingWindow {
                             }
                             Shared.Caption {
                                 text: "\ueab4"
+                                font.family: Shared.Config.iconFontFamily
                                 color: Shared.Config.textSecondary
                             }
                         }
@@ -1588,7 +1636,7 @@ FloatingWindow {
                 readonly property int structureMinimum: 200
                 readonly property int workMinimum: 280
                 readonly property int toolsMinimum: 220
-                readonly property int splitterWidth: 5
+                readonly property int splitterWidth: Shared.Config.splitterSize
 
                 // Widths kept from a larger window must leave the other columns usable.
                 function structureFit(wanted) {
@@ -1635,10 +1683,11 @@ FloatingWindow {
                     width: columns.workWidth - 8
                     height: parent.height - 8
                     name: "workSplitter"
+                    contextEnabled: !window.overview
+                    onContextRequested: (anchor, point) => window.openEditorMenu(anchor, point)
                     upper: preview
                     lower: below
                     upperHeader: preview.implicitHeight
-                    lowerHeader: editor.headerHeight
                     upperOpen: window.overview ? window.overviewPreviewOpen : window.previewOpen
                     lowerOpen: window.overview || window.editorOpen
                     maximized: window.overview ? window.overviewMaximized : window.workMaximized
@@ -1869,7 +1918,7 @@ FloatingWindow {
             anchors.fill: parent
             active: false
             sourceComponent: Rectangle {
-                color: "#a0000000"
+                color: Shared.Config.modalScrim
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.AllButtons

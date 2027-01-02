@@ -36,7 +36,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         text: icon.style[0]
         color: icon.paint
-        font.family: Shared.Config.fontFamily
+        font.family: Shared.Config.iconFontFamily
         font.pixelSize: icon.iconSize
     }
     // Zipper teeth, in the color of the background.
@@ -62,7 +62,7 @@ Item {
         anchors.verticalCenterOffset: Math.round(icon.iconSize * 0.12)
         text: "PDF"
         color: Shared.Config.surface
-        font.family: Shared.Config.fontFamily
+        font.family: Shared.Config.iconFontFamily
         font.bold: true
         font.pixelSize: Math.max(5, Math.round(icon.iconSize * 0.27))
     }
@@ -75,7 +75,7 @@ Item {
         color: Shared.Config.textPrimary
         style: Text.Outline
         styleColor: Shared.Config.surface
-        font.family: Shared.Config.fontFamily
+        font.family: Shared.Config.iconFontFamily
         font.pixelSize: Math.round(icon.iconSize * 0.55)
     }
 }

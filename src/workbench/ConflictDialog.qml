@@ -9,7 +9,7 @@ import "../ui" as Shared
 Rectangle {
     id: root
     visible: false
-    color: "#a0000000"
+    color: Shared.Config.modalScrim
     property var request: null
     property var files: []
     property string destination: ""

@@ -308,6 +308,21 @@ def smoke_scenario(session):
     opened(session)
     session.call("select", "Alpha", "single")
     session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
+    appearance = json.loads(session.call("qmdAppearance"))
+    assert not appearance["headerPresent"] and appearance["sourceTop"] == 0, appearance
+    assert appearance["sourceFont"] == "JetBrainsMono Nerd Font Mono", appearance
+    assert appearance["status"] == "Saved" and appearance["statusFont"] == "Adwaita Sans", appearance
+    session.call("resize", 720)
+    session.until(lambda: json.loads(session.call("qmdAppearance"))["controlsFit"],
+                  "preview controls fit at minimum width", 5, lambda: session.call("qmdAppearance"))
+    assert json.loads(session.call("qmdAppearance"))["renderControls"]
+    session.call("resize", 1500)
+    session.accepted("click", "qmdSource")
+    session.call("keyWith", ord("F"), 0x04000000)
+    assert session.call("controlGeometry", "qmdSearch").strip(), "Ctrl+F opens find and replace"
+    session.call("key", 0x01000000)
+    assert not session.call("controlGeometry", "qmdSearch").strip(), "Escape closes find and replace"
+    session.call("cursor", 0)
     session.call("type", "typed ")
     session.wait(lambda s: not s["dirty"] and not s["inFlight"]
                  and "typed ## Alpha" in session.first.read_text(), "autosave")
@@ -648,7 +663,7 @@ def pointer(session, shot):
         session.call("dragToEditor", source)
         link = "content/image/" + (source or "pixel.png")
         session.wait(lambda s: f"![]({link}){{width=100%}}" in session.first.read_text(), f"drag from the {what}", 15)
-        click("Undo (Ctrl+Z)")
+        session.call("keyWith", ord("Z"), 0x04000000)
         session.wait(lambda s: session.first.read_text() == original, f"undo of the {what} drag")
 
     session.call("rightClick", "pixel.png")
@@ -681,10 +696,12 @@ def pointer(session, shot):
     click("Resources")
     click("Slide")
     when(lambda s: s["layout"]["resources"] > 60 and s["layout"]["preview"] > 60, "both unfolded")
-    click("Fold the editor")
+    session.accepted("rightClick", "workSplitter")
+    session.accepted("pick", "Fold the editor")
     state = when(lambda s: s["layout"]["editor"] < 60, "editor folded")
     fits(state["layout"])
-    click("Unfold the editor")
+    session.accepted("rightClick", "workSplitterRule")
+    session.accepted("pick", "Unfold the editor")
     when(lambda s: s["layout"]["editor"] > 60, "editor unfolded")
     # Each pane takes its column for a while, then gives the same layout back.
     before = session.wait(lambda s: True, "layout")["layout"]
@@ -705,7 +722,13 @@ def pointer(session, shot):
     when(lambda s: not s["dock"]["open"], "folded by its button")
     click("Assistant 1")
     when(lambda s: s["dock"]["open"] and s["dock"]["kind"] == "assistant", "unfolded by a tab")
-    for name, hidden in (("maximizeEditor", "preview"), ("maximizePreview", "editor"), ("maximizeResources", None)):
+    session.accepted("rightClick", "qmdSource")
+    session.accepted("pick", "Maximize editor")
+    when(lambda s: not s["layout"]["preview"], "editor maximized from its context menu")
+    session.accepted("rightClick", "qmdSource")
+    session.accepted("pick", "Restore split")
+    when(lambda s: s["layout"]["preview"] > 60, "split restored from the editor menu")
+    for name, hidden in (("maximizePreview", "editor"), ("maximizeResources", None)):
         click(name)
         session.settle()
         layout = session.state()["layout"]
@@ -1103,7 +1126,7 @@ def hide_scenario(session):
 
 
 def titles_scenario(session, shots=None):
-    """A slide is named in place, in the bar of the source or in the structure, by the same comment."""
+    """A slide is named from the source menu or in the structure, by the same comment."""
     bare = "## Alpha\n\nfirst text\n"
     escape, enter, f2 = 0x01000000, 0x01000004, 0x01000031
 
@@ -1114,10 +1137,6 @@ def titles_scenario(session, shots=None):
         session.wait(lambda s: s["editor"].startswith(f"## Alpha\n<!-- title: {title} -->\n")
                      and s["render"] == "ok", title, 30)
         assert session.call("rowTitle").strip() == title, session.call("rowTitle")
-        end = time.monotonic() + 5
-        while field("slideName")["text"] != title:
-            assert time.monotonic() < end, field("slideName")
-            time.sleep(POLL)
 
     def typed(text):
         for character in text:
@@ -1133,24 +1152,21 @@ def titles_scenario(session, shots=None):
     session.call("click", "Alpha")
     session.wait(lambda s: s["editor"] == bare, "slide source")
     source = session.first.read_text()
-    assert field("slideName")["text"] == "Alpha" and not field("rowName")["visible"]
-    grab("titles-bar")
+    assert not field("rowName")["visible"]
 
-    # In the bar: a click, the keys, Enter.
-    session.call("clickName", "renameSlide")
-    session.until(lambda: field("slideNameField")["editing"], "slideNameField", 5, lambda: field("slideNameField"))
-    typed("one")
-    session.call("key", enter)
+    session.accepted("rightClick", "qmdSource")
+    session.accepted("pick", "Rename")
+    session.accepted("accept_field", "one")
     titled("one")
-
-    # Escape gives the name back.
-    session.call("clickName", "renameSlide")
-    session.until(lambda: field("slideNameField")["editing"], "slideNameField", 5, lambda: field("slideNameField"))
-    typed("lost")
-    session.call("key", escape)
-    session.until(lambda: not field("slideNameField")["visible"], "slideNameField closed", 5, lambda: field("slideNameField"))
-    assert field("slideName")["text"] == "one"
-    assert "<!-- title: one -->" in session.first.read_text()
+    session.accepted("rightClick", "qmdSource")
+    session.accepted("pick", "Rename")
+    session.accepted("accept_field", "")
+    session.wait(lambda s: s["editor"] == bare, "rename cleared from the source menu")
+    assert session.call("keyboardIn", "EditorPane").strip() == "true"
+    session.accepted("rightClick", "qmdSource")
+    session.accepted("pick", "Rename")
+    session.accepted("accept_field", "one")
+    titled("one")
 
     # In the structure: F2 puts the field on the row; leaving it renames.
     session.call("click", "Gamma")
@@ -1164,7 +1180,7 @@ def titles_scenario(session, shots=None):
     grab("titles-row")
     session.call("click", "Gamma")
     session.wait(lambda s: "<!-- title: two -->" in session.first.read_text(), "renamed on leaving", 15)
-    session.wait(lambda s: s["editor"].startswith("## Gamma") and field("slideName")["text"] == "Gamma",
+    session.wait(lambda s: s["editor"].startswith("## Gamma") and session.call("rowTitle").strip() == "Gamma",
                  "the other slide stays selected", 15)
 
     # The menu, and an empty name.
@@ -2150,13 +2166,15 @@ def folding_scenario(session, shots=None):
     arrow("columns")
     until(lambda: folding()["folds"] == [start], "the inner one stays")
 
-    # The header button folds every structure shown, nested ones included, then opens them all.
+    # The source context menu folds every structure shown, including nested ones.
     session.call("cursor", position(head + 2))
-    assert session.call("click", "Fold all code").strip() == "true"
+    session.accepted("rightClick", "qmdSource")
+    session.accepted("pick", "Fold all code")
     until(lambda: len(folding()["folds"]) == 4, "all folded")
     assert [chip["count"] for chip in folding()["chips"]] == [7, 3], folding()
     assert editor()["text"] == source and editor()["cursor"] < position(3 + 2), editor()
-    assert session.call("click", "Unfold all code").strip() == "true"
+    session.accepted("rightClick", "qmdSource")
+    session.accepted("pick", "Unfold all code")
     until(lambda: not folding()["folds"], "all opened")
     assert folding()["numbers"] == full["numbers"], folding()
     session.call("cursor", position(2))
@@ -3133,8 +3151,9 @@ exec "{shutil.which('q2')}" "$@"
         assert set(renders()[before:]) == {expected}, (what, renders()[before:])
 
     assert set(renders()) == {"skip"}, renders()
-    button = "Render with execution: run the code cells, this once"
+    button = "Render with execution: run the code cells, this once (Ctrl+F5)"
     after(lambda: session.accepted("click", button), "asked with execution", "run")
+    after(lambda: session.call("keyWith", 0x01000034, 0x04000000), "Ctrl+F5", "run")
     after(lambda: session.call("key", 0x01000034), "F5")
     after(lambda: session.call("type", "typed "), "saved after typing")
     after(lambda: choose(session, "CM2"), "another presentation")
@@ -3150,7 +3169,7 @@ exec "{shutil.which('q2')}" "$@"
     pictured(session)
     session.quiet(1)
     session.call("set", "overview", "false")
-    assert renders().count("run") == 1, renders()
+    assert renders().count("run") == 2, renders()
     session.persisted()
     assert "runs" not in json.loads(session.call("persisted"))
     after(session.restart, "resumed")

@@ -7,12 +7,14 @@ import "../ui" as Shared
 Rectangle {
     id: root
     visible: false
-    color: "#a0000000"
+    color: Shared.Config.modalScrim
     property var done: null
+    property Item restoreFocus: null
     property bool long: false
     property bool allowEmpty: false
 
-    function ask(title, value, callback, empty = false) {
+    function ask(title, value, callback, empty = false, focusItem = null) {
+        restoreFocus = focusItem;
         long = false;
         allowEmpty = empty;
         heading.text = title;
@@ -25,6 +27,7 @@ Rectangle {
 
     // Several lines, which may be emptied: Ctrl+Enter keeps them.
     function write(title, value, callback) {
+        restoreFocus = null;
         long = true;
         heading.text = title;
         area.text = value;
@@ -37,13 +40,16 @@ Rectangle {
     function finish(accepted) {
         visible = false;
         const callback = done;
+        const focusItem = restoreFocus;
         done = null;
-        if (!accepted || !callback)
-            return;
-        if (long)
-            callback(area.text.replace(/^\n+|\s+$/g, ""));
-        else if (allowEmpty || field.text.trim())
-            callback(field.text.trim());
+        restoreFocus = null;
+        if (accepted && callback) {
+            if (long)
+                callback(area.text.replace(/^\n+|\s+$/g, ""));
+            else if (allowEmpty || field.text.trim())
+                callback(field.text.trim());
+        }
+        focusItem?.forceActiveFocus();
     }
 
     MouseArea {

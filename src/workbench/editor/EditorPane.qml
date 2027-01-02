@@ -16,8 +16,7 @@ Item {
     required property var app
     property string doc: ""
     property int startLine: 0
-    property bool open: true            // folded, only its header is left
-    readonly property real headerHeight: toolbar.height
+    property bool open: true
     onOpenChanged: if (!open) search.visible = false
     property string base: ""
     property string baseRevision: ""
@@ -63,7 +62,7 @@ Item {
     property int structureToken: 0
     readonly property alias margin: structureMargin
     readonly property alias folding: folds
-    // What the header button folds or opens together.
+    // What the editor menu folds or opens together.
     readonly property var foldables: structureMargin.boxes.filter(box => box.foldable)
     readonly property bool allFolded: foldables.length > 0 && foldables.every(box => box.folded)
     readonly property bool recoveredForClose:
@@ -1010,155 +1009,9 @@ Item {
         anchors.fill: parent
         spacing: Shared.Config.compactSpacing
 
-        Item {
-            id: toolbar
-            Layout.fillWidth: true
-            implicitHeight: Shared.Config.tabHeight
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -Shared.Config.compactSpacing
-                anchors.bottomMargin: 0
-                color: Shared.Config.surfaceHeader
-            }
-            // As in Knowledge: the name is read, a button shown under the pointer renames it.
-            Row {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Shared.Config.compactSpacing
-                visible: !nameField.visible
-                HoverHandler { id: nameHover }
-                Shared.Caption {
-                    objectName: "slideName"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(0, Math.min(implicitWidth, Math.min(lines.x, actions.x)
-                        - Shared.Config.controlSpacing - (rename.visible ? rename.width + parent.spacing : 0)))
-                    text: nameField.subject?.text ?? ""
-                    color: nameField.subject?.untitled ? Shared.Config.textSecondary : Shared.Config.textPrimary
-                    font.bold: true
-                    TapHandler { onDoubleTapped: nameField.begin() }
-                }
-                Shared.PopupActionButton {
-                    id: rename
-                    objectName: "renameSlide"
-                    visible: nameField.subject?.editable === true
-                    compact: true
-                    quiet: true
-                    glyph: "󰏫"
-                    tooltip: "Rename"
-                    opacity: nameHover.hovered || hovered || down || visualFocus ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: Shared.Config.feedbackDuration } }
-                    onClicked: nameField.begin()
-                }
-            }
-            Shared.NameField {
-                id: nameField
-                objectName: "slideNameField"
-                property bool open: false
-                function begin() {
-                    if (!subject?.editable)
-                        return;
-                    open = true;
-                    forceActiveFocus();
-                }
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, lines.x - Shared.Config.controlSpacing)
-                visible: open
-                subject: root.doc ? root.app.selectedName : null
-                font.bold: true
-                onEditedChanged: if (!edited) open = false
-                onRenamed: (subject, value) => root.app.renameNode(subject, value)
-                onDone: root.focusEditor()
-            }
-            // Centred on the whole pane, narrowed by the actions when it has to be.
-            Shared.Caption {
-                id: lines
-                anchors.centerIn: parent
-                width: Math.max(0, Math.min(implicitWidth, 2 * (actions.x - Shared.Config.controlSpacing
-                    - parent.width / 2)))
-                elide: Text.ElideMiddle
-                text: root.doc ? root.app.documentLabel(root.doc) + " · lines " + (root.startLine + 1)
-                    + "–" + (root.startLine + root.lineStarts.length - root.virtualLines.length) : "No selection"
-                color: Shared.Config.textSecondary
-            }
-            RowLayout {
-                id: actions
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Shared.Config.compactSpacing
-                Shared.Caption {
-                    // In a narrow column only a problem is told.
-                    visible: toolbar.width >= 420 || !!root.conflict || !!root.gone || root.saveFailed && root.dirty
-                    text: root.conflict ? "Conflict" : root.gone ? "File removed" : root.saveFailed && root.dirty ? "Not saved" : root.dirty || root.inFlight ? "Saving…" : root.doc ? "Saved" : ""
-                    color: root.conflict || root.gone || root.saveFailed && root.dirty ? Shared.Config.danger : Shared.Config.textMuted
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "󰕌"
-                    tooltip: "Undo (Ctrl+Z)"
-                    enabled: root.backend.canUndo || root.dirty
-                    onClicked: root.app.undo(false)
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "󰑎"
-                    tooltip: "Redo (Ctrl+Shift+Z)"
-                    enabled: root.backend.canRedo
-                    onClicked: root.app.undo(true)
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "󰑐"
-                    tooltip: "Render again, without running code cells (F5)"
-                    onClicked: root.app.render()
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "\ueb2c"
-                    tooltip: "Render with execution: run the code cells, this once"
-                    enabled: root.doc !== ""
-                    onClicked: root.app.renderWithExecution()
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "󰍉"
-                    tooltip: "Find and replace (Ctrl+F)"
-                    enabled: root.open
-                    onClicked: root.openSearch()
-                }
-                Shared.PopupActionButton {
-                    visible: folds.available
-                    compact: true
-                    quiet: true
-                    glyph: root.allFolded ? "\ueb95" : "\ueac5"
-                    tooltip: root.allFolded ? "Unfold all code" : "Fold all code"
-                    enabled: root.foldables.length > 0
-                    onClicked: folds.all(root.foldables, !root.allFolded)
-                }
-                Shared.ExpandButton {
-                    objectName: "maximizeEditor"
-                    compact: true
-                    expanded: root.app.workMaximized === "lower"
-                    onClicked: root.app.maximizePane("editor")
-                }
-                Shared.PopupActionButton {
-                    objectName: "foldEditor"
-                    compact: true
-                    quiet: true
-                    glyph: root.open ? "\udb80\udd40" : "\udb80\udd43"
-                    tooltip: root.open ? "Fold the editor" : "Unfold the editor"
-                    onClicked: root.app.foldPane("editor")
-                }
-            }
-        }
-
         RowLayout {
             id: search
+            objectName: "qmdSearch"
             visible: false
             Layout.fillWidth: true
             spacing: Shared.Config.compactSpacing
@@ -1276,6 +1129,7 @@ Item {
                         width: gutter.width - 8
                         horizontalAlignment: Text.AlignRight
                         text: line.number
+                        font.family: Shared.Config.codeFontFamily
                         color: Shared.Config.textDim
                         font.pixelSize: Shared.Config.popupFontCaption
                         height: 17
@@ -1326,7 +1180,7 @@ Item {
                             width: 10
                             height: 10
                             color: read ? Qt.rgba(read.r, read.g, read.b, read.a) : "transparent"
-                            border.width: 1
+                            border.width: Shared.Config.borderWidth
                             border.color: Shared.Config.textSecondary
                             MouseArea {
                                 anchors.fill: parent
@@ -1408,6 +1262,7 @@ Item {
 
                 TextEdit {
                     id: field
+                    objectName: "qmdSource"
                     width: view.width - 10
                     // Room for the square of a colour value that starts a line, and clear of the
                     // triangles of the margin.
@@ -1421,7 +1276,7 @@ Item {
                     color: Shared.Config.text
                     selectionColor: Shared.Config.accentSurface
                     selectedTextColor: Shared.Config.textPrimary
-                    font.family: Shared.Config.fontFamily
+                    font.family: Shared.Config.codeFontFamily
                     font.pixelSize: Shared.Config.popupFontBody
                     onWidthChanged: Qt.callLater(root.updateGutter)
                     onTextChanged: {
@@ -1469,6 +1324,10 @@ Item {
                         if (root.completions.length && cursorPosition < root.completionFrom)
                             root.completions = [];
                     }
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: point => root.app.openEditorMenu(field, point.position)
+                    }
                     onActiveFocusChanged: if (!activeFocus) root.flush()
                     onSelectionStartChanged: if (!root.acting) Qt.callLater(folds.reveal)
                     onSelectionEndChanged: if (!root.acting) Qt.callLater(folds.reveal)
@@ -1486,7 +1345,9 @@ Item {
                         }
                         if (!readOnly && folds.key(event))
                             return;
-                        if (open && (event.key === Qt.Key_Down || event.key === Qt.Key_Up)) {
+                        if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                            root.app.openEditorMenu(field, Qt.point(cursorRectangle.x, cursorRectangle.bottom));
+                        } else if (open && (event.key === Qt.Key_Down || event.key === Qt.Key_Up)) {
                             const step = event.key === Qt.Key_Down ? 1 : -1;
                             root.completionIndex = (root.completionIndex + step + root.completions.length)
                                 % root.completions.length;
@@ -1631,6 +1492,17 @@ Item {
                     }
                 }
             }
+        }
+        Shared.Caption {
+            objectName: "qmdSaveStatus"
+            Layout.alignment: Qt.AlignRight
+            Layout.rightMargin: Shared.Config.controlSpacing
+            visible: root.open && (root.doc !== "" || problem)
+            readonly property bool problem: !!root.conflict || !!root.gone || (root.saveFailed && root.dirty)
+            text: root.conflict ? "Conflict" : root.gone ? "File removed" : problem ? "Not saved"
+                : root.loading ? "" : root.dirty || root.inFlight ? "Saving…" : "Saved"
+            color: problem ? Shared.Config.danger : Shared.Config.textMuted
+            font.pixelSize: Shared.Config.popupFontCaption
         }
     }
 

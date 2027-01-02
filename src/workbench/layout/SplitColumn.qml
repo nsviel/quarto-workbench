@@ -18,6 +18,8 @@ Item {
     property real preferred: height / 2
     property int minimum: 120
     signal shareChosen(real share)
+    property bool contextEnabled: false
+    signal contextRequested(Item anchor, point position)
 
     readonly property bool split: !maximized && upperOpen && lowerOpen
     readonly property real gap: maximized ? 0 : split ? divider.implicitHeight : rule.implicitHeight
@@ -54,8 +56,23 @@ Item {
         onMoved: delta => root.shareChosen(Math.max(root.minimum, Math.min(root.height - root.gap - root.minimum,
             root.lowerHeight - delta)) / root.height)
     }
+    // Keep the folded editor reachable through the separator as well.
+    Item {
+        id: contextHandle
+        z: 2
+        y: root.upperHeight + (root.gap - height) / 2
+        width: root.width
+        height: divider.implicitHeight
+        visible: root.contextEnabled && !root.maximized
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: point => root.contextRequested(contextHandle, point.position)
+        }
+    }
+
     Shared.Separator {
         id: rule
+        objectName: root.contextEnabled ? root.name + "Rule" : ""
         z: 1
         visible: !root.split && !root.maximized
         y: root.upperHeight

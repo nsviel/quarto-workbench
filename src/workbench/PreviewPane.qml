@@ -194,7 +194,7 @@ ColumnLayout {
         Item {
             id: controls
             objectName: "slideControls"
-            readonly property bool narrow: width < 420
+            readonly property bool narrow: width < Shared.Config.previewCompactWidth
             y: space.y + frame.height + root.spacing
             width: parent.width
             implicitHeight: Shared.Config.controlHeight
@@ -218,7 +218,7 @@ ColumnLayout {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 8
                     height: 8
-                    radius: 4
+                    radius: width / 2
                     color: status.tone
                 }
                 Shared.Caption {
@@ -258,7 +258,10 @@ ColumnLayout {
                     objectName: "slideNumber"
                     height: parent.height
                     visible: !!root.slide
+                    width: Math.min(implicitWidth, Math.max(0, controls.width - status.width
+                        - playback.width - 2 * Shared.Config.controlHeight))
                     text: root.navigationNumber
+                    font.family: Shared.Config.codeFontFamily
                 }
                 Shared.PopupActionButton {
                     compact: true
@@ -275,6 +278,21 @@ ColumnLayout {
                 anchors.right: parent.right
                 height: parent.height
 
+                Shared.PopupActionButton {
+                    compact: true
+                    quiet: true
+                    glyph: "󰑐"
+                    tooltip: "Render again, without running code cells (F5)"
+                    onClicked: root.app.render()
+                }
+                Shared.PopupActionButton {
+                    compact: true
+                    quiet: true
+                    glyph: "\ueb2c"
+                    tooltip: "Render with execution: run the code cells, this once (Ctrl+F5)"
+                    enabled: root.app.doc !== ""
+                    onClicked: root.app.renderWithExecution()
+                }
                 Shared.Caption {
                     visible: !controls.narrow
                     height: parent.height

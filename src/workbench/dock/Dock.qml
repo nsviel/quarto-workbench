@@ -117,7 +117,7 @@ Item {
         z: -1
         anchors.fill: parent
         anchors.margins: -Shared.Config.compactSpacing
-        color: Shared.Config.surfaceWork
+        color: root.app.dockKind === "assistant" ? Shared.Config.surfaceConversation : Shared.Config.surfaceWork
     }
 
     ListModel {

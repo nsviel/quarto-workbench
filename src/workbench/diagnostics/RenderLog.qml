@@ -15,7 +15,7 @@ ScrollView {
         wrapMode: TextEdit.Wrap
         text: root.backend.renderStatus.log || "No render yet."
         color: root.backend.renderStatus.state === "error" ? Shared.Config.textPrimary : Shared.Config.textSecondary
-        font.family: Shared.Config.fontFamily
+        font.family: Shared.Config.codeFontFamily
         font.pixelSize: Shared.Config.popupFontSecondary
         background: null
     }

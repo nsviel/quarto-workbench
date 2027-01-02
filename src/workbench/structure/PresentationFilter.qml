@@ -22,6 +22,7 @@ Shared.PopupActionButton {
 
     compact: true
     text: "󰓩  " + app.displayed.length + " / " + entries.length + "  ▾"
+    font.family: Shared.Config.iconFontFamily
     tooltip: "Presentations shown in Overview"
     buttonColor: popup.opened ? Shared.Config.surfaceHover : Shared.Config.surfaceControl
     onClicked: popup.opened ? popup.close() : popup.open()

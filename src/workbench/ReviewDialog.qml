@@ -10,7 +10,7 @@ import "Logic.js" as Logic
 Rectangle {
     id: root
     visible: false
-    color: "#c0000000"
+    color: Shared.Config.reviewScrim
     property var proposal: null
     property var done: null
     property var lines: []
@@ -65,7 +65,7 @@ Rectangle {
                     required property var modelData
                     width: ListView.view.width
                     height: Math.max(18, source.implicitHeight)
-                    color: modelData.mark === "+" ? "#14351f" : modelData.mark === "-" ? Shared.Config.dangerSurface
+                    color: modelData.mark === "+" ? Shared.Config.additionSurface : modelData.mark === "-" ? Shared.Config.dangerSurface
                         : "transparent"
                     Text {
                         id: source
@@ -74,7 +74,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: Shared.Config.text
-                        font.family: Shared.Config.fontFamily
+                        font.family: Shared.Config.codeFontFamily
                         font.pixelSize: Shared.Config.popupFontSecondary
                     }
                 }

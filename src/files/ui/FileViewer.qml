@@ -147,7 +147,8 @@ Item {
                     textFormat: Text.PlainText
                     wrapMode: Text.WrapAnywhere
                     color: Shared.Config.textSecondary
-                    font.family: Shared.Config.fontFamily
+                    font.family: ["code", "quarto", "latex", "csv"].includes(viewer.type) || viewer.suffix === "log"
+                        ? Shared.Config.codeFontFamily : Shared.Config.fontFamily
                     font.pixelSize: Shared.Config.popupFontSecondary
                     text: file.text().split("\n", 200).join("\n")
                 }

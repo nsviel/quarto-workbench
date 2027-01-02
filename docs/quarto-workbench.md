@@ -161,7 +161,12 @@ Then, after a separator:
 A click on the header folds Slide or Resources, the other pane of the column
 taking the room. Until their splitters have been moved, the slide takes the width
 of the centre (at most half of the height) and the dock 60 % of the right column;
-afterwards the chosen shares are kept.
+afterwards the chosen shares are kept. In Editor, a thin horizontal splitter
+separates the preview from the QMD source. Right-click the splitter to fold or
+unfold the source, or right-click the source to maximise it, restore the split,
+rename the selection, or fold code. The source menu also opens with
+`Shift+F10`. Use `Ctrl+F` for find and replace, `Ctrl+Z` to undo, and
+`Ctrl+Shift+Z` to redo.
 
 ### Overview
 
@@ -322,12 +327,21 @@ one at the left edge stays there.
 
 ### Surfaces
 
-Regions are told apart by their lightness, without shadow or decoration:
-background, panels (structure, slide, resources), editor and dock, then headers.
-Movable splitters are slightly lighter than the other separators. The values are
-tokens of `src/ui/Config.qml`, enabled by `Config.layered`, which only this
-window sets to true: the bar does not change. Colour remains reserved for
-selection, focus, syntax, states, blocks and file types.
+Workbench takes its interface theme from the local Organide sources at
+`16d3c8a`. Its tokens live in `src/ui/Config.qml`, which feeds the palette
+of Qt Quick Controls and custom components.
+
+| Area | Organide reference | Workbench application |
+|---|---|---|
+| Typography and icons | `ui/Config.qml` and `ui/controls/PopupActionButton.qml` separate Adwaita Sans, Nerd Font glyphs and JetBrains Mono | Adwaita Sans replaces the interface monospace. Source, terminals, logs and selected numeric readouts use the monospace family |
+| Surface hierarchy and headers | `app/Organide.qml` sets the Qt palette and uses the base surface for the top bar. `ui/Config.qml` defines work, structure, conversation, viewport and header surfaces | The main bar takes the base surface. The shared pane headers, editor, tools and Overview use the corresponding palette roles |
+| Metrics and corners | `ui/Config.qml` uses spacing of 4 and 8 px, square controls and 4 px secondary tabs. Organide project tabs have their own larger radius | Shared control metrics follow these conventions. Workbench keeps its compact labels, row heights and existing pane geometry |
+| Hover, selection and focus | `RowBackground.qml` uses translucent tree highlights. Secondary tabs use `#36464e`. `ActionMenuItem.qml` and `PopupActionButton.qml` use a blue focus outline | The tree and Resources take the tree states. Buttons, tabs and contextual menus share the hover and focus tokens |
+| Popups and separators | `ActionMenu.qml` uses the raised surface and a one-pixel border. `PaneDivider.qml` uses muted hover and pressed fills in a 6 px handle | Popups use shared surfaces and borders. Panel rules are derived from the header surface, with a 5 px Workbench resize handle and Organide's pointer feedback |
+| Scrollbars | `Organide.qml` supplies the palette to Qt Quick Controls and views retain their native scrollbars | Workbench sets the palette roles for scrollbar thumbs and retains each viewport's existing scrollbar policy |
+
+Slide images retain their rendered content and the Timeline keeps its
+pedagogical block colours.
 
 ### Statuses
 
@@ -340,7 +354,7 @@ The bar under the slide gathers:
 - in the centre, `X / N` and the previous or next slide of the document. The
   selector walks through the rendered pages of a quiz before moving to its
   neighbour. Without a current render, it shows `Source X / N`;
-- on the right, the fragments and **live**.
+- on the right, **Render again**, **Render with execution**, the fragments and **live**.
 
 While the mouse is over Slide, the **←** and **→** arrows act like the buttons
 next to `X / N`, and **↑** and **↓** (`Shift`: extend) move the selection in
@@ -350,7 +364,7 @@ leaves to whatever had it (editor, tree, terminal).
 There is no global status bar. Passing information (reload, import,
 presentation) replaces the document name in the window header for a few seconds;
 failures go to the **Errors** tab of the [diagnostics](#diagnostics), and nowhere
-else. **Saved** stays in the editor header, the state of sessions in their tabs.
+else. **Saved** appears at the lower right of the QMD source. Session state appears in the tabs.
 With Slide folded, the render state is no longer visible;
 the diagnostic counters are, as long as the right column is shown.
 
@@ -870,8 +884,8 @@ Every render leaves executable code cells unexecuted (`q2 render --no-execute`):
 opening a folder, choosing a presentation, saving, an outside change, previews,
 `F5` and **Present**. Cells are shown as code, without output.
 
-**Render with execution**, beside **Render again** in the editor header, saves the
-typing and runs the cells of the active presentation **once**. Nothing is
+**Render with execution** (`Ctrl+F5`), beside **Render again** under the
+preview, saves the typing and runs the cells of the active presentation **once**. Nothing is
 remembered. If the file changes before the render starts, nothing is run.
 
 The computed result stays until the next render of that presentation, which shows

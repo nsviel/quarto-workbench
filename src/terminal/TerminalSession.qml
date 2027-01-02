@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import QMLTermWidget 2.0
+import "../ui" as Shared
 
 FocusScope {
     id: root
@@ -144,11 +145,11 @@ FocusScope {
         inputEnabled: root.inputEnabled
         // Changing the painted item's fill invalidates the whole texture when the view returns.
         // updateImage() alone marks only the terminal cells that changed while it was detached.
-        fillColor: root.viewport ? "#0f0f0f" : "transparent"
+        fillColor: root.viewport ? Shared.Config.surfaceWork : "transparent"
         // Kitty's 9 pt at 96 DPI, before scaling by the Qt window's DPR.
         font: Qt.font({
-            family: "JetBrainsMono Nerd Font",
-            pixelSize: 12,
+            family: Shared.Config.codeFontFamily,
+            pixelSize: Shared.Config.terminalFontSize,
             weight: Font.Normal,
             hintingPreference: Font.PreferFullHinting
         })

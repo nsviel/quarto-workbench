@@ -17,17 +17,19 @@ Button {
     property int minimumWidth: 0
     property bool danger: false
     property color buttonColor: primary ? Shared.Config.accentSurface
+        : selected ? Shared.Config.secondaryTabSelection
         : quiet ? "transparent" : Shared.Config.surfaceControl
     property color pressedColor: Shared.Config.surfaceHover
-    property color hoverColor: primary ? Shared.Config.accentHover : Shared.Config.border
+    property color hoverColor: primary || selected ? Shared.Config.accentHover : Shared.Config.surfaceHover
 
     implicitWidth: Math.max(minimumWidth, iconOnly ? implicitHeight : buttonLabel.implicitWidth + 2 * Shared.Config.controlSpacing)
     implicitHeight: compact ? Shared.Config.controlHeight : Shared.Config.actionHeight
     opacity: enabled ? 1 : Shared.Config.disabledOpacity
     Accessible.name: tooltip || text
     focusPolicy: Qt.TabFocus
-    font.family: Shared.Config.fontFamily
-    font.pixelSize: iconOnly ? Shared.Config.iconSize : Shared.Config.popupFontSecondary
+    hoverEnabled: true
+    font.family: button.glyph.length > 0 ? Shared.Config.iconFontFamily : Shared.Config.fontFamily
+    font.pixelSize: iconOnly ? Shared.Config.iconSize : Shared.Config.controlFontSize
     font.weight: primary ? Font.Bold : Font.Normal
 
     contentItem: Text {
@@ -50,8 +52,8 @@ Button {
             : button.down ? button.pressedColor
             : button.hovered ? button.hoverColor
             : button.buttonColor
-        border.width: button.selected || button.visualFocus ? Shared.Config.borderWidth : 0
-        border.color: Shared.Config.textPrimary
+        border.width: button.visualFocus ? Shared.Config.borderWidth : 0
+        border.color: Shared.Config.focusRing
         Behavior on color { ColorAnimation { duration: Shared.Config.feedbackDuration } }
     }
 

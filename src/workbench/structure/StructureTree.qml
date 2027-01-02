@@ -174,10 +174,10 @@ Item {
                 width: line.width - x - 4
                 height: line.height - 2 * y
                 radius: Shared.Config.secondaryTabRadius
-                color: line.selected ? Shared.Config.accentSurface
-                    : line.target && root.pane.dropWhere === "inside" ? Shared.Config.buttonHover
+                color: line.selected ? Shared.Config.treeSelection
+                    : line.target && root.pane.dropWhere === "inside" ? Shared.Config.dropTargetSurface
                     : line.covered ? Shared.Config.surfaceHover
-                    : root.pane.hoverIndex === line.at ? Shared.Config.surfaceControl : "transparent"
+                    : root.pane.hoverIndex === line.at ? Shared.Config.treeHover : "transparent"
             }
 
             // Connection lines of the Unix tree command.
@@ -252,8 +252,9 @@ Item {
                     ? Logic.blockCount(line.row.node, root.app.renderNumbering(line.row.doc))
                     : Logic.slideNumber(line.row, root.app.renderNumbering(line.row?.doc))
                 color: Shared.Config.textMuted
+                font.family: Shared.Config.codeFontFamily
                 font.pixelSize: Shared.Config.popupFontMini
-                opacity: line.cut ? 0.45 : 1
+                opacity: line.cut ? Shared.Config.disabledOpacity : 1
             }
 
             // The line joining a title to its thumbnail; an open block does without.

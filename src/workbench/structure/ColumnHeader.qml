@@ -20,7 +20,7 @@ Rectangle {
     readonly property bool target: header.pane.dragging && header.pane.dropIndex === header.head
         && !header.pane.dropProblem
     color: selected ? Shared.Config.accentSurface
-        : target ? Shared.Config.buttonHover
+        : target ? Shared.Config.dropTargetSurface
         : header.pane.hoverIndex === header.head ? Shared.Config.surfaceHover : Shared.Config.surfaceHeader
 
     readonly property bool active: !!header.headRow && header.headRow.doc === header.app.doc

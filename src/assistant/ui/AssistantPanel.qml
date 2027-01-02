@@ -507,7 +507,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: root.quotaText(quotaMeter.modelData)
                                 color: quotaMeter.stateColor
-                                font.family: Shared.Config.fontFamily
+                                font.family: Shared.Config.codeFontFamily
                                 font.pixelSize: Shared.Config.popupFontCaption
                             }
 
@@ -710,7 +710,7 @@ Item {
                             Text {
                                 text: chip.modelData.glyph
                                 color: Shared.Config.textMuted
-                                font.family: Shared.Config.fontFamily
+                                font.family: Shared.Config.iconFontFamily
                                 font.pixelSize: Shared.Config.iconSize
                             }
 

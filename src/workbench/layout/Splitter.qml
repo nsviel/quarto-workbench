@@ -8,9 +8,10 @@ Rectangle {
     signal moved(real delta)
     signal released()
 
-    implicitWidth: horizontal ? 0 : 5
-    implicitHeight: horizontal ? 5 : 0
-    color: area.containsMouse || area.pressed ? Shared.Config.accentSurface : "transparent"
+    implicitWidth: horizontal ? 0 : Shared.Config.splitterSize
+    implicitHeight: horizontal ? Shared.Config.splitterSize : 0
+    color: area.pressed ? Shared.Config.splitterPressed
+        : area.containsMouse ? Shared.Config.splitterHover : "transparent"
 
     Rectangle {
         anchors.centerIn: parent

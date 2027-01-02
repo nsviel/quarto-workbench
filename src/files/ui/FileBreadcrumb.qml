@@ -113,7 +113,8 @@ FocusScope {
                     color: Shared.Config.textMuted
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
-                    font: metrics.font
+                    font.family: Shared.Config.iconFontFamily
+                    font.pixelSize: Shared.Config.popupFontSecondary
                 }
                 Shared.PopupActionButton {
                     readonly property real wanted: breadcrumb.segmentWidth(crumb.modelData.label)

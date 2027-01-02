@@ -340,11 +340,12 @@ ColumnLayout {
 
                 Shared.RowBackground {
                     anchors.fill: parent
+                    treeRow: true
                     selected: root.selected.includes(row.modelData.path)
                     highlighted: handle.containsMouse || root.dropFolder === row.modelData.path
                     border.width: root.dropFolder === row.modelData.path
-                        || list.activeFocus && root.current === row.modelData.path ? 1 : 0
-                    border.color: Shared.Config.accent
+                        || list.activeFocus && root.current === row.modelData.path ? Shared.Config.borderWidth : 0
+                    border.color: Shared.Config.focusRing
                 }
                 RowLayout {
                     anchors.fill: parent
@@ -435,7 +436,7 @@ ColumnLayout {
             anchors.fill: parent
             visible: intake.containsDrag
             color: "transparent"
-            border.width: 1
+            border.width: Shared.Config.borderWidth
             border.color: Shared.Config.accent
         }
     }

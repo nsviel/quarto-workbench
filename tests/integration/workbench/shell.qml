@@ -1374,6 +1374,25 @@ ShellRoot {
                 pid: dock.terminals?.selected?.terminal.session.getShellPID() ?? 0};
         }
 
+        function qmdAppearance(): string {
+            const editor = pane("EditorPane");
+            const status = named(editor, "qmdSaveStatus");
+            const source = editor.textField;
+            const controls = named(window.contentItem, "slideControls");
+            const number = named(controls, "slideNumber");
+            const navigation = number.parent;
+            const render = control(controls, "Render again, without running code cells (F5)");
+            return JSON.stringify({
+                sourceTop: source.mapToItem(editor, 0, 0).y,
+                sourceFont: source.font.family,
+                status: status.text,
+                statusFont: status.font.family,
+                headerPresent: !!named(editor, "slideName"),
+                renderControls: !!render,
+                controlsFit: navigation.x + navigation.width <= render?.parent.x + 1
+            });
+        }
+
         function layoutState(): var {
             const frame = find(window.contentItem, "PreviewPane");
             const resources = find(window.contentItem, "ResourcePane");
