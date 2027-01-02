@@ -57,6 +57,60 @@ ColumnLayout {
         app.showSlide(id, slide.doc);
     }
 
+    function browseWheel(event) {
+        event.accepted = false;
+        if (event.modifiers !== Qt.NoModifier)
+            return;
+        if (event.phase === Qt.ScrollEnd) {
+            wheelBurst.reset();
+            return;
+        }
+        if (event.phase === Qt.ScrollBegin)
+            wheelBurst.reset();
+        if (event.phase === Qt.ScrollMomentum) {
+            event.accepted = true;
+            return;
+        }
+
+        const pixels = event.pixelDelta;
+        const angles = event.angleDelta;
+        const delta = pixels.x || pixels.y ? pixels : angles;
+        if (Math.abs(delta.y) <= Math.abs(delta.x))
+            return;
+
+        event.accepted = true;
+        const phased = event.phase !== Qt.NoScrollPhase;
+        if (!phased && !wheelBurst.running && !pixels.y && Math.abs(angles.y) >= 120
+                && event.device?.type !== PointerDevice.TouchPad) {
+            go(delta.y < 0 ? 1 : -1);
+            return;
+        }
+
+        // A gesture turns one page. For devices without scroll phases, silence ends the burst.
+        if (!phased)
+            wheelBurst.restart();
+        if (!wheelBurst.turned) {
+            wheelBurst.travel += delta.y / (pixels.y ? 48 : 120);
+            if (Math.abs(wheelBurst.travel) >= 1 - 1e-6) {
+                wheelBurst.turned = true;
+                go(wheelBurst.travel < 0 ? 1 : -1);
+            }
+        }
+    }
+
+    Timer {
+        id: wheelBurst
+        interval: 180
+        property real travel: 0
+        property bool turned: false
+        function reset() {
+            stop();
+            travel = 0;
+            turned = false;
+        }
+        onTriggered: reset()
+    }
+
     readonly property string renderState: backend.crash || backend.renderStatus.state === "error" ? "Error"
         : backend.renderStatus.state === "running" ? "Rendering"
         : !app.renderNumbering(slide?.doc ?? backend.current) ? "Outdated" : "Up to date"
@@ -164,6 +218,9 @@ ColumnLayout {
                     anchors.fill: parent
                     enabled: !!root.slide
                     cursorShape: Qt.PointingHandCursor
+                    // The preview is a raster capture. Interactive content runs in the live deck
+                    // and receives its own scroll events there.
+                    onWheel: event => root.browseWheel(event)
                     onDoubleClicked: root.app.openLive()
                 }
             }

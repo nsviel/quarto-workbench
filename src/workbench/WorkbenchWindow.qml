@@ -490,14 +490,26 @@ FloatingWindow {
     // Typing not yet written: what is rendered is behind it.
     readonly property bool sourcePending: editor.dirty || editor.inFlight
 
-    // The slide before (-1) or after (1) the one shown, in the order of the document; "" at an end.
+    // The slide before or after the one shown. Rendered pages take precedence when mapped.
     function neighbourSlide(direction) {
-        const data = backend.trees[previewTarget?.doc];
+        const target = previewTarget;
+        const data = backend.trees[target?.doc];
         if (!data)
             return "";
+        const numbers = renderNumbering(target.doc)?.numbers;
+        if (numbers?.[target.id]?.length) {
+            const ids = Object.keys(numbers).filter(id => numbers[id].length)
+                .sort((a, b) => numbers[a][0] - numbers[b][0]);
+            return ids[ids.indexOf(target.id) + direction] ?? "";
+        }
+        // An unrendered selection can still reach its closest mapped neighbour in source order.
         const ids = (data.hasTitle ? ["title"] : []).concat(Logic.slidesOf(data.tree).map(node => node.id));
-        const at = ids.indexOf(previewTarget.id);
-        return at < 0 ? "" : ids[at + direction] ?? "";
+        const at = ids.indexOf(target.id);
+        for (let index = at + direction; at >= 0 && index >= 0 && index < ids.length; index += direction) {
+            if (!numbers || numbers[ids[index]]?.length)
+                return ids[index];
+        }
+        return "";
     }
 
     function showSlide(id, path = doc) {

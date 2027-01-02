@@ -1048,6 +1048,48 @@ def quiz_scenario(session, shots=None):
     assert session.call("click", "Next slide").strip() == "true"
     shown(1, "Answer 1", "next slide")
 
+    # Wheel routing uses the buttons' rendered order and keeps the editor on the quiz part.
+    wheel = lambda delta, count=1: session.call("previewWheel", 0, delta, count, 0)
+    session.call("select", "Before", "single")
+    wheel(120)
+    assert parts()["cursor"] == "Before", parts()
+    wheel(-240)
+    shown(-1, quiz, "one page even for a large delta")
+    wheel(-20, 5)
+    assert parts()["step"] == 0, parts()
+    wheel(-20, 9)
+    shown(1, "Answer 1", "one page for a run of fractional detents")
+    session.call("previewWheel", 120, 0, 1, 0)
+    session.call("previewWheel", 0, -120, 1, 0x04000000)
+    assert parts()["step"] == 1, parts()
+
+    session.call("previewTouch", 0, "Begin")
+    session.call("previewTouch", -24, "Update")
+    assert parts()["step"] == 1, parts()
+    session.call("previewTouch", -24, "Update")
+    session.call("previewTouch", -96, "Update")
+    session.call("previewTouch", -96, "Momentum")
+    session.call("previewTouch", 0, "End")
+    shown(2, "Answer 2", "one page per touchpad gesture, including momentum")
+
+    def overview_selection(title):
+        rows = [row for view in overview(session)["views"] for row in view["rows"] if row["selected"]]
+        assert [row["title"] for row in rows] == [title], rows
+
+    session.call("set", "overview", "true")
+    session.call("mode", "timeline")
+    wheel(-120)
+    session.wait(lambda s: s["editor"].startswith("## After"), "wheel after the quiz in Timeline")
+    overview_selection("After")
+    wheel(-120)
+    overview_selection("After")
+    session.call("mode", "sheet")
+    wheel(120)
+    assert parts()["step"] == 2, parts()
+    overview_selection(quiz)
+    session.call("set", "overview", "false")
+    shown(2, "Answer 2", "the quiz page is retained when returning to Editor")
+
     # Fragment − and + stay within the slide shown.
     assert session.call("click", "Previous fragment").strip() == "true"
     session.call("select", "Question", "single")
@@ -1115,6 +1157,12 @@ def hide_scenario(session):
     session.call("operate", "hide", "{}")
     session.wait(lambda s: s["editor"].startswith("<!--\n## Alpha") and s["render"] == "ok", "hidden slide", 30)
     assert commented() and "<!--\n## Alpha\n\nfirst text\n-->\n" in session.first.read_text()
+    session.call("select", "Welcome", "single")
+    session.call("previewWheel", 0, -120, 1, 0)
+    session.wait(lambda s: s["editor"].startswith("## Beta"), "wheel skips the hidden slide")
+    session.call("previewWheel", 0, 120, 1, 0)
+    session.wait(lambda s: s["editor"].startswith("## Welcome"), "wheel skips the hidden slide backwards")
+    session.call("select", "Alpha", "single")
     session.call("operate", "hide", "{}")
     session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n" and s["render"] == "ok", "shown slide", 30)
     assert not commented() and session.first.read_text() == source

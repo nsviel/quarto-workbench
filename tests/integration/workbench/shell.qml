@@ -410,6 +410,15 @@ ShellRoot {
                 barShown: region === "scrollbar" && item.visible && item.size < 1,
                 before, after: line.unit, scroll, afterScroll: line.scrollX});
         }
+        function previewWheel(x: int, y: int, count: int, modifiers: int): void {
+            const frame = named(pane("PreviewPane"), "slideFrame");
+            for (let index = 0; index < count; index++)
+                mouse.mouseWheel(frame, frame.width / 2, frame.height / 2, x, y, Qt.NoButton, modifiers);
+        }
+        function previewTouch(delta: int, phase: string): void {
+            pane("PreviewPane").browseWheel({modifiers: Qt.NoModifier, phase: Qt["Scroll" + phase],
+                pixelDelta: Qt.point(0, delta), angleDelta: Qt.point(0, 0)});
+        }
         function previewState(): string {
             const preview = pane("PreviewPane");
             return JSON.stringify({visible: preview.visible, height: preview.height,
