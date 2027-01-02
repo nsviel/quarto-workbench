@@ -168,9 +168,9 @@ afterwards the chosen shares are kept.
 Two areas, one over the other, without a left column:
 
 - **Slide**, the same pane as in Editor, shows the selected slide in its native
-  format, with the presentation and the number of the slide in its source in the
-  header, the previous and next slide, the fragments and **live**. It folds by its
-  header and takes the whole column with its maximise button.
+  format, with the presentation name in its header. The previous and next slide,
+  the page number, the fragments and **live** are under the preview. It folds by
+  its header and takes the whole column with its maximise button.
 - **Overview**, under it, in one of two modes. The splitter between them is
   remembered, apart from that of Editor, as are the folding and maximising of
   Slide here.
@@ -319,23 +319,19 @@ descriptions of the blocks around what it is asked about.
 
 #### Indicators
 
-They count the **source slides** of the structure, the title slide included. A
-quiz is one, although it renders to several. A slide is hidden when it is
-commented out or has `visibility="hidden"`. A bare number counts the slides
-shown; where some are hidden, they are named.
+Presentation indicators count the pages returned by Reveal.js for the current
+render. The project and displayed totals list rendered pages and source-only
+slides separately. A slide is hidden in the source when it is commented out or
+has `visibility="hidden"`. Hidden slides are counted separately.
 
-| Where | Indicator |
-|---|---|
-| Top of **Presentations** | presentations and all their slides; `N visible · M hidden` if any is hidden; those shown and their slides |
-| Entry of **Presentations** | slides shown |
-| Header of a track | slides, hidden ones, and quizzes shown |
-| Header of a column | slides and hidden ones; under it, quizzes shown |
-| Block | its slides |
-
-They are read from the same trees as the rows, so they follow edits, undo,
-transfers and changes made outside; only the presentation that changed is counted
-again. A presentation that cannot be read is counted among the presentations,
-without slides. There is no estimate of duration and no score.
+Structure, Timeline and Contact Sheet label each slide with its rendered page
+number. A quiz occupies one structural row or cell and shows a range, such as
+`19–21`. A block counts the rendered pages mapped to its slides and lists any
+source-only slides separately. Timeline's shared position ruler still follows
+the structure, including hidden slides. When the current source has no valid
+render, its numbered rows are marked `Source` and its counters say
+`source slides`. Pages produced by includes or filters contribute to the deck
+total even when they have no corresponding structural row.
 
 #### Workflow
 
@@ -373,7 +369,8 @@ The bar under the slide gathers:
   cells not run" (warnings are counted on the tab); a click opens the Render log.
   In a narrow column, only the coloured dot remains;
 - in the centre, `X / N` and the previous or next slide of the document. The
-  states of a quiz are gone through before moving to the neighbour;
+  selector walks through the rendered pages of a quiz before moving to its
+  neighbour. Without a current render, it shows `Source X / N`;
 - on the right, the fragments and **live**.
 
 While the mouse is over Slide, the **←** and **→** arrows act like the buttons
@@ -1178,9 +1175,6 @@ Synthetic slides are a few lines of text; real ones weigh about 25 KB each.
   in the other presentations after `F5`.
 - Sections have no segment or count of their own in Overview, and are not folded
   there; the hierarchy is that of **Structure** in Editor.
-- [Indicators](#indicators) count source slides, not the pages of the deck: a
-  quiz counts once, and slides written in an included fragment or produced by
-  code are not counted.
 - A [computed result](#code-execution) is not kept: the next render replaces it.
 - Typing in the name of a row is not covered by the offscreen tests; real mouse,
   touchpad and screen are to be tried in a graphical session.
@@ -1278,7 +1272,8 @@ alignment and scale, the shared selection and preview, block descriptions,
 operations across tracks, the presentations shown, the splitter. `time` covers
 adaptive track heights, native thumbnail proportions, both axes, budget
 allocation and live duration editing with undo and redo. `sheet` covers the
-blocks of the Contact Sheet and the numbers of the source in the tree;
+blocks of the Contact Sheet and the rendered and source numbers in the tree;
+`numbering` covers a 92-page deck with a three-page quiz and a failed render;
 `indicators` covers the counts, after edits, undo, outside changes and
 transfers. With `--project`, Overview is also qualified on the copy: tracks
 aligned on one scale, counts checked against the files, sections restructured and

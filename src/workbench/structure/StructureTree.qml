@@ -227,7 +227,8 @@ Item {
                 anchors.leftMargin: 3
                 height: line.height
                 width: Math.max(0, Math.min(implicitWidth,
-                    line.width - x - (line.illustrated ? root.thumbWidth + 34 : 8)))
+                    line.width - x - (line.illustrated ? root.thumbWidth + 34
+                        : 8 + (number.text !== "" ? number.implicitWidth + 8 : 0))))
                 text: root.shownTitle(line.row)
                 color: ["block", "cover"].includes(line.row?.kind) ? Shared.Config.structureBlock
                     : line.row?.untitled || line.row?.kind === "part" ? Shared.Config.textSecondary : Shared.Config.textPrimary
@@ -242,12 +243,14 @@ Item {
             Shared.Caption {
                 id: number
                 objectName: "rowNumber"
-                visible: line.row?.number !== undefined
+                visible: text !== ""
                     && root.pane.renamingIndex !== line.at
                 x: !line.illustrated && name.text !== "" ? name.x + name.width + 8 : name.x
                 y: line.illustrated && name.text !== "" ? Math.round(line.height / 2) + 9
                     : Math.round((line.height - height) / 2)
-                text: line.row?.number ?? ""
+                text: line.row?.kind === "block"
+                    ? Logic.blockCount(line.row.node, root.app.renderNumbering(line.row.doc))
+                    : Logic.slideNumber(line.row, root.app.renderNumbering(line.row?.doc))
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
                 opacity: line.cut ? 0.45 : 1

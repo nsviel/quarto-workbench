@@ -562,7 +562,7 @@ def bar(session, click):
     # The states of a slide come before its neighbour, and are entered from their end going back.
     session.call("fakeStates", "3")
     click("Next slide")
-    shown("4 / 5", "## Beta", "second state")
+    shown("4 / 7", "## Beta", "second state")
     assert status()["step"] == 1, status()
     click("Next slide")
     click("Next slide")
@@ -2355,7 +2355,10 @@ def columns_scenario(session):
         return json.loads(session.call("project"))
 
     assert [entry[0] for entry in project()] == names, project()
-    assert [entry[1] for entry in project()][1:] == [1, 40, 1, 1, 1, 2], project()
+    entries = project()[1:]
+    assert [entry[1].replace(" source slide", " slide") for entry in entries] == [
+        "1 slide", "40 slides", "1 slide", "1 slide", "1 slide", "2 slides · 1 hidden"
+    ], entries
     assert session.call("chooseEntry", "CM5").strip() == "true"
     until(lambda s, c: s["editor"].startswith("## CM5 only") and c["board"] > 0, "chosen and brought into view")
     board = columns()
@@ -3406,11 +3409,17 @@ def qualify_overview(session, paths):
     def counted(extra, what):
         files = [session.course / path for path in paths] + extra
         counts = [independent_counts(file) for file in files]
-        heads = [f"{visible} visible · {hidden} hidden" if hidden else f"{visible} slides"
-                 for visible, hidden in counts]
-        total = f"{len(files)} presentations · {sum(map(sum, counts))} slides"
-        return session.until(lambda: (lambda now: now if sorted(now["heads"]) == sorted(heads)
-                                      and now["project"] == total else None)(shown()), what, 60, shown)
+
+        def matches(now):
+            expected = sorted(counts)
+            found = sorted((deck["source"], deck["hidden"]) for deck in now["decks"])
+            if found != expected:
+                return None
+            heads = [slide_count_label(deck) for deck in now["decks"]]
+            total = f"{len(files)} presentations · " + slide_totals_label(now["decks"])
+            return now if sorted(now["heads"]) == sorted(heads) and now["project"] == total else None
+
+        return session.until(lambda: matches(shown()), what, 60, shown)
 
     found = counted([], "counts of the real project")
     print("project: indicators", found["project"], found["heads"], flush=True)
@@ -4189,8 +4198,8 @@ def modes_scenario(session):
     shown = until(line, lambda t: len(t["tracks"]) == 4 and all(track["cells"] for track in t["tracks"]), "tracks")
     shown = session.stable(line)
     assert [track["title"] for track in shown["tracks"]] == ["CM1", "CM2", "CM3", "CM4"], shown
-    assert [track["count"] for track in shown["tracks"]] == ["5 slides", "1 slide", "6 visible · 1 hidden · 1 quiz",
-                                                           "40 slides"], shown
+    assert [track["count"].replace(" source slide", " slide") for track in shown["tracks"]] == [
+        "5 slides", "1 slide", "6 slides · 1 hidden · 1 quiz", "40 slides"], shown
     assert [track["active"] for track in shown["tracks"]] == [False, True, False, False], shown
     assert len({track["cells"][0]["x"] for track in shown["tracks"]}) == 1, shown
     assert len({cell["width"] for track in shown["tracks"] for cell in track["cells"]}) == 1, shown
@@ -4216,7 +4225,7 @@ def modes_scenario(session):
     # One selection for the editor, the preview and both modes.
     session.call("pressRow", "CM/CM1/index.qmd", "Gamma", "false")
     session.wait(lambda s: s["editor"].startswith("## Gamma"), "Gamma")
-    found = until(preview, lambda p: p["detail"] == "CM1 · slide 4 of 5" and p["image"], "preview of Gamma")
+    found = until(preview, lambda p: p["detail"] == "CM1" and p["number"] == "4 / 5" and p["image"], "preview of Gamma")
     assert found["visible"] and found["board"] and found["height"] > 200, found
     selected = view()["selection"]
     for mode in ("sheet", "timeline", "sheet", "timeline"):
@@ -4230,7 +4239,7 @@ def modes_scenario(session):
         state = session.state()
         assert state["selection"] == selected and state["editor"].startswith("## Gamma"), (label, state["editor"])
     assert session.call("click", "Next slide").strip() == "true"
-    until(preview, lambda p: p["detail"] == "CM1 · slide 5 of 5", "next from the preview")
+    until(preview, lambda p: p["detail"] == "CM1" and p["number"] == "5 / 5", "next from the preview")
     until(line, lambda t: [c["number"] for c in t["tracks"][0]["cells"] if c["selected"]] == [5], "selected there")
     session.call("focusOverview")
     session.call("key", LEFT)
@@ -4415,7 +4424,7 @@ def modes_scenario(session):
     assert session.call("click", "Show no presentation in Overview").strip() == "true"
     session.call("closeFilter")
     displayed(0, "none")
-    assert shown_state()["nothing"] and shown_state()["text"] == "0 shown · 0 slides", shown_state()
+    assert shown_state()["nothing"] and shown_state()["text"] == "0 shown · 0 rendered slides", shown_state()
     session.call("openFilter")
     assert session.call("click", "Show every presentation in Overview").strip() == "true"
     session.call("closeFilter")
@@ -4556,7 +4565,8 @@ def sheet_scenario(session):
     def read():
         return json.loads(session.call("structureLook"))
 
-    session.until(lambda: any(row["number"] for row in read()), "numbered", 30, read)
+    session.until(lambda: any(row["title"] == "Lead" and row["number"] == "2" for row in read()),
+                  "rendered numbering", 30, read)
     found = {row["title"]: row for row in session.stable(read)}
     for title in ("Lead", "A1", "A2", "Between", "B1", "Last"):
         assert found[title]["height"] > 40, (title, found[title])
@@ -4616,10 +4626,10 @@ secret
 
     def slides():
         return [(row["label"], row["number"]) for row in json.loads(session.call("structureLook"))
-                if row["number"]]
+                if row["number"] and row["kind"] in ("title", "section", "slide")]
 
-    def numbered(labels, what):
-        expected = [(label, str(number)) for number, label in enumerate(labels, 1)]
+    def numbered(labels, what, source=True):
+        expected = [(label, ("Source " if source else "") + str(number)) for number, label in enumerate(labels, 1)]
         session.until(lambda: slides() == expected, what, 20, slides)
 
     every = ["Title slide", "Lead", "A1", "A2", "Between", "Part", "B1", "Last", "", "Same", "Same", "Gone",
@@ -4643,7 +4653,7 @@ secret
     session.call("undo", "false")
     session.wait(lambda s: deck.read_text() == bare, "name undone")
     deck.write_text(GROUPED)
-    numbered(every[:8], "as before")
+    numbered(every[:8], "as before", source=False)
     session.call("set", "overview", "true")
 
     def sheet():
@@ -4651,7 +4661,8 @@ secret
 
     def shows(cells, groups, what):
         session.until(lambda: (lambda found: [cell["title"] for cell in found["cells"]] == cells
-                               and [(g["title"], g["count"], g["open"]) for g in found["groups"]] == groups)(sheet()),
+                               and [(g["title"], g["count"].replace(" source slide", " slide"), g["open"])
+                                    for g in found["groups"]] == groups)(sheet()),
                       what, 10, sheet)
         return session.stable(sheet)
 
@@ -4712,6 +4723,90 @@ secret
     assert deck.read_text() == GROUPED
 
 
+def numbering_scenario(session):
+    """Reveal has 92 pages, while the quiz remains one source unit in each view."""
+    course = session.course.parent / "Numbering"
+    deck = course / "CM1" / "index.qmd"
+    deck.parent.mkdir(parents=True)
+    (course / "_quarto.yml").write_text("project:\n  type: default\n  output-dir: dist\n")
+    (deck.parent / "quiz.lua").write_text(QUIZ_FILTER)
+    prefix, quiz, _ = re.split(r"^## (?:Before|After)$", QUIZ_DECK, flags=re.MULTILINE)
+    quiz = quiz[quiz.index("## Which one?"):]
+    source = prefix + "".join(f"\n## Page {i}\n\nText\n" for i in range(1, 19))
+    source += "\n<!-- BLOC: Quiz block -->\n\n" + quiz + "\n<!-- /BLOC -->\n"
+    source += "".join(f"\n## Page {i}\n\nText\n" for i in range(22, 93))
+    deck.write_text(source)
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", course)
+    session.wait(lambda s: s["render"] == "ok", "92 pages rendered")
+    session.call("set", "toolsOpen", "false")
+
+    def editor_number(name):
+        return next((row["number"] for row in json.loads(session.call("structureLook"))
+                     if row["title"] == name), "")
+
+    title = "Quiz · Which one?"
+    session.call("select", "Page 11", "single")
+    session.until(lambda: json.loads(session.call("previewState"))["number"] == "11 / 92", "preview 11 of 92")
+    assert json.loads(session.call("previewState"))["detail"] == "CM1"
+    session.call("select", title, "single")
+    session.until(lambda: editor_number(title) == "19–21", "editor quiz range")
+    assert editor_number("Quiz block") == "3 slides"
+    assert json.loads(session.call("previewState"))["number"] == "19 / 92"
+    for page in (20, 21, 22):
+        assert session.call("click", "Next slide").strip() == "true"
+        session.until(lambda: json.loads(session.call("previewState"))["number"] == f"{page} / 92",
+                      f"preview page {page}")
+    session.call("set", "overview", "true")
+    session.call("pressRow", "CM1", title, "false")
+
+    def timeline():
+        return json.loads(session.call("timelineState"))["tracks"][0]
+
+    track = session.until(lambda: (lambda track: track if any(cell["title"] == title and cell["label"] == "19–21"
+                                                             for cell in track["cells"]) else None)(timeline()),
+                          "one Timeline cell numbered 19–21")
+    assert track["count"] == "92 slides · 1 quiz", track["count"]
+    session.call("mode", "sheet")
+    session.call("pressRow", "CM1", title, "false")
+
+    def sheet():
+        return json.loads(session.call("sheetLayout"))
+
+    session.until(lambda: any(cell["title"] == title and cell["number"] == "19–21"
+                              for cell in sheet()["cells"]), "Contact Sheet quiz range")
+    assert next(group["count"] for group in sheet()["groups"] if group["title"] == "Quiz block") == "3 slides"
+    assert json.loads(session.call("indicators"))["heads"] == ["92 slides"]
+    assert json.loads(session.call("shownState"))["total"] == "1 presentation · 92 rendered slides"
+    assert deck.read_text() == source
+
+    deck.write_text(source + "\n{{< include missing.qmd >}}\n")
+    session.wait(lambda s: s["render"] == "error", "render failed")
+    session.until(lambda: json.loads(session.call("indicators"))["heads"] == ["90 source slides"],
+                  "structural fallback after render failure")
+    session.call("set", "overview", "false")
+    session.call("select", title, "single")
+    session.until(lambda: editor_number(title) == "Source 19", "editor source fallback")
+    assert json.loads(session.call("previewState"))["number"] == "Source 19 / 90"
+
+
+def slide_count_label(deck):
+    rendered = deck["rendered"]
+    count = deck["source"] if rendered is None else rendered
+    suffix = " source" if rendered is None else ""
+    label = f"{count}{suffix} slide" + ("s" if count != 1 else "")
+    return label + (f" · {deck['hidden']} hidden" if deck["hidden"] else "")
+
+
+def slide_totals_label(decks):
+    rendered = sum(deck["rendered"] or 0 for deck in decks)
+    source = sum(deck["source"] for deck in decks if deck["rendered"] is None)
+    labels = [f"{rendered} rendered slide" + ("s" if rendered != 1 else "")] if rendered or not source else []
+    if source:
+        labels.append(f"{source} source slide" + ("s" if source != 1 else ""))
+    return " · ".join(labels)
+
+
 def indicators_scenario(session):
     """The counts of Overview: at each level, after edits, undo, outside changes and transfers."""
     third = session.course / "CM/CM3/index.qmd"
@@ -4730,59 +4825,65 @@ def indicators_scenario(session):
         state = json.loads(session.call("shownState"))
         return dict(found, project=state["total"], hidden=state["hidden"])
 
-    def counted(heads, project, hidden, what):
-        return session.until(lambda: (lambda now: now if now["heads"] == heads
-                                      and (now["project"], now["hidden"]) == (project, hidden) else None)(shown()),
-                             what, 20, shown)
+    def counted(counts, what, quiz=True):
+        def matches(now):
+            if [(deck["source"], deck["hidden"]) for deck in now["decks"]] != counts:
+                return None
+            heads = [slide_count_label(deck) for deck in now["decks"]]
+            if quiz:
+                heads[0] += " · 1 quiz"
+            hidden = sum(count[1] for count in counts)
+            project = f"{len(counts)} presentations · " + slide_totals_label(now["decks"])
+            return now if (now["heads"], now["project"], now["hidden"]) == (
+                heads, project, f"{hidden} hidden in source" if hidden else "") else None
+
+        return session.until(lambda: matches(shown()), what, 20, shown)
 
     def unchanged(what):
         session.wait(lambda s: all(path.read_text() == text for path, text in original.items()), what)
 
-    initial = (["3 visible · 1 hidden · 1 quiz", "3 slides", "2 slides"], "3 presentations · 9 slides",
-               "8 visible · 1 hidden")
-    found = counted(*initial, "first counts")
+    initial = [(3, 1), (3, 0), (2, 0)]
+    found = counted(initial, "first counts")
     assert found["kept"] == ["CM1", "CM2", "CM3"], found["kept"]
-    assert found["blocks"] == [["Intro", "1 · 1 hidden"]], found
+    assert found["blocks"] == [["Intro", "1 slide · 1 hidden"]], found
 
     # A structural edit, undone and done again.
     session.call("pressRow", "CM1", "Intro", "false")
     session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro -->"), "block")
     session.call("operate", "hide", "{}")
-    hidden = (["2 visible · 2 hidden · 1 quiz", "3 slides", "2 slides"], "3 presentations · 9 slides",
-              "7 visible · 2 hidden")
-    assert counted(*hidden, "block hidden")["blocks"] == [["Intro", "0 · 2 hidden"]]
+    hidden = [(2, 2), (3, 0), (2, 0)]
+    found = counted(hidden, "block hidden")
+    assert found["blocks"][0][1].replace(" source slide", " slide") == "0 slides · 2 hidden", found
     session.call("undo", "false")
-    counted(*initial, "undone")
+    counted(initial, "undone")
     session.call("undo", "true")
-    counted(*hidden, "redone")
+    counted(hidden, "redone")
     session.call("undo", "false")
     unchanged("restored")
 
     # A change made outside.
     session.second.write_text(original[session.second] + "\n## Three\n")
-    counted(["3 visible · 1 hidden · 1 quiz", "4 slides", "2 slides"], "3 presentations · 10 slides",
-            "9 visible · 1 hidden", "slide added outside")
+    counted([(3, 1), (4, 0), (2, 0)], "slide added outside")
     session.second.write_text(original[session.second])
-    counted(*initial, "outside change reverted")
+    counted(initial, "outside change reverted")
 
     # A transfer between presentations counts in both, and back.
     session.call("pointerDrag", "CM1", "Intro", "Titled", "Titled", "0.5")
-    moved = (["2 slides · 1 quiz", "3 slides", "3 visible · 1 hidden"], "3 presentations · 9 slides",
-             "8 visible · 1 hidden")
-    counted(*moved, "block moved across")
+    counted([(2, 0), (3, 0), (3, 1)], "block moved across")
     session.call("undo", "false")
-    counted(*initial, "transfer undone")
+    counted(initial, "transfer undone")
     unchanged("files after the transfer")
 
     # Each mode says what suits it.
     session.call("mode", "sheet")
-    found = counted(["3 visible · 1 hidden", "3 slides", "2 slides"], *initial[1:], "contact sheet")
-    assert found["blocks"] == [["Intro", "1 visible · 1 hidden"]], found
+    found = counted(initial, "contact sheet", quiz=False)
+    assert found["blocks"] == [["Intro", slide_count_label({
+        "rendered": None if found["decks"][0]["rendered"] is None else 1, "source": 1, "hidden": 1,
+    })]], found
 
     # A presentation gone from the project leaves its sums.
     third.unlink()
-    counted(["3 visible · 1 hidden", "3 slides"], "2 presentations · 7 slides", "6 visible · 1 hidden",
-            "presentation removed")
+    counted(initial[:2], "presentation removed", quiz=False)
     assert not any("forceLayout" in line for line in session.warnings())
 
 
@@ -5107,7 +5208,7 @@ def scale_scenario(session):
 SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function in (
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
-    room_scenario, selection_scenario, margin_scenario, sheet_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
+    room_scenario, selection_scenario, margin_scenario, sheet_scenario, numbering_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
     interrupted_presentations_scenario, execution_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
     structure_scenario, timeline_wheel_scenario, modes_scenario, indicators_scenario, time_scenario, scale_scenario)}
 NEED_PLUGINS = ("syntax", "colors", "folding", "signin", "timeline_wheel")

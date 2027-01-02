@@ -312,7 +312,7 @@ Item {
                     anchors.left: groupTitle.right
                     anchors.leftMargin: 8
                     anchors.verticalCenter: groupFold.verticalCenter
-                    text: group.row ? Logic.slidesText(group.row.count, group.row.hidden) : ""
+                    text: group.row ? Logic.blockCount(group.row.node, root.app.renderNumbering(group.row.doc)) : ""
                     color: Shared.Config.textMuted
                     font.pixelSize: Shared.Config.popupFontMini
                 }
@@ -377,6 +377,23 @@ Item {
                     y: line.lead + root.gap / 2
                     width: root.cellWidth
                     height: line.height - line.lead - root.gap
+
+                    Shared.Caption {
+                        objectName: "sheetSlideNumber"
+                        anchors.left: parent.left
+                        anchors.bottom: parent.bottom
+                        anchors.margins: 3
+                        leftPadding: 4
+                        rightPadding: 4
+                        color: Shared.Config.textPrimary
+                        font.pixelSize: Shared.Config.popupFontMini
+                        text: Logic.slideNumber(cell.row, root.app.renderNumbering(cell.row?.doc))
+                        Rectangle {
+                            anchors.fill: parent
+                            z: -1
+                            color: Qt.alpha(Shared.Config.surface, 0.9)
+                        }
+                    }
 
                     Rectangle {
                         objectName: "insertionLine"

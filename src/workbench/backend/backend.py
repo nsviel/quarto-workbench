@@ -306,13 +306,12 @@ class Renderer(threading.Thread):
 
     def render(self, path, source=None):
         """Render `path`, executing its code only when given the `source` it was asked for."""
-        text = project.read(path)
-        document = parse(path, text)
-        executable = render.executable_cells(text)
         with self.lock:
             self.rendering = str(path)
         self.publish("render", doc=str(path), state="running")
-        page, log, executed = render.q2_render(path, CACHE / "render", source)
+        page, log, executed, text = render.q2_render(path, CACHE / "render", source)
+        document = parse(path, text)
+        executable = render.executable_cells(text)
         if source is not None and not executed:
             self.publish("notice", message=f"{path.name} changed since execution was asked: nothing was run.")
         warnings = [line for line in log.splitlines() if re.match(r"\s*(Warning|Error)\b", line)]
@@ -332,7 +331,9 @@ class Renderer(threading.Thread):
         self.decks[str(path)] = entry
         self.failed.pop(str(path), None)
         self.publish("render", doc=str(path), state="ok", log=log, warnings=len(warnings), exact=exact,
-             slides=len(deck.slides), skippedCode=executable and not executed)
+             slides=len(deck.slides), rev=document.revision,
+             numbers={node: [index + 1 for index in indexes] for node, indexes in mapping.items()},
+             skippedCode=executable and not executed)
         with self.lock:
             self.rendering = None
             # A newer request is already queued: the presentation waits for that one.
@@ -341,9 +342,7 @@ class Renderer(threading.Thread):
                 self.open_presentation(str(path), entry["page"])
         available = {name: files for name, files in planned.items() if all(map(os.path.isfile, files))}
         save_index(path, planned)
-        self.publish("thumbs", doc=str(path), thumbs=available,
-             positions={name: indexes[0] + 1 for name, indexes in entry["indexes"].items()},
-             total=len(deck.slides))
+        self.publish("thumbs", doc=str(path), thumbs=available)
 
     def preview(self, path, name, step, fragment):
         entry = self.decks.get(str(path))

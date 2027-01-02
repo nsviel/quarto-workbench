@@ -434,26 +434,22 @@ FloatingWindow {
         if (!data)
             return null;
         if (id === "title")
-            return {hash: "title"};
+            return {id: "title", hash: "title"};
         const node = Logic.find(data.tree, id);
         if (!node)
             return null;
         return node.kind === "slide" ? node : Logic.slidesOf(node)[0] ?? null;
     }
 
-    // The active presentation and the place of the slide shown in its source.
-    readonly property string slidePlace: {
-        const data = backend.trees[doc];
-        const node = data && primary !== "title" ? slideOf(primary) : null;
-        const numbered = data ? Logic.numbers(data) : {};
-        const number = numbered[primary === "title" ? "title" : node?.id];
-        return number === undefined ? "" : (shortNames[doc] ?? documentTitle(doc))
-            + " · slide " + number + " of " + Object.keys(numbered).length;
+    function renderNumbering(path) {
+        const render = backend.renders[path];
+        return !backend.crash && !(path === doc && sourcePending) && render?.state === "ok"
+            && render.rev === backend.trees[path]?.rev ? render : null;
     }
 
     readonly property var currentSlide: {
         const node = slideOf(primary);
-        return node ? {doc, hash: node.hash} : null;
+        return node ? {doc, id: node.id, hash: node.hash} : null;
     }
 
     // Typing not yet written: what is rendered is behind it.
@@ -1701,7 +1697,7 @@ FloatingWindow {
                         onToggled: window.foldPane("preview")
                         maximized: (window.overview ? window.overviewMaximized : window.workMaximized) === "upper"
                         onMaximizeRequested: window.maximizePane("preview")
-                        detail: window.overview ? window.slidePlace : ""
+                        detail: window.doc ? window.shortNames[window.doc] ?? window.documentTitle(window.doc) : ""
                         backend: backend
                         app: window
                         slide: window.currentSlide

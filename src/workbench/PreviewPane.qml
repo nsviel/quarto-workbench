@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../ui" as Shared
 import "layout"
+import "Logic.js" as Logic
 
 // Enlarged rendering of the current slide, with its quiz states and fragments.
 ColumnLayout {
@@ -28,7 +29,8 @@ ColumnLayout {
 
     onSlideChanged: {
         const back = toLastState && slide;
-        step = back ? Math.max(0, (backend.thumbs[slide.doc]?.[slide.hash]?.length ?? 1) - 1)
+        const pages = slide ? app.renderNumbering(slide.doc)?.numbers[slide.id] : null;
+        step = back ? Math.max(0, (pages?.length ?? 1) - 1)
             : Math.max(0, part);
         toLastState = false;
         fragment = -1;
@@ -46,7 +48,7 @@ ColumnLayout {
     // The states of a quiz slide first, then the neighbouring slide.
     function go(direction) {
         const next = step + direction;
-        if (next >= 0 && next < images.length) {
+        if (next >= 0 && next < pages.length) {
             step = next;
             exact = null;
             app.showPart(next);
@@ -61,8 +63,20 @@ ColumnLayout {
 
     readonly property string renderState: backend.crash || backend.renderStatus.state === "error" ? "Error"
         : backend.renderStatus.state === "running" ? "Rendering"
-        : app.sourcePending || backend.renderStatus.state !== "ok" ? "Outdated" : "Up to date"
-    readonly property var position: slide ? backend.positions[slide.doc]?.[slide.hash] : undefined
+        : !app.renderNumbering(backend.current) ? "Outdated" : "Up to date"
+    readonly property var numbering: slide ? app.renderNumbering(slide.doc) : null
+    readonly property var pages: numbering?.numbers[slide.id] ?? []
+    readonly property string navigationNumber: {
+        if (!slide)
+            return "";
+        if (numbering)
+            return (pages.length ? pages[Math.min(step, pages.length - 1)] : "–") + " / " + numbering.slides;
+        const data = backend.trees[slide.doc];
+        if (!data)
+            return "";
+        const source = Logic.numbers(data);
+        return "Source " + (source[slide.id] ?? "–") + " / " + Object.keys(source).length;
+    }
 
     function request(nextStep, nextFragment) {
         if (!slide)
@@ -244,15 +258,14 @@ ColumnLayout {
                     objectName: "slideNumber"
                     height: parent.height
                     visible: !!root.slide
-                    text: (root.position !== undefined ? root.position + root.step : "–")
-                        + " / " + (root.slide ? root.backend.totals[root.slide.doc] ?? "?" : "?")
+                    text: root.navigationNumber
                 }
                 Shared.PopupActionButton {
                     compact: true
                     quiet: true
                     glyph: "󰅂"
                     tooltip: "Next slide"
-                    enabled: !!root.slide && (root.step < root.images.length - 1 || !!root.app.neighbourSlide(1))
+                    enabled: !!root.slide && (root.step < root.pages.length - 1 || !!root.app.neighbourSlide(1))
                     onClicked: root.go(1)
                 }
             }

@@ -207,7 +207,7 @@ def watched(arguments, cwd, timeout):
 
 
 def q2_render(document, mirrors, source=None, on_start=lambda: None):
-    """Return (html path, log, executed). Raise RenderError with the log on failure.
+    """Return (html path, log, executed, mirrored source). Raise RenderError with the log on failure.
 
     Code cells run only when `source` is given and is what the copy to be rendered holds.
     --no-execute concerns cells alone: the scripts, filters and extensions of a project always run.
@@ -234,7 +234,8 @@ def q2_render(document, mirrors, source=None, on_start=lambda: None):
         page = target / relative.with_suffix(".html")
         sync(*lone_inventory(document, refused), target, outputs={page.name, f"{document.stem}_files"})
     previous = page.stat().st_mtime_ns if page.is_file() else 0
-    execute = source is not None and read(target / relative) == source
+    mirrored_source = read(target / relative)
+    execute = source is not None and mirrored_source == source
     arguments = [command, "render", str(relative), "--color", "never"]
     if configured:
         arguments += ["--output-dir", "_qwb"]
@@ -254,7 +255,7 @@ def q2_render(document, mirrors, source=None, on_start=lambda: None):
                f"it: {', '.join(names[:5])}{more}.\n{log}").strip()
     if process.returncode or not page.is_file() or page.stat().st_mtime_ns == previous:
         raise RenderError(log or "q2 did not produce a page.")
-    return page, log, execute
+    return page, log, execute, mirrored_source
 
 
 # --- Chromium over the DevTools pipe --------------------------------------------------------------

@@ -166,7 +166,7 @@ ShellRoot {
                 const visit = item => {
                     if (item.objectName === "sheetCell" && item.row) {
                         const at = item.mapToItem(board, 0, 0);
-                        cells.push({title: item.row.title, doc: item.row.doc.split("/").slice(-2)[0],
+                        cells.push({title: item.row.title, number: named(item, "sheetSlideNumber").text, doc: item.row.doc.split("/").slice(-2)[0],
                             banded: named(item.parent, "sheetBand").visible, column: sheets.indexOf(sheet),
                             x: Math.round(at.x), y: Math.round(at.y), width: item.width, height: item.height,
                             inside: item.mapToItem(sheet, item.width, 0).x <= sheet.width});
@@ -260,7 +260,8 @@ ShellRoot {
                             insertions.push({x: x(child), width: child.width, height: child.height});
                         if (child.objectName === "timelineCell" && child.row) {
                             const image = named(child, "thumbnail");
-                            cells.push({title: child.row.title, number: child.row.number, x: x(child),
+                            cells.push({title: child.row.title, number: child.row.number,
+                                label: named(child, "slidePlace").text, x: x(child),
                                 width: child.width, height: child.height, border: child.border.width, ground: String(child.ground),
                                 separator: named(child, "slideSeparator").width, selected: child.selected, hidden: !!child.row.node?.hidden,
                                 quiz: !!child.row.node?.quiz,
@@ -410,7 +411,7 @@ ShellRoot {
         function previewState(): string {
             const preview = pane("PreviewPane");
             return JSON.stringify({visible: preview.visible, open: preview.open, height: preview.height,
-                width: preview.width, detail: preview.detail, maximized: preview.maximized,
+                width: preview.width, detail: preview.detail, number: named(preview, "slideNumber").text, maximized: preview.maximized,
                 slide: preview.slide?.hash ?? "", image: preview.image.split("/").pop(),
                 board: named(window.contentItem, "overview").visible,
                 boardHeight: named(window.contentItem, "overview").height});
@@ -514,7 +515,13 @@ ShellRoot {
             // The counts kept on the trees they were read from, not yet asked for again.
             const kept = Object.keys(board.backend.trees).filter(path => board.backend.trees[path].stats)
                 .map(path => path.split("/").slice(-2)[0]).sort();
-            return JSON.stringify({heads, blocks, kept});
+            const decks = board.app.displayed.map(item => {
+                const data = board.backend.trees[item.path];
+                const render = board.app.renderNumbering(item.path);
+                return {rendered: render?.slides ?? null, source: data?.stats?.visible,
+                    hidden: data?.stats?.hidden};
+            });
+            return JSON.stringify({heads, blocks, kept, decks});
         }
         // The pictures of the rows on screen: how many there should be, and how many are shown.
         function pictures(): string {
@@ -663,6 +670,14 @@ ShellRoot {
             const image = backend.thumbs[slide.doc][slide.hash][0];
             backend.patch("thumbs", slide.doc, Object.assign({}, backend.thumbs[slide.doc],
                 {[slide.hash]: Array(count).fill(image)}));
+            const render = backend.renders[slide.doc];
+            const start = render.numbers[slide.id][0];
+            const numbers = {};
+            for (const [id, pages] of Object.entries(render.numbers))
+                numbers[id] = id === slide.id ? Array.from({length: count}, (_, i) => start + i)
+                    : pages.map(page => page > start ? page + count - 1 : page);
+            backend.patch("renders", slide.doc, Object.assign({}, render,
+                {numbers, slides: render.slides + count - 1}));
         }
         // Left edge and width of the mode switch, and the window width.
         function modeSwitch(): string {

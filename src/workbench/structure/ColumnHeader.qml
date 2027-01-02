@@ -63,8 +63,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: 10
         y: 4
-        text: header.headRow?.slides === null || header.headRow?.slides === undefined ? ""
-            : Logic.slidesText(header.headRow.slides, header.headRow.hiddenSlides)
+        text: Logic.presentationCount(header.headRow, header.app.renderNumbering(header.headRow?.doc))
         color: Shared.Config.textMuted
         font.pixelSize: Shared.Config.popupFontMini
     }

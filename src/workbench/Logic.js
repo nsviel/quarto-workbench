@@ -195,26 +195,82 @@ function stats(presentation, trees) {
     return data.stats;
 }
 
-// The sums over a project.
-function totals(presentations, trees) {
-    const result = {presentations: presentations.length, visible: 0, hidden: 0};
+// Keep rendered pages and source-only slides separate when some decks have yet to render.
+function totals(presentations, trees, renderNumbering) {
+    const result = {presentations: presentations.length, rendered: 0, source: 0, hidden: 0};
     for (const presentation of presentations) {
         const found = stats(presentation, trees);
         if (!found)
             continue;
-        result.visible += found.visible;
+        const render = renderNumbering(presentation.path);
+        if (render)
+            result.rendered += render.slides;
+        else
+            result.source += found.visible;
         result.hidden += found.hidden;
     }
     return result;
+}
+
+function totalsText(totals) {
+    const parts = [];
+    if (totals.rendered || !totals.source)
+        parts.push(plural(totals.rendered, "rendered slide"));
+    if (totals.source)
+        parts.push(plural(totals.source, "source slide"));
+    return parts.join(" · ");
 }
 
 function plural(number, one, many) {
     return number + " " + (number === 1 ? one : many ?? one + "s");
 }
 
-// A bare number of slides counts those shown; hidden ones are always named.
-function slidesText(visible, hidden) {
-    return hidden ? visible + " visible · " + hidden + " hidden" : plural(visible, "slide");
+function slidesText(rendered, hidden, source = 0) {
+    const parts = [];
+    if (rendered !== null)
+        parts.push(plural(rendered, "slide"));
+    if (rendered === null || source)
+        parts.push(plural(source, "source slide"));
+    if (hidden)
+        parts.push(hidden + " hidden");
+    return parts.join(" · ");
+}
+
+function presentationCount(row, render) {
+    return row?.slides == null ? "" : slidesText(render?.slides ?? null, row.hiddenSlides,
+        render ? 0 : row.slides);
+}
+
+function blockCount(node, render) {
+    if (!node)
+        return "";
+    const slides = slidesOf(node);
+    let rendered = 0, hidden = 0, source = 0;
+    for (const slide of slides) {
+        if (slide.hidden)
+            hidden++;
+        else if (render?.numbers[slide.id])
+            rendered += render.numbers[slide.id].length;
+        else
+            source++;
+    }
+    return slidesText(render && (!source || rendered) ? rendered : null, hidden, source);
+}
+
+// Source positions also drive the Timeline layout. Only these labels use the rendered order.
+function slideNumber(row, render) {
+    if (!row?.slide)
+        return "";
+    if (!render)
+        return row.number === undefined ? "" : "Source " + row.number;
+    if (row.slide.hidden)
+        return "Hidden";
+    const pages = render.numbers[row.slide.id ?? "title"];
+    if (!pages)
+        return "Unmapped";
+    if (row.kind === "part")
+        return pages[row.part] ?? "";
+    return pages.length === 1 ? String(pages[0]) : pages[0] + "–" + pages[pages.length - 1];
 }
 
 // The rows of the Overview: those of the tree, one run per presentation. Each run starts with the

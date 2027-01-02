@@ -12,12 +12,16 @@ Shared.PopupActionButton {
 
     required property var backend
     required property var app
-    readonly property var entries: app.presentations.map(item => ({path: item.path,
-        label: Logic.title(item, backend.trees), name: app.shortNames[item.path] ?? item.label,
-        relative: item.relative, shown: !app.excluded.includes(item.path),
-        slides: Logic.stats(item, backend.trees)?.visible ?? null}))
-    readonly property var totals: Logic.totals(app.presentations, backend.trees)
-    readonly property var shownTotals: Logic.totals(app.displayed, backend.trees)
+    readonly property var entries: app.presentations.map(item => {
+        const found = Logic.stats(item, backend.trees);
+        const rendered = app.renderNumbering(item.path);
+        return {path: item.path, label: Logic.title(item, backend.trees),
+            name: app.shortNames[item.path] ?? item.label, relative: item.relative,
+            shown: !app.excluded.includes(item.path),
+            slides: found ? Logic.presentationCount({slides: found.visible, hiddenSlides: found.hidden}, rendered) : ""};
+    })
+    readonly property var totals: Logic.totals(app.presentations, backend.trees, path => app.renderNumbering(path))
+    readonly property var shownTotals: Logic.totals(app.displayed, backend.trees, path => app.renderNumbering(path))
     readonly property alias popup: popup
 
     compact: true
@@ -49,7 +53,7 @@ Shared.PopupActionButton {
                 objectName: "projectTotal"
                 width: parent.width
                 text: Logic.plural(root.totals.presentations, "presentation") + " · "
-                    + Logic.plural(root.totals.visible + root.totals.hidden, "slide")
+                    + Logic.totalsText(root.totals)
                 color: Shared.Config.textSecondary
                 font.pixelSize: Shared.Config.popupFontMini
             }
@@ -57,7 +61,7 @@ Shared.PopupActionButton {
                 objectName: "projectHidden"
                 visible: root.totals.hidden > 0
                 width: parent.width
-                text: root.totals.visible + " visible · " + root.totals.hidden + " hidden"
+                text: root.totals.hidden + " hidden in source"
                 color: Shared.Config.textMuted
                 font.pixelSize: Shared.Config.popupFontMini
             }
@@ -70,7 +74,7 @@ Shared.PopupActionButton {
                     anchors.right: choices.left
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.shownTotals.presentations + " shown · "
-                        + Logic.plural(root.shownTotals.visible + root.shownTotals.hidden, "slide")
+                        + Logic.totalsText(root.shownTotals)
                     font.pixelSize: Shared.Config.popupFontMini
                 }
                 Row {
@@ -112,7 +116,7 @@ Shared.PopupActionButton {
                     id: line
                     required property int index
                     readonly property var entry: root.entries[index]
-                        ?? ({path: "", label: "", name: "", relative: "", shown: true, slides: null})
+                        ?? ({path: "", label: "", name: "", relative: "", shown: true, slides: ""})
                     readonly property bool current: entry.path === root.app.doc
                     objectName: "filterEntry"
                     width: list.width

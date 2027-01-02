@@ -693,6 +693,15 @@ Item {
                     x: 3
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.timed ? Logic.clock(mark.number) : mark.number
+    Shared.Caption {
+        visible: !root.timed
+        x: 10
+        width: root.headerWidth - x
+        height: root.rulerHeight
+        text: "Source positions"
+        color: Shared.Config.textMuted
+        font.pixelSize: Shared.Config.popupFontMicro
+    }
                     color: Shared.Config.textMuted
                     font.pixelSize: Shared.Config.popupFontMicro
                 }
@@ -846,8 +855,7 @@ Item {
                                         visible: label.width > 60
                                         x: segmentTitle.width + 8
                                         height: parent.height
-                                        text: segment.row?.count === undefined ? "" : segment.row.hidden
-                                            ? segment.row.count + " · " + segment.row.hidden + " hidden" : segment.row.count
+                                        text: Logic.blockCount(segment.row?.node, root.app.renderNumbering(segment.row?.doc))
                                         color: Shared.Config.timelineBlockInk
                                         font.pixelSize: Shared.Config.popupFontMini
                                     }
@@ -946,7 +954,7 @@ Item {
                                 }
                                 // Its place in the source, where there is room to read it.
                                 Rectangle {
-                                    visible: cell.length >= 22 && !!cell.row
+                                    visible: cell.length >= Math.max(22, placeLabel.implicitWidth + 8) && !!cell.row
                                     x: 2
                                     y: parent.height - height - 2
                                     width: placeLabel.implicitWidth + 6
@@ -956,7 +964,7 @@ Item {
                                         id: placeLabel
                                         objectName: "slidePlace"
                                         x: 3
-                                        text: (cell.row?.number ?? "") + (cell.row?.node?.quiz ? " ?" : "")
+                                        text: Logic.slideNumber(cell.row, root.app.renderNumbering(cell.row?.doc))
                                         font.pixelSize: Shared.Config.popupFontMicro
                                     }
                                 }
@@ -1011,9 +1019,8 @@ Item {
                         x: 10
                         y: 24
                         width: parent.width - x - 8
-                        text: track.headRow?.slides === null || track.headRow?.slides === undefined ? ""
-                            : Logic.slidesText(track.headRow.slides, track.headRow.hiddenSlides)
-                                + (track.headRow.summary ? " · " + track.headRow.summary : "")
+                        text: Logic.presentationCount(track.headRow, root.app.renderNumbering(track.entry.doc))
+                            + (track.headRow?.summary ? " · " + track.headRow.summary : "")
                         color: Shared.Config.textMuted
                         font.pixelSize: Shared.Config.popupFontMini
                     }
@@ -1218,10 +1225,10 @@ Item {
                         ...(plan?.issues ?? [])].filter(Boolean).join("\n");
                 }
                 if (row.group)
-                    return [row.title + " · " + Logic.slidesText(row.count, row.hidden), row.node.description]
+                    return [row.title + " · " + Logic.blockCount(row.node, root.app.renderNumbering(row.doc)), row.node.description]
                         .filter(line => line).join("\n");
                 const info = root.slideInfo(root.pane.hoverIndex);
-                return row.number + " · " + row.title + (row.slide?.hidden ? " (hidden)" : "")
+                return Logic.slideNumber(row, root.app.renderNumbering(row.doc)) + " · " + row.title
                     + (root.timed && info ? "\n" + root.timeText(info) : "");
             }
         }

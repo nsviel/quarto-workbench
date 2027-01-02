@@ -14,8 +14,6 @@ Item {
     property var trees: ({})
     property var before: ({})             // each tree as it was before the last one
     property var thumbs: ({})
-    property var positions: ({})
-    property var totals: ({})
     property string current: ""             // the active document
     property var renders: ({})              // document -> state and log of its last render
     readonly property var renderStatus: renders[current] ?? ({state: "idle", log: ""})
@@ -46,7 +44,7 @@ Item {
 
     // What is kept for a presentation goes with it to its new path.
     function follow(renamed) {
-        for (const name of ["trees", "thumbs", "positions", "totals", "renders"]) {
+        for (const name of ["trees", "thumbs", "renders"]) {
             const next = Object.assign({}, root[name]);
             for (const old in renamed) {
                 if (next[old] !== undefined)
@@ -86,9 +84,7 @@ Item {
             courseTitle = event.title;
             trees = {};
             before = {};
-            totals = {};
             thumbs = {};
-            positions = {};
             renders = {};
             resources = {root: "", items: []};
             presentations = event.documents;
@@ -114,10 +110,6 @@ Item {
             break;
         case "thumbs":
             patch("thumbs", event.doc, Object.assign({}, thumbs[event.doc], event.thumbs));
-            if (event.positions) {
-                patch("positions", event.doc, event.positions);
-                patch("totals", event.doc, event.total);
-            }
             break;
         case "render":
             // A running render keeps the last log until it has its own result.
