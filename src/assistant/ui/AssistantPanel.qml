@@ -65,6 +65,7 @@ Item {
     property int activeTurn: -1
     property int proposalTurn: -1
     readonly property bool waiting: activeTurn >= 0
+    readonly property bool preferencesEnabled: !!service && !service.busy && !waiting && !locked
     readonly property bool canAttach: !waiting && !locked
     readonly property bool canSend: service && !service.busy && !waiting && !locked
         && !service.selectionError && instruction.length <= 6000
@@ -81,10 +82,6 @@ Item {
             service?.refreshQuota?.();
             service?.refreshModels?.();
         }
-    }
-
-    function quotaText(row) {
-        return row.remaining === null ? "—" : Number(row.remaining.toFixed(1)) + "%";
     }
 
     onVisibleChanged: {
@@ -373,25 +370,11 @@ Item {
             Layout.fillWidth: true
             spacing: Shared.Config.compactSpacing
 
-            Shared.PanelTabBar {
-                currentIndex: root.provider === "codex" ? 1 : 0
-                enabled: root.service && !root.service.busy && !root.waiting && !root.locked
-                background: null
-
-                Shared.PanelTab {
-                    width: 2 * Shared.Config.actionHeight
-                    glyph: ""
-                    text: "Claude"
-                    selected: root.provider === "claude"
-                    onClicked: root.service.selectProvider("claude")
-                }
-                Shared.PanelTab {
-                    width: 2 * Shared.Config.actionHeight
-                    glyph: ""
-                    text: "Codex"
-                    selected: root.provider === "codex"
-                    onClicked: root.service.selectProvider("codex")
-                }
+            ProviderChoice {
+                panelWidth: root.width
+                selectedValue: root.provider
+                enabled: root.preferencesEnabled
+                onActivated: root.service.selectProvider(currentValue)
             }
 
             Loader {
@@ -420,115 +403,12 @@ Item {
             }
         }
 
-        RowLayout {
+        ProviderUsage {
             Layout.fillWidth: true
-            spacing: Shared.Config.controlSpacing
-
-            Shared.PreferenceChoice {
-                panelWidth: root.width
-                Accessible.name: "Model"
-                enabled: root.service && !root.service.busy && !root.waiting && !root.locked
-                visible: !!root.service?.modelOptions
-                model: root.service?.modelOptions ?? []
-                selectedValue: root.service?.selectedModel || ""
-                loadingText: root.service?.loadingModels ? "Loading models…" : ""
-                onActivated: root.service.selectModel(currentValue)
-            }
-
-            Shared.PreferenceChoice {
-                Layout.leftMargin: Shared.Config.compactSpacing
-                panelWidth: root.width
-                Accessible.name: "Reasoning"
-                visible: !!root.service?.effortOptions
-                model: root.service?.effortOptions ?? []
-                selectedValue: root.service?.selectedEffort || ""
-                enabled: root.service && !root.service.busy && !root.waiting && !root.locked
-                    && (model.length > 1 || selectedValue.length > 0) && !!root.service.selectedCatalogModel
-                onActivated: root.service.selectEffort(currentValue)
-            }
-
-            Flickable {
-                id: quotaStrip
-                Layout.fillWidth: true
-                Layout.preferredHeight: Shared.Config.controlHeight
-                clip: true
-                contentWidth: Math.max(width, quotaItems.implicitWidth)
-                contentHeight: height
-                flickableDirection: Flickable.HorizontalFlick
-                boundsBehavior: Flickable.StopAtBounds
-
-                Row {
-                    id: quotaItems
-                    x: Math.max(0, quotaStrip.width - implicitWidth)
-                    y: (quotaStrip.height - height) / 2
-                    spacing: Shared.Config.controlSpacing
-
-                    Text {
-                        visible: root.quotaWindows.length === 0
-                        text: "Usage —"
-                        color: Shared.Config.textMuted
-                        font.family: Shared.Config.fontFamily
-                        font.pixelSize: Shared.Config.popupFontCaption
-                        HoverHandler { id: unavailableHover }
-                        Shared.StatusTooltip {
-                            visible: root.tooltipsEnabled && unavailableHover.hovered
-                            text: root.provider === "claude"
-                                ? "Claude Code did not report quota windows for this session."
-                                : "Codex has not reported a quota window."
-                        }
-                    }
-
-                    Repeater {
-                        model: root.quotaWindows
-                        delegate: Row {
-                            id: quotaMeter
-                            required property var modelData
-                            readonly property color stateColor: modelData.remaining === null ? Shared.Config.stateNeutral
-                                : modelData.remaining <= 20 ? Shared.Config.danger
-                                : modelData.remaining < 50 ? Shared.Config.stateWarning : Shared.Config.stateGood
-                            spacing: Shared.Config.compactSpacing
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: quotaMeter.modelData.window
-                                color: Shared.Config.textSecondary
-                                font.family: Shared.Config.fontFamily
-                                font.pixelSize: Shared.Config.popupFontCaption
-                            }
-
-                            Shared.Gauge {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 3 * Shared.Config.iconSize
-                                fraction: (quotaMeter.modelData.remaining ?? 0) / 100
-                                accent: quotaMeter.stateColor
-                            }
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.quotaText(quotaMeter.modelData)
-                                color: quotaMeter.stateColor
-                                font.family: Shared.Config.codeFontFamily
-                                font.pixelSize: Shared.Config.popupFontCaption
-                            }
-
-                            HoverHandler { id: quotaHover }
-                            Shared.StatusTooltip {
-                                visible: root.tooltipsEnabled && quotaHover.hovered
-                                text: {
-                                    const row = quotaMeter.modelData;
-                                    const remaining = row.remaining === null ? "Remaining quota unavailable"
-                                        : root.quotaText(row) + " remaining";
-                                    const reset = row.resetsAt > 0
-                                        ? "Resets " + Qt.locale("en_GB").toString(new Date(row.resetsAt * 1000), "ddd, MMM d HH:mm")
-                                        : "Reset time unavailable";
-                                    return row.window + " · " + remaining + "\n" + reset + "\nReported "
-                                        + Qt.locale("en_GB").toString(new Date(row.observedAt), "ddd, MMM d HH:mm");
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            visible: root.provider.length > 0
+            provider: root.provider
+            windows: root.quotaWindows
+            tooltipsEnabled: root.tooltipsEnabled
         }
 
         Text {
@@ -582,54 +462,71 @@ Item {
                         required property bool failed
                         width: messages.width
                         spacing: Shared.Config.controlSpacing
+                        readonly property bool active: index === root.activeTurn
 
                         Rectangle {
+                            visible: userMessage.length > 0
                             x: parent.width - width
-                            width: Math.min(parent.width, userMessage.implicitWidth + 2 * Shared.Config.popupSpacing)
+                            width: Math.min(parent.width, userMetrics.implicitWidth + 2 * Shared.Config.popupSpacing)
                             height: userMessage.implicitHeight + 2 * Shared.Config.controlSpacing
-                            radius: Shared.Config.controlRadius
+                            radius: 8
                             color: Shared.Config.conversationUserSurface
 
-                            TextEdit {
+                            Text {
+                                id: userMetrics
+                                visible: false
+                                text: userMessage.text
+                                font: userMessage.font
+                                textFormat: Text.PlainText
+                            }
+
+                            ConversationText {
                                 id: userMessage
                                 x: Shared.Config.popupSpacing
                                 y: Shared.Config.controlSpacing
                                 width: parent.width - 2 * Shared.Config.popupSpacing
                                 text: [exchange.prompt, exchange.file].filter(Boolean).join("\n")
-                                readOnly: true
-                                selectByMouse: true
-                                selectionColor: Shared.Config.accentSurface
-                                selectedTextColor: Shared.Config.textPrimary
-                                textFormat: TextEdit.PlainText
-                                wrapMode: TextEdit.Wrap
-                                color: Shared.Config.text
-                                font.family: Shared.Config.fontFamily
-                                font.pixelSize: Shared.Config.popupFontBody
                             }
                         }
-                        Text {
+                        RowLayout {
                             width: parent.width
-                            text: exchange.provider
-                            color: Shared.Config.textMuted
-                            font.family: Shared.Config.fontFamily
-                            font.pixelSize: Shared.Config.popupFontCaption
+                            visible: exchange.provider.length > 0 || exchange.active
+                            spacing: Shared.Config.controlSpacing
+
+                            Text {
+                                visible: exchange.active
+                                text: "󰑓"
+                                color: Shared.Config.accent
+                                font.family: Shared.Config.iconFontFamily
+                                font.pixelSize: Shared.Config.iconSize
+                                RotationAnimator on rotation {
+                                    running: exchange.active && exchange.visible
+                                    from: 0
+                                    to: 360
+                                    duration: 1200
+                                    loops: Animation.Infinite
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: exchange.active
+                                    ? [exchange.provider, root.service.progress || "Working…"].filter(Boolean).join(" · ")
+                                    : exchange.provider
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: Shared.Config.textSecondary
+                                font.family: Shared.Config.fontFamily
+                                font.pixelSize: Shared.Config.popupFontCaption
+                            }
                         }
-                        TextEdit {
+
+                        ConversationText {
                             width: parent.width
-                            readonly property bool currentProposal: exchange.index === root.proposalTurn
-                            visible: text.length > 0
-                            text: exchange.index === root.activeTurn
-                                ? (root.service.preview || root.service.progress)
-                                : currentProposal ? "" : exchange.reply
-                            readOnly: true
-                            selectByMouse: true
-                            selectionColor: Shared.Config.accentSurface
-                            selectedTextColor: Shared.Config.textPrimary
-                            textFormat: TextEdit.PlainText
-                            wrapMode: TextEdit.Wrap
+                            visible: length > 0
+                            text: exchange.active ? root.service.preview || ""
+                                : exchange.index === root.proposalTurn ? "" : exchange.reply
                             color: exchange.failed ? Shared.Config.danger : Shared.Config.text
-                            font.family: Shared.Config.fontFamily
-                            font.pixelSize: Shared.Config.popupFontBody
                         }
                         AssistantSignIn {
                             width: parent.width
@@ -663,8 +560,7 @@ Item {
         Item {
             id: composer
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.max(Shared.Config.actionHeight + 2 * Shared.Config.compactSpacing,
-                Math.min(instruction.implicitHeight, Shared.Config.controlHeight * 3))
+            Layout.preferredHeight: controls.height + promptView.height + 2 * Shared.Config.compactSpacing
                 + (chips.visible ? chips.height + Shared.Config.compactSpacing : 0)
 
             Rectangle {
@@ -752,9 +648,15 @@ Item {
             }
 
             ScrollView {
-                anchors.fill: parent
-                anchors.topMargin: chips.visible ? chips.height + Shared.Config.compactSpacing : 0
-                anchors.rightMargin: sendButton.width + Shared.Config.compactSpacing
+                id: promptView
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.topMargin: Shared.Config.compactSpacing
+                    + (chips.visible ? chips.height + Shared.Config.compactSpacing : 0)
+                height: Math.max(48, Math.min(instruction.implicitHeight, Shared.Config.controlHeight * 3))
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 clip: true
 
                 TextArea {
@@ -767,7 +669,8 @@ Item {
                     font.pixelSize: Shared.Config.popupFontBody
                     wrapMode: Text.Wrap
                     textFormat: TextEdit.PlainText
-                    verticalAlignment: TextEdit.AlignVCenter
+                    verticalAlignment: TextEdit.AlignTop
+                    rightPadding: Shared.Config.controlSpacing
                     leftPadding: Shared.Config.controlSpacing
                     background: null
 
@@ -782,24 +685,59 @@ Item {
                 }
             }
 
-            Shared.PopupActionButton {
-                id: sendButton
+            RowLayout {
+                id: controls
+                anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.margins: Shared.Config.compactSpacing
-                glyph: root.waiting ? "󰓛" : "↑"
-                Accessible.name: root.waiting ? "Stop generation" : "Send message"
-                hoverColor: !enabled ? "transparent"
-                    : root.waiting ? Shared.Config.border : Shared.Config.accentHover
-                quiet: true
-                enabled: root.waiting || root.canSend
-                onClicked: {
-                    if (!root.waiting)
-                        root.send();
-                    else if (root.service.owner === root)
-                        root.service.cancel(root);
-                    else
-                        root.complete("Generation canceled.", true);
+                height: implicitHeight
+                spacing: Shared.Config.controlSpacing
+
+                Shared.PreferenceChoice {
+                    panelWidth: composer.width
+                    popupViewport: root
+                    Accessible.name: "Model"
+                    enabled: root.preferencesEnabled
+                    visible: !!root.service?.modelOptions
+                    model: root.service?.modelOptions ?? []
+                    selectedValue: root.service?.selectedModel || ""
+                    loadingText: root.service?.loadingModels ? "Loading…" : selectedValue ? "" : "Model"
+                    onActivated: root.service.selectModel(currentValue)
+                }
+
+                Shared.PreferenceChoice {
+                    panelWidth: composer.width
+                    popupViewport: root
+                    Accessible.name: "Reasoning"
+                    visible: !!root.service?.effortOptions
+                    model: root.service?.effortOptions ?? []
+                    selectedValue: root.service?.selectedEffort || ""
+                    loadingText: selectedValue ? "" : "Reasoning"
+                    enabled: root.preferencesEnabled
+                        && (model.length > 1 || selectedValue.length > 0) && !!root.service.selectedCatalogModel
+                    onActivated: root.service.selectEffort(currentValue)
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Shared.PopupActionButton {
+                    glyph: root.waiting ? "󰓛" : "󰁝"
+                    Accessible.name: root.waiting ? "Stop generation" : "Send message"
+                    primary: true
+                    compact: true
+                    tooltip: root.tooltipsEnabled
+                        ? root.waiting ? "Stop generation" : "Send (Enter) · New line (Shift+Enter)"
+                        : ""
+                    enabled: root.waiting || root.canSend
+                    onClicked: {
+                        if (!root.waiting)
+                            root.send();
+                        else if (root.service.owner === root)
+                            root.service.cancel(root);
+                        else
+                            root.complete("Generation canceled.", true);
+                    }
                 }
             }
         }
