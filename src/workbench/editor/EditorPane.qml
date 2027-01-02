@@ -719,19 +719,23 @@ Item {
         if (to > from && text[to - 1] === "\n")
             --to;
         const selected = textBetween(from, to, text);
-        structureMenu.entries = snippetSession.structures.map(snippet => ({text: snippet.label, run: () => {
-            whenSaved(() => {
-                if (field.readOnly || token !== viewToken || field.text !== text)
-                    return;
-                snippetSession.end();
-                field.forceActiveFocus();
-                const result = Snippets.structure(snippet, text, from, to, selected);
-                const before = text.slice(from, to).replace(/\n/g, "\u2029");
-                snippetSession.apply(result, from, to,
-                    (at, replacement) => highlight.item?.replace(at, before, replacement));
-                flush();
-            });
-        }}));
+        structureMenu.entries = snippetSession.structures.map(snippet => ({
+            text: snippet.label,
+            glyph: snippet.glyph,
+            run: () => {
+                whenSaved(() => {
+                    if (field.readOnly || token !== viewToken || field.text !== text)
+                        return;
+                    snippetSession.end();
+                    field.forceActiveFocus();
+                    const result = Snippets.structure(snippet, text, from, to, selected);
+                    const before = text.slice(from, to).replace(/\n/g, "\u2029");
+                    snippetSession.apply(result, from, to,
+                        (at, replacement) => highlight.item?.replace(at, before, replacement));
+                    flush();
+                });
+            }
+        }));
         structureMenu.openAt(field, x, y);
     }
 

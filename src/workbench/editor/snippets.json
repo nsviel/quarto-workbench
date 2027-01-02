@@ -2,6 +2,7 @@
   "Fragment": {
     "structure": 4,
     "label": "Fragment",
+    "glyph": "󰧾",
     "prefix": "frag",
     "body": [
       "::: {.fragment}",
@@ -31,6 +32,7 @@
   "Python Block": {
     "structure": 1,
     "label": "Code block",
+    "glyph": "󰅴",
     "prefix": "python",
     "body": [
       "```{python}",
@@ -152,6 +154,7 @@
   "Column": {
     "structure": 2,
     "label": "Columns 50/50",
+    "glyph": "󰯌",
     "prefix": "column",
     "body": [
       ":::: {.columns}",
@@ -168,6 +171,7 @@
   "Three equal columns": {
     "structure": 3,
     "label": "Three equal columns",
+    "glyph": "󰕭",
     "prefix": "columns3",
     "body": [
       ":::: {.columns}",
