@@ -99,7 +99,9 @@ FloatingWindow {
     // What could not be done, newest first, for the Errors tab.
     property var problems: []
     property var pendingSelect: null
-    property var pendingSource: null
+    property var pendingSources: ({})
+    property var assistantSaveWaiters: ({})
+    property int assistantSourceToken: 0
     property var closing: false
     onDisplayedChanged: if (overview) Qt.callLater(board.rebuild)
     onOverviewChanged: {
@@ -428,6 +430,10 @@ FloatingWindow {
         onCourseOpened: {
             const resume = window.saved.course === course.path
                 && presentations.some(item => item.path === window.saved.doc);
+            window.cancelAssistantSaves("The project changed before the assistant could read the source.");
+            for (const callback of Object.values(window.pendingSources))
+                callback(null);
+            window.pendingSources = ({});
             window.orphan = null;
             window.doc = "";
             window.selection = [];
@@ -1314,9 +1320,48 @@ FloatingWindow {
         editor.insertResource(path);
     }
 
-    function assistantContext(scope, reply) {
+    function cancelAssistantSaves(message) {
+        const callbacks = Object.values(assistantSaveWaiters);
+        assistantSaveWaiters = ({});
+        for (const callback of callbacks)
+            callback({error: message});
+    }
+
+    Connections {
+        target: editor
+        function onConflictChanged() {
+            if (editor.conflict)
+                window.cancelAssistantSaves("Resolve the editor conflict before asking the assistant.");
+        }
+        function onGoneChanged() {
+            if (editor.gone)
+                window.cancelAssistantSaves("The source document is no longer available.");
+        }
+        function onSaveFailedChanged() {
+            if (editor.saveFailed)
+                window.cancelAssistantSaves("The source could not be saved for the assistant.");
+        }
+    }
+
+    function assistantContext(scope, reply, identity) {
+        const path = doc;
+        const generation = backend.course?.generation;
+        if (editor.conflict || editor.gone) {
+            reply(null);
+            return;
+        }
+        const token = "assistant-source:" + (++assistantSourceToken);
+        assistantSaveWaiters[token] = reply;
         editor.whenSaved(() => {
-            const path = doc;
+            if (!assistantSaveWaiters[token])
+                return;
+            delete assistantSaveWaiters[token];
+            const context = backend.presentations.find(item => item.path === path)?.contexts?.project;
+            if (doc !== path || generation !== backend.course?.generation
+                    || (identity && context?.identity !== identity)) {
+                reply(null);
+                return;
+            }
             const folder = documentFolder();
             const data = backend.trees[path];
             if (!data) {
@@ -1360,10 +1405,10 @@ FloatingWindow {
             }
             const named = resources.selected.map(item => item.slice(folder.length + 1));
             const about = Logic.describedAround(data.tree, range.start, range.end);
-            pendingSource = {token: -2, done: event => reply({doc: path, start: event.start, text: event.text,
+            pendingSources[token] = event => reply(event ? {doc: path, start: event.start, text: event.text,
                 title, label: documentLabel(path), folder, resources: named, blocks: about,
-                editable: scope !== "selection" || contiguous})};
-            backend.send("source", {doc: path, start: range.start, end: range.end, token: -2});
+                editable: scope !== "selection" || contiguous} : null);
+            backend.send("source", {doc: path, start: range.start, end: range.end, token});
         });
     }
 
@@ -1397,10 +1442,12 @@ FloatingWindow {
         // The parts have moved with what was typed: the caret is located again.
         if (event.type === "saved" || event.type === "tree")
             Qt.callLater(editor.reportCaret);
-        if (event.type === "source" && pendingSource?.token === event.token) {
-            const request = pendingSource;
-            pendingSource = null;
-            request.done(event);
+        if (["source", "assistantSourceFailed"].includes(event.type) && pendingSources[event.token]) {
+            const done = pendingSources[event.token];
+            delete pendingSources[event.token];
+            done(event.type === "source" ? event : null);
+        } else if (event.type === "extensionApplied") {
+            notify(event.error || "Extension changes applied.", !!event.error);
         } else if (event.type === "saved" && event.token === -3) {
             notify(event.doc === doc ? "Changes applied."
                 : "Changes applied to " + documentLabel(event.doc) + ".");
@@ -2081,8 +2128,16 @@ FloatingWindow {
         ReviewDialog {
             id: reviewer
             anchors.fill: parent
-            onApplied: proposal => editor.whenSaved(() => backend.send("edit", {doc: proposal.doc,
-                start: proposal.start, base: proposal.base, text: proposal.text, token: -3, whole: true}))
+            onApplied: proposal => {
+                if (proposal.extension) {
+                    backend.send("extension_apply", {identity: proposal.identity, name: proposal.name,
+                        base: proposal.base, text: proposal.text, fileIdentity: proposal.fileIdentity,
+                        gitRoot: proposal.gitRoot});
+                } else {
+                    editor.whenSaved(() => backend.send("edit", {doc: proposal.doc,
+                        start: proposal.start, base: proposal.base, text: proposal.text, token: -3, whole: true}));
+                }
+            }
         }
 
         // A new browser at each opening, over a window that takes no input meanwhile.

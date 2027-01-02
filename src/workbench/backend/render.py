@@ -14,10 +14,12 @@ import select
 import shutil
 import signal
 import subprocess
+import stat
 import time
 import unicodedata
 
-from project import RENDER_EXCLUDED, output_folder, project_root, read
+from project import RENDER_EXCLUDED, output_folder, project_root, read, recovery_directory
+import contexts
 import qmd
 import resources
 
@@ -38,15 +40,20 @@ def image_format():
 
 # --- Mirror and q2 -------------------------------------------------------------------------------
 
-def inventory(source, skipped="", scope=None, refused=None, limit=100_000):
+def inventory(source, skipped="", scope=None, refused=None, limit=100_000, extension=False):
     """(folders, {relative path: file}) of what a render may read below `source`.
 
     A symbolic link is followed only to what lies inside `scope`, `source` by default, and never back
     into a folder on the way to it; the others are added to `refused`.
     """
+    skipped = (skipped,) if isinstance(skipped, str) else skipped
     scope = Path(os.path.realpath(scope or source))
     refused = [] if refused is None else refused
-    inside = lambda path: Path(os.path.realpath(path)).is_relative_to(scope)
+    def inside(path):
+        resolved = Path(os.path.realpath(path))
+        return resolved.is_relative_to(scope) and (
+            not extension or not any(contexts.ignored(part) for part in resolved.relative_to(scope).parts))
+
     folders, files = set(), {}
     if Path(source).is_symlink() and not inside(source):
         refused.append(Path(source))
@@ -59,7 +66,8 @@ def inventory(source, skipped="", scope=None, refused=None, limit=100_000):
         descend = []
         for name in names:
             path = os.path.join(directory, name)
-            if name in RENDER_EXCLUDED or (relative / name).as_posix() == skipped:
+            if (name in RENDER_EXCLUDED or (extension and contexts.ignored(name))
+                    or (relative / name).as_posix() in skipped):
                 continue
             real = os.path.realpath(path)
             if os.path.islink(path) and (real in chain or not inside(real)):
@@ -70,10 +78,12 @@ def inventory(source, skipped="", scope=None, refused=None, limit=100_000):
         names[:] = descend
         folders.add(relative)
         for name in found:
+            if extension and contexts.ignored(name):
+                continue
             path = Path(directory) / name
             if path.is_symlink() and not inside(path):
                 refused.append(path)
-            else:
+            elif path.is_file():
                 files[relative / name] = path
         # Links between sibling folders multiply the ways through them without making a loop.
         if len(folders) + len(files) > limit:
@@ -96,7 +106,7 @@ def lone_inventory(document, refused=None):
         refused.append(path)
         return False
 
-    for name in ("content", "image", "images", "_extensions", "style"):
+    for name in ("content", "image", "images", "style"):
         if (root / name).is_dir():
             below, found = inventory(root / name, scope=scope, refused=refused)
             folders.update(name / folder for folder in below)
@@ -113,9 +123,11 @@ def lone_inventory(document, refused=None):
             continue
         for reference in named:
             path = Path(os.path.normpath(source.parent / reference))
-            if not path.is_relative_to(root) or not path.is_file() or not allowed(path):
+            if not path.is_relative_to(root) or path == root or not path.is_file():
                 continue
             relative = path.relative_to(root)
+            if relative.parts[0] == "_extensions" or not allowed(path):
+                continue
             if relative not in files:
                 files[relative] = path
                 folders.update(relative.parents)
@@ -124,7 +136,44 @@ def lone_inventory(document, refused=None):
     return folders, files
 
 
-def sync(folders, files, target, outputs=(), limit=3 << 30):
+def extension_inventory(physical, refused=None):
+    if physical is not None:
+        return inventory(physical, refused=refused, extension=True)
+    return set(), {}
+
+
+def with_extensions(folders, files, extension):
+    below, found = extension
+    folders.update("_extensions" / folder for folder in below)
+    files.update({"_extensions" / relative: origin for relative, origin in found.items()})
+    if len(folders) + len(files) > 100_000:
+        raise RenderError("This project has too many files to be mirrored for rendering.")
+    return folders, files
+
+
+def copy_extension(origin, target, physical, expected):
+    """Keep the original inventory boundary even if an extension link is replaced during sync."""
+    resolved = origin.resolve(strict=True)
+    if (not resolved.is_relative_to(physical)
+            or any(contexts.ignored(part) for part in resolved.relative_to(physical).parts)):
+        raise RenderError("An extension file left its allowed directory during rendering.")
+    directory = recovery_directory(resolved.parent)
+    try:
+        descriptor = os.open(resolved.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            status = os.fstat(descriptor)
+            expected_revision = (expected.st_dev, expected.st_ino, expected.st_size, expected.st_ctime_ns)
+            revision = (status.st_dev, status.st_ino, status.st_size, status.st_ctime_ns)
+            if not stat.S_ISREG(status.st_mode) or revision != expected_revision:
+                raise RenderError("An extension file changed during rendering.")
+            shutil.copy2(f"/proc/self/fd/{descriptor}", target)
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(directory)
+
+
+def sync(folders, files, target, outputs=(), limit=3 << 30, refresh_extensions=False, extension_root=None):
     """Make `target` mirror these folders and files, copying only what changed.
 
     Whatever else it holds is removed, except generated folders and the `outputs` of the render.
@@ -159,18 +208,24 @@ def sync(folders, files, target, outputs=(), limit=3 << 30):
         (target / folder).mkdir(parents=True, exist_ok=True)
     for relative, status in statuses.items():
         copy = target / relative
+        if copy.is_symlink():
+            copy.unlink()
         try:
             current = copy.stat()
             # A source changed after it was copied has a later change time, whatever its size and
             # modification time say.
-            if current.st_size == status.st_size and current.st_mtime_ns == status.st_mtime_ns \
-                    and status.st_ctime_ns <= current.st_ctime_ns:
+            if (not (refresh_extensions and relative.parts[0] == "_extensions")
+                    and current.st_size == status.st_size and current.st_mtime_ns == status.st_mtime_ns
+                    and status.st_ctime_ns <= current.st_ctime_ns):
                 continue
             copy.unlink()           # it may be read-only, as its source was
         except FileNotFoundError:
             pass
         try:
-            shutil.copy2(files[relative], copy)
+            if extension_root and relative.parts[0] == "_extensions":
+                copy_extension(files[relative], copy, extension_root, status)
+            else:
+                shutil.copy2(files[relative], copy)
         except FileNotFoundError:
             continue                # removed meanwhile, such as the temporary file of a save
 
@@ -206,7 +261,7 @@ def watched(arguments, cwd, timeout):
     return subprocess.CompletedProcess(arguments, process.returncode, output, errors)
 
 
-def q2_render(document, mirrors, source=None, on_start=lambda: None):
+def q2_render(document, mirrors, source=None, on_start=lambda: None, on_extensions=lambda digest: None):
     """Return (html path, log, executed, mirrored source). Raise RenderError with the log on failure.
 
     Code cells run only when `source` is given and is what the copy to be rendered holds.
@@ -222,17 +277,40 @@ def q2_render(document, mirrors, source=None, on_start=lambda: None):
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     relative = document.relative_to(root)
     refused = []
+    physical = contexts.extensions(root)
+    if physical is None and (root / "_extensions").is_symlink():
+        refused.append(root / "_extensions")
+    extension = extension_inventory(physical, refused)
+    extension_before = (physical, contexts.fingerprint(extension[1]))
+    extension_stamp = target.with_suffix(".extensions")
+    try:
+        previous_extension = extension_stamp.read_text()
+    except OSError:
+        previous_extension = ""
+    extension_version = repr(extension_before)
+    refresh_extensions = previous_extension != extension_version
+    extension_stamp.unlink(missing_ok=True)
     if configured:
         skipped = output_folder(root)
         if relative.is_relative_to(skipped or "_qwb"):
             skipped = ""
-        folders, files = inventory(root, skipped, refused=refused)
+        folders, files = inventory(root, (skipped, "_extensions"), refused=refused)
+        with_extensions(folders, files, extension)
         files[relative] = document      # the one asked for, wherever it really is
-        sync(folders, files, target)
+        sync(folders, files, target, refresh_extensions=refresh_extensions, extension_root=physical)
         page = target / "_qwb" / relative.with_suffix(".html")
     else:
         page = target / relative.with_suffix(".html")
-        sync(*lone_inventory(document, refused), target, outputs={page.name, f"{document.stem}_files"})
+        sync(*with_extensions(*lone_inventory(document, refused), extension), target,
+             outputs={page.name, f"{document.stem}_files"}, refresh_extensions=refresh_extensions,
+             extension_root=physical)
+    current_extension = contexts.extensions(root)
+    extension_after = (current_extension, contexts.fingerprint(extension_inventory(current_extension)[1]))
+    if extension_before != extension_after:
+        extension_stamp.unlink(missing_ok=True)
+        raise RenderError("Extensions changed while preparing the render. The next render will use the new revision.")
+    extension_stamp.write_text(extension_version)
+    on_extensions(extension_before[1])
     previous = page.stat().st_mtime_ns if page.is_file() else 0
     mirrored_source = read(target / relative)
     execute = source is not None and mirrored_source == source
@@ -441,10 +519,10 @@ class Deck:
         temporary.write_bytes(base64.b64decode(data))
         temporary.replace(path)
 
-    def keys(self):
+    def keys(self, extension_revision=""):
         """Cache key of each slide: what the page declares plus the files the slide shows."""
         head = self.page.read_text(errors="replace").split("</head>")[0]
-        shared = hashlib.sha256(f"{CAPTURE_VERSION}{self.size}{head}".encode()).digest()
+        shared = hashlib.sha256(f"{CAPTURE_VERSION}{extension_revision}{self.size}{head}".encode()).digest()
         result = []
         for slide in self.slides:
             digest = hashlib.sha256(shared + slide["html"].encode() + slide["legend"].encode())

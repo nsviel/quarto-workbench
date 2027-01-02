@@ -10,6 +10,7 @@ Item {
 
     property var course: null
     property string courseTitle: ""       // as _quarto.yml gives it, "" when it gives none
+    property var courseContexts: null
     property var presentations: []        // {path, label, relative}
     property var trees: ({})
     property var before: ({})             // each tree as it was before the last one
@@ -23,6 +24,7 @@ Item {
     property bool canRedo: false
     property string crash: ""
     property int restarts: 0
+    property bool assistantStorageReady: false
 
     signal ready()
     signal courseOpened()
@@ -78,6 +80,11 @@ Item {
                 && event.generation !== course?.generation)
             return;
         switch (event.type) {
+        case "assistantStorage":
+            assistantStorageReady = event.available;
+            if (!event.available)
+                message({type: "notice", message: "Assistant conversations could not be stored privately."});
+            break;
         case "course":
             course = {path: event.path, name: event.name, generation: event.generation};
             canUndo = canRedo = false;
@@ -87,8 +94,12 @@ Item {
             thumbs = {};
             renders = {};
             resources = {root: "", items: []};
+            courseContexts = event.contexts;
             presentations = event.documents;
             courseOpened();
+            break;
+        case "courseContexts":
+            courseContexts = event.contexts;
             break;
         case "presentations": {
             const previous = presentations;
@@ -107,6 +118,11 @@ Item {
             break;
         case "thumbTrace":
             console.info("qwb-thumb", event.phase, event.at, event.ms ?? event.slides, event.files ?? "");
+            break;
+        case "extensionInvalidated":
+            patch("thumbs", event.doc, {});
+            patch("renders", event.doc, {state: "stale", log: ""});
+            message(event);
             break;
         case "thumbs":
             patch("thumbs", event.doc, Object.assign({}, thumbs[event.doc], event.thumbs));

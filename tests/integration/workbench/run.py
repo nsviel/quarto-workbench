@@ -5747,13 +5747,257 @@ def scale_scenario(session):
     print(f"scale: closed during capture in {(time.monotonic() - start) * 1000:.0f} ms", flush=True)
 
 
+def assistant_contexts_scenario(session):
+    """Physical extension identity, scoped requests, guarded review and selective invalidation."""
+    course = session.directory / "contexts"
+    shared = session.directory / "shared-extensions"
+    shared.mkdir()
+    subprocess.run(["git", "init", "-q", str(shared)], check=True, env=session.env)
+    git_head = (shared / ".git/HEAD").read_bytes()
+    extension = shared / "proof"
+    extension.mkdir()
+    (extension / "_extension.yml").write_text(
+        "title: Proof\nversion: 1.0.0\ncontributes:\n  shortcodes:\n    - proof.lua\n"
+    )
+    lua = extension / "proof.lua"
+
+    def shortcode(word):
+        return f'return {{ proof = function() return pandoc.Str("{word}") end }}\n'
+
+    lua.write_text(shortcode("SharedOne"))
+    outside = session.directory / "outside.txt"
+    outside.write_text("external file")
+    (extension / "outside.txt").symlink_to(outside)
+    (extension / "cycle").symlink_to(shared, target_is_directory=True)
+    (shared / "second").mkdir()
+    (shared / "second/style.css").write_text("/* second extension */\n")
+    documents = {}
+    for name in ("alpha", "beta", "ordinary", "missing"):
+        project = course / name
+        project.mkdir(parents=True)
+        (project / "_quarto.yml").write_text("project:\n  type: default\n")
+        doc = project / f"{name}.qmd"
+        doc.write_text(f"---\nformat: revealjs\n---\n\n## {name}\n\n"
+                       + ("{{< proof >}}\n" if name in {"alpha", "beta"} else "Local text\n"))
+        documents[name] = doc
+        if name in {"alpha", "beta"}:
+            (project / "_extensions").symlink_to(shared, target_is_directory=True)
+        elif name == "ordinary":
+            (project / "_extensions").mkdir()
+            (project / "_extensions/notes.md").write_text("Ordinary extension notes\n")
+    originals = {path: path.read_bytes() for path in documents.values()}
+    (course / "alpha/unsafe.txt").symlink_to(outside)
+
+    # Stand in at the existing request boundary. A release file controls when
+    # a request completes, so a project change happens with the request active.
+    tools = session.directory / "bin"
+    tools.mkdir()
+    request_file = session.directory / "request.json"
+    release = session.directory / "release.json"
+    mock = tools / "assistant.py"
+    mock.write_text(f"""import json
+from pathlib import Path
+import sys
+import time
+
+request = json.loads(sys.stdin.readline())
+for kind in ("models", "quota"):
+    if request.get(kind):
+        print(json.dumps({{kind: []}}), flush=True)
+        sys.exit()
+target = Path({str(request_file)!r})
+target.with_suffix(".tmp").write_text(json.dumps(request))
+target.with_suffix(".tmp").replace(target)
+answer = Path({str(release)!r})
+print(json.dumps({{"progress": "Synthetic provider working"}}), flush=True)
+while not answer.is_file():
+    time.sleep(0.03)
+result = json.loads(answer.read_text())
+answer.unlink()
+print(json.dumps({{"result": result}}), flush=True)
+""")
+    wrapper = tools / "python3"
+    wrapper.write_text(f"""#!/bin/sh
+case "$2" in
+    */src/assistant/assistant_request.py) exec "{sys.executable}" "{mock}" ;;
+    *) exec "{sys.executable}" "$@" ;;
+esac
+""")
+    wrapper.chmod(0o755)
+    session.env["PATH"] = f"{tools}{os.pathsep}{session.env['PATH']}"
+    session.restart()
+
+    def state():
+        return json.loads(session.call("assistantContextState"))
+
+    def wait_state(test, what):
+        return session.until(lambda: (current if test(current := state()) else None), what, 15, state)
+
+    def mode(name):
+        session.accepted("click", "Assistant context")
+        session.accepted("pick", name)
+        return wait_state(lambda s: s["mode"] == name.lower(), name)
+
+    def show(name):
+        choose(session, f"{name}/{name}.qmd")
+        session.wait(lambda s: s["doc"] == str(documents[name]) and s["render"] == "ok", name, 45)
+
+    def page(name, word, after=0):
+        def rendered():
+            for path in (session.directory / "xdg/cache").rglob(f"{name}.html"):
+                if "_qwb" in path.parts and path.stat().st_mtime_ns > after and word in path.read_text():
+                    return path
+            return None
+        return session.until(rendered, f"{name} renders {word}", 30)
+
+    def ask(text):
+        request_file.unlink(missing_ok=True)
+        session.call("ask", text)
+        session.until(request_file.is_file, "mock provider receives request")
+        return json.loads(request_file.read_text())
+
+    def reply(answer, replacement=""):
+        release.write_text(json.dumps({"answer": answer, "replacement": replacement}))
+
+    session.wait(lambda s: True, "empty window")
+    session.call("openFolder", course)
+    session.wait(lambda s: s["doc"] == str(documents["alpha"]) and s["render"] == "ok", "first context", 60)
+    alpha = page("alpha", "SharedOne")
+    mirror = alpha.parents[1]
+    assert (mirror / "_extensions/proof/proof.lua").is_file()
+    assert not any((mirror / path).exists() for path in
+                   ("unsafe.txt", "_extensions/.git", "_extensions/proof/outside.txt", "_extensions/proof/cycle"))
+    session.call("showAssistant", 1)
+    first = state()
+    assert first["execution"]["directory"] == str(course / "alpha") and first["scope"] == "slide", first
+    if session.call("controlGeometry", "Lecture").strip():
+        session.accepted("click", "Lecture")
+    else:
+        session.accepted("click", "Scope of the question")
+        session.accepted("pick", "Lecture")
+    session.call("compose", "Alpha draft")
+    ext = mode("Extensions")
+    assert ext["execution"]["directory"] == str(shared)
+    assert ext["execution"]["logical"] == str(course / "alpha/_extensions")
+    assert ext["execution"]["gitRoot"] == str(shared)
+    assert not session.call("controlGeometry", "Scope of the question").strip()
+    wait_state(lambda s: s["files"] == ["proof/_extension.yml", "proof/proof.lua", "second/style.css"],
+               "approved extension sources")
+    session.accepted("click", "Extension source")
+    session.accepted("pick", "proof/proof.lua")
+    request = ask("Explain this shortcode.")
+    assert request["executionContext"]["directory"] == str(shared)
+    assert request["context"]["source"] == shortcode("SharedOne") and "document" not in request["context"]
+
+    show("beta")
+    assert state()["waiting"] and state()["execution"]["identity"] == ext["execution"]["identity"]
+    beta = page("beta", "SharedOne")
+    mode("Project")
+    assert state()["draft"] == "" and state()["history"] == []
+    show("ordinary")
+    ordinary = mode("Extensions")
+    assert ordinary["execution"]["gitRoot"] == "" and ordinary["execution"]["directory"].endswith("/ordinary/_extensions")
+    assert not ordinary["waiting"]
+    show("missing")
+    assert not state()["extensions"] and state()["mode"] == "project"
+    reply("The shared shortcode returns text.")
+    show("beta")
+    wait_state(lambda s: s["mode"] == "extensions" and any(
+        turn["reply"] == "The shared shortcode returns text." for turn in s["history"]), "response in shared session")
+    mode("Project")
+    show("alpha")
+    wait_state(lambda s: s["draft"] == "Alpha draft" and s["scope"] == "document", "original project session")
+
+    project_request = ask("Explain this lecture.")
+    assert project_request["executionContext"]["directory"] == str(course / "alpha")
+    assert project_request["context"]["scope"] == "Whole lecture"
+    show("beta")
+    assert not state()["waiting"] and state()["history"] == []
+    reply("Answer for Alpha only.")
+    show("alpha")
+    wait_state(lambda s: any(turn["reply"] == "Answer for Alpha only." for turn in s["history"]),
+               "project response stayed in Alpha")
+
+    def shared_invalidations():
+        def events():
+            return json.loads(session.call("extensionInvalidations"))
+        actual = session.until(lambda: (rows if len(rows := events()) >= 2 else None),
+                               "invalidation in both projects", detail=events)
+        assert sorted(actual) == sorted(str(documents[name]) for name in ("alpha", "beta")), actual
+
+    # A checkout-style replacement invalidates only the presentations using this folder.
+    before_alpha, before_beta = alpha.stat().st_mtime_ns, beta.stat().st_mtime_ns
+    local_page = page("ordinary", "Local text")
+    local_stamp = local_page.stat().st_mtime_ns
+    session.call("watchExtensionInvalidations")
+    updated = lua.with_suffix(".tmp")
+    updated.write_text(shortcode("SharedTwo"))
+    updated.replace(lua)
+    page("alpha", "SharedTwo", before_alpha)
+    shared_invalidations()
+    show("beta")
+    page("beta", "SharedTwo", before_beta)
+    assert local_page.stat().st_mtime_ns == local_stamp
+
+    mode("Extensions")
+    session.call("watchExtensionInvalidations")
+    new_source = shared / "second/new.css"
+    new_source.write_text("/* new extension source */")
+    shared_invalidations()
+    wait_state(lambda s: "second/new.css" in s["files"], "new extension source listed")
+    session.call("watchExtensionInvalidations")
+    new_source.rename(new_source.with_name("renamed.css"))
+    new_source.with_name("renamed.css").unlink()
+    shared_invalidations()
+    wait_state(lambda s: "second/new.css" not in s["files"], "removed extension source unlisted")
+
+    ask("Edit the shortcode.")
+    reply("Draft ready.", shortcode("Reviewed"))
+    wait_state(lambda s: s["proposal"], "extension proposal")
+    assert lua.read_text() == shortcode("SharedTwo")
+    lua.write_text(shortcode("ExternalEdit"))
+    session.accepted("click", "Review changes")
+    session.accepted("click", "Apply")
+    session.wait(lambda s: any("Git boundary changed" in problem[1] for problem in s["problems"]),
+                 "stale extension review rejected")
+    assert lua.read_text() == shortcode("ExternalEdit")
+    ask("Edit the current shortcode.")
+    reply("Replacement ready. Bearer test_token_should_not_persist", shortcode("Reviewed"))
+    wait_state(lambda s: s["proposal"], "fresh extension proposal")
+    session.accepted("click", "Review changes")
+    session.accepted("click", "Apply")
+    session.until(lambda: lua.read_text() == shortcode("Reviewed"), "reviewed edit applied",
+                  detail=lambda: session.state()["problems"])
+    page("beta", "Reviewed")
+
+    session.call("compose", "Persisted extension draft")
+    session.call("close")
+    session.process.wait(10)
+    stored = session.directory / "xdg/state/quarto-workbench/quickshell/workbench/assistant-sessions.json"
+    assert stored.stat().st_mode & 0o777 == 0o600
+    assert "test_token_should_not_persist" not in stored.read_text()
+    session.start()
+    session.wait(lambda s: s["doc"] == str(documents["beta"]) and s["render"] == "ok", "workspace restored", 45)
+    restored = wait_state(lambda s: s["mode"] == "extensions" and s["draft"] == "Persisted extension draft",
+                          "shared session restored")
+    assert restored["file"] == "proof/proof.lua"
+    assert restored["history"][-1]["reply"] == "Replacement ready. Bearer [redacted]"
+    session.call("closeAssistant", 1)
+    session.accepted("click", "New session")
+    session.accepted("pick", "Reopen last assistant")
+    wait_state(lambda s: s["draft"] == "Persisted extension draft", "closed conversation reopened")
+    assert all(path.read_bytes() == text for path, text in originals.items())
+    assert (shared / ".git/HEAD").read_bytes() == git_head and outside.read_text() == "external file"
+
+
 SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function in (
     smoke_scenario, main_scenario, diagnostics_scenario, interruptions_scenario, resources_scenario,
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, sheet_scenario, numbering_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
     interrupted_presentations_scenario, execution_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
+    assistant_contexts_scenario,
     structure_scenario, timeline_wheel_scenario, wheel_navigation_scenario, modes_scenario, indicators_scenario, time_scenario, scale_scenario)}
-NEED_PLUGINS = ("syntax", "colors", "folding", "signin", "timeline_wheel", "wheel_navigation")
+NEED_PLUGINS = ("syntax", "colors", "folding", "signin", "timeline_wheel", "wheel_navigation", "assistant_contexts")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.
 PROFILES = {"smoke": ["smoke"], "full": [name for name in SCENARIOS if name != "smoke"]}
 # Started first when several run at once: the slowest, so that none is left running alone at the end.

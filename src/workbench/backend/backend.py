@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import select
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -21,6 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.append(str(Path(__file__).resolve().parents[2] / "platform"))
 
 import app_paths  # noqa: E402
+import contexts
 import project
 import qmd
 import render
@@ -39,6 +41,7 @@ output_lock = threading.Lock()
 
 # A wider folder, such as the home directory, is a mistake rather than a course.
 DOCUMENT_LIMIT = 200
+EMPTY_EXTENSION = contexts.fingerprint({})
 
 
 def emit(kind, **values):
@@ -95,6 +98,7 @@ class Renderer(threading.Thread):
         self.project_generation = 0
         self.active_generation = 0
         self.generation = 0         # raised to have the decks in view rendered again
+        self.extension_revisions = {}  # document -> observed extension generation
         self.failed = {}            # document -> source that did not render
         self.broken = set()         # thumbnails that could not be captured
         self.captured = 0           # since the cache was last pruned
@@ -142,10 +146,22 @@ class Renderer(threading.Thread):
             self.wanted, self.work = wanted, True
             self.wake.notify()
 
+    def invalidate_extensions(self, documents):
+        with self.wake:
+            with self.lock:
+                for doc in documents:
+                    self.extension_revisions[doc] = self.extension_revisions.get(doc, 0) + 1
+                    self.failed.pop(doc, None)
+                    index_path(doc).unlink(missing_ok=True)
+                    emit("extensionInvalidated", doc=doc)
+            self.work = True
+            self.wake.notify()
+
     def reset(self):
         with self.wake:
             self.wanted, self.current = [], None
             self.project_generation += 1
+            self.extension_revisions = {}
             self.next_render = self.next_execution = self.next_preview = None
             self.work = False
             with self.lock:
@@ -179,7 +195,7 @@ class Renderer(threading.Thread):
             entry = self.decks.get(name)
             asked = self.next_execution is not None and str(self.next_execution[0]) == name
             latest = self.latest.get(name) == source
-            if entry and entry["key"] == source and self.rendering != name and latest and not asked:
+            if entry and entry.get("extension", 0) == self.extension_revisions.get(name, 0) and entry["key"] == source and self.rendering != name and latest and not asked:
                 return self.open_presentation(name, entry["page"])
             self.presenting = name
             waiting = latest and (self.rendering == name or self.next_render is not None or asked)
@@ -257,6 +273,7 @@ class Renderer(threading.Thread):
             # The document shown is rendered when the window asks: here only to refresh it. Another
             # one is rendered when its slides come into view. Never with execution.
             stale = entry is None or entry["generation"] != self.generation \
+                or entry.get("extension", 0) != self.extension_revisions.get(path, 0) \
                 or not current and entry["key"] != source
             if stale and not (current and entry is None) and self.failed.get(path) != source:
                 if not self.attempt(self.render, Path(path)):
@@ -273,7 +290,9 @@ class Renderer(threading.Thread):
                     continue
                 self.work = True
                 if self.attempt(self.capture, Path(path), entry, missing):
-                    self.publish("thumbs", doc=path, thumbs={name: entry["planned"][name]})
+                    with self.lock:
+                        if entry.get("extension", 0) == self.extension_revisions.get(path, 0):
+                            self.publish("thumbs", doc=path, thumbs={name: entry["planned"][name]})
                 else:
                     self.broken.update(target for _, target in missing)
                 return
@@ -308,8 +327,15 @@ class Renderer(threading.Thread):
         """Render `path`, executing its code only when given the `source` it was asked for."""
         with self.lock:
             self.rendering = str(path)
+        revision = self.extension_revisions.get(str(path), 0)
+        extension_digest = EMPTY_EXTENSION
+
+        def mirrored(digest):
+            nonlocal extension_digest
+            extension_digest = digest
+
         self.publish("render", doc=str(path), state="running")
-        page, log, executed, text = render.q2_render(path, CACHE / "render", source)
+        page, log, executed, text = render.q2_render(path, CACHE / "render", source, on_extensions=mirrored)
         document = parse(path, text)
         executable = render.executable_cells(text)
         if source is not None and not executed:
@@ -319,7 +345,7 @@ class Renderer(threading.Thread):
         mapping, exact = render.align(document, deck.slides)
         hashes = source_hashes(document)
         hashes["title"] = "title"
-        keys = deck.keys()
+        keys = deck.keys("" if extension_digest == EMPTY_EXTENSION else extension_digest)
         thumbs = CACHE / "thumbs"
         thumbs.mkdir(parents=True, exist_ok=True, mode=0o700)
         suffix = render.image_format()[1]
@@ -328,26 +354,30 @@ class Renderer(threading.Thread):
         entry = {"page": str(page), "indexes": {hashes[node]: indexes for node, indexes in mapping.items()},
                  "positions": [(slide["h"], slide["v"], slide["fragments"]) for slide in deck.slides]}
         entry.update(key=text, generation=self.generation, planned=planned)
-        self.decks[str(path)] = entry
-        self.failed.pop(str(path), None)
-        self.publish("render", doc=str(path), state="ok", log=log, warnings=len(warnings), exact=exact,
-             slides=len(deck.slides), rev=document.revision,
-             fragmentCounts=[slide["fragments"] for slide in deck.slides],
-             numbers={node: [index + 1 for index in indexes] for node, indexes in mapping.items()},
-             skippedCode=executable and not executed)
+        entry["extension"] = revision
+        available = {name: files for name, files in planned.items() if all(map(os.path.isfile, files))}
         with self.lock:
+            if (revision != self.extension_revisions.get(str(path), 0)
+                    or self.active_generation != self.project_generation):
+                return
+            self.decks[str(path)] = entry
+            self.failed.pop(str(path), None)
+            self.publish("render", doc=str(path), state="ok", log=log, warnings=len(warnings), exact=exact,
+                slides=len(deck.slides), rev=document.revision,
+                fragmentCounts=[slide["fragments"] for slide in deck.slides],
+                numbers={node: [index + 1 for index in indexes] for node, indexes in mapping.items()},
+                skippedCode=executable and not executed)
             self.rendering = None
-            # A newer request is already queued: the presentation waits for that one.
-            if (self.active_generation == self.project_generation and self.presenting == str(path)
+            if (self.presenting == str(path)
                     and self.latest.get(str(path), entry["key"]) == entry["key"]):
                 self.open_presentation(str(path), entry["page"])
-        available = {name: files for name, files in planned.items() if all(map(os.path.isfile, files))}
-        save_index(path, planned)
-        self.publish("thumbs", doc=str(path), thumbs=available)
+            save_index(path, planned, extension_digest)
+            self.publish("thumbs", doc=str(path), thumbs=available)
 
     def preview(self, path, name, step, fragment):
         entry = self.decks.get(str(path))
-        if not entry or name not in entry["indexes"]:
+        if (not entry or entry.get("extension", 0) != self.extension_revisions.get(str(path), 0)
+                or name not in entry["indexes"]):
             return
         if self.deck is None or str(self.deck.page) != entry["page"]:
             self.load(Path(entry["page"]))
@@ -373,17 +403,20 @@ def index_path(path):
     return CACHE / "index" / (hashlib.sha256(str(path).encode()).hexdigest()[:20] + ".json")
 
 
-def save_index(path, planned):
+def save_index(path, planned, extension):
     target = index_path(path)
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    target.write_text(json.dumps(planned))
+    target.write_text(json.dumps({"extension": extension, "thumbs": planned}))
 
 
-def load_index(path):
+def load_index(path, extension=EMPTY_EXTENSION):
     try:
-        planned = json.loads(index_path(path).read_text())
+        cached = json.loads(index_path(path).read_text())
+        if cached.get("extension", EMPTY_EXTENSION) != extension:
+            return {}
+        planned = cached.get("thumbs", cached)
         return {name: files for name, files in planned.items() if all(map(os.path.isfile, files))}
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
         return {}
 
 
@@ -411,6 +444,13 @@ class Workbench:
         self.seen = {}              # path -> revision the editor's lines were last taken from
         self.current = None
         self.watcher = watch.Watcher(project.EXCLUDED)
+        self.extension_watcher = watch.Watcher(project.RENDER_EXCLUDED, all_files=True,
+                                               relevant=self.extension_event)
+        self.extension_parents = {}
+        self.extension_folders = set()
+        self.extension_states = {}
+        self.default_contexts = None
+        self.extension_contexts = {}
         self.resource_watcher = watch.Watcher(project.EXCLUDED, all_files=True)
         self.listed = []            # what the window was told the presentations are
         self.detached = None        # the open document, listed though no longer a presentation
@@ -454,14 +494,90 @@ class Workbench:
     def listing(self, documents):
         labels = [project.label(self.course, path) for path in documents]
         relative = [path.relative_to(self.course).as_posix() for path in documents]
-        # Two layouts may read alike: the path then tells them apart.
-        return [{"path": str(path), "relative": name, "label": label if labels.count(label) == 1 else name}
-                for path, label, name in zip(documents, labels, relative)]
+        resolved = {}
+        listing = []
+        for path, label, name in zip(documents, labels, relative):
+            root = project.project_root(path)
+            if root not in resolved:
+                resolved[root] = contexts.describe(root)
+            listing.append({"path": str(path), "relative": name,
+                            "label": label if labels.count(label) == 1 else name,
+                            "contexts": resolved[root]})
+        return listing
+
+    def course_contexts(self):
+        if self.course:
+            root = project.project_root(self.course / "index.qmd")
+            if (root / "_quarto.yml").is_file():
+                return contexts.describe(root)
+        return None
+
+    def extension_event(self, folder, name):
+        return ((folder in self.extension_folders and not contexts.ignored(name))
+                or name in self.extension_parents.get(folder, ()))
+
+    def observe_extensions(self, *, initial=False):
+        roots = {project.project_root(Path(item["path"])) for item in self.listed}
+        default = self.course_contexts()
+        if default:
+            roots.add(Path(default["project"]["logical"]))
+        if initial or default != self.default_contexts:
+            self.default_contexts = default
+            if not initial:
+                emit("courseContexts", contexts=default)
+        parents = {str(root): {"_extensions"} for root in roots}
+        directories = set()
+        physical_states, current = {}, {}
+        for root in sorted(roots):
+            try:
+                target = (root / "_extensions").resolve()
+                # A broken link can become usable when its target appears.
+                if target.parent.is_dir():
+                    parents.setdefault(str(target.parent), set()).add(target.name)
+            except (OSError, RuntimeError):
+                pass
+            physical = contexts.extensions(root)
+            if physical is None:
+                current[root] = None
+                continue
+            identity = f"extensions:{physical}"
+            self.extension_contexts[identity] = physical
+            if physical not in physical_states:
+                try:
+                    folders, files = render.extension_inventory(physical)
+                except render.RenderError as error:
+                    emit("notice", message=str(error))
+                    folders, files = {Path(".")}, {}
+                for folder in folders:
+                    try:
+                        resolved = (physical / folder).resolve(strict=True)
+                        if resolved.is_relative_to(physical):
+                            directories.add(str(resolved))
+                    except (OSError, RuntimeError):
+                        pass
+                physical_states[physical] = contexts.fingerprint(files)
+            current[root] = (physical, physical_states[physical])
+        self.extension_parents, self.extension_folders = parents, directories
+        if not self.extension_watcher.watch(sorted(parents.keys() | directories)):
+            emit("notice", message="Some extension folders cannot be watched.")
+        previous, self.extension_states = self.extension_states, current
+        if initial:
+            return
+        changed = {root for root, state in current.items() if root in previous and previous[root] != state}
+        affected = {state[0] for root in changed for state in (previous[root], current[root]) if state}
+        for physical in sorted(affected):
+            emit("extensionSourcesChanged", identity=f"extensions:{physical}")
+        documents = [item["path"] for item in self.listed if project.project_root(Path(item["path"])) in changed]
+        if documents:
+            self.renderer.invalidate_extensions(documents)
+            if self.current in documents:
+                self.request_render(self.current)
 
     def load(self, path):
         try:
             self.refresh(path)
-            cached = load_index(path)
+            extension = self.extension_states.get(project.project_root(Path(path)))
+            cached = load_index(path, extension[1] if extension else EMPTY_EXTENSION)
             if cached:
                 emit("thumbs", doc=str(path), thumbs=cached)
         except (OSError, UnicodeError) as error:
@@ -518,6 +634,8 @@ class Workbench:
         self.detached = detached
         title = project.course_title(self.course, [Path(item["path"]) for item in listing])
         if listing == self.listed and not renamed and title == self.title:
+            if self.course_contexts() != self.default_contexts:
+                self.observe_extensions()
             return
         self.title = title
         self.listed = listing
@@ -538,6 +656,7 @@ class Workbench:
             if path != self.current:
                 self.files.pop(path, None)
         emit("presentations", documents=listing, title=title, renamed=renamed, removed=removed)
+        self.observe_extensions()
         for path in shown:
             if path not in previous:
                 self.load(path)
@@ -590,8 +709,10 @@ class Workbench:
         self.observe()
         documents = project.presentations(project.documents(directory, DOCUMENT_LIMIT))
         self.listed = self.listing(documents)
+        self.observe_extensions(initial=True)
         self.title = project.course_title(directory, documents)
-        emit("course", generation=self.course_generation, path=str(directory), name=directory.name, title=self.title, documents=self.listed)
+        emit("course", generation=self.course_generation, path=str(directory), name=directory.name,
+             title=self.title, documents=self.listed, contexts=self.default_contexts)
         for path in documents:
             self.load(path)
         # Transactions leave before images or a staged/displaced revision on disk.
@@ -659,8 +780,45 @@ class Workbench:
     def command_preview(self, doc, hash, step=0, fragment=-1):
         self.renderer.submit("preview", Path(doc), hash, int(step), int(fragment))
 
+    def command_extension_source(self, identity, token, name=""):
+        """Read only the file chosen by the user, from a context already discovered by Workbench."""
+        try:
+            directory = self.extension_contexts[identity]
+            if name:
+                result = contexts.source_snapshot(directory, name)
+            else:
+                _, files = render.inventory(directory, extension=True)
+                names = []
+                for relative, path in sorted(files.items()):
+                    try:
+                        candidate = contexts.source_path(directory, str(relative))
+                        if candidate.resolve() == candidate and path.stat().st_size <= contexts.SOURCE_LIMIT:
+                            names.append(str(relative))
+                    except (OSError, ValueError):
+                        pass
+                result = {"files": names[:500], "truncated": len(names) > 500}
+            emit("extensionSource", token=token, identity=identity, **result)
+        except (KeyError, OSError, UnicodeError, ValueError, render.RenderError) as error:
+            emit("extensionSource", token=token, identity=identity, error=str(error))
+
+    def command_extension_apply(self, identity, name, base, text, fileIdentity, gitRoot):
+        try:
+            directory = self.extension_contexts[identity]
+            recovery = STATE / "extension-recovery" / hashlib.sha256(os.fsencode(directory)).hexdigest()
+            contexts.source_snapshot(directory, name, (base, text, fileIdentity, gitRoot), recovery=recovery)
+        except (KeyError, OSError, UnicodeError, ValueError, qmd.EditError) as error:
+            emit("extensionApplied", error=str(error))
+        else:
+            emit("extensionApplied", name=name)
+
     def command_source(self, doc, start, end, token=0):
-        document = self.document(doc)
+        try:
+            document = self.document(doc)
+        except qmd.EditError:
+            if isinstance(token, str) and token.startswith("assistant-source:"):
+                emit("assistantSourceFailed", token=token)
+                return
+            raise
         start = max(0, min(int(start), len(document.lines)))
         end = max(start, min(int(end), len(document.lines)))
         text = document.source(start, end).replace("\r\n", "\n")
@@ -1096,15 +1254,38 @@ class Workbench:
             emit("error", message=f"The request failed: {type(error).__name__}: {error}")
 
 
+def prepare_assistant_store():
+    """Give the atomic FileView a private file to replace, including on first launch."""
+    folder = project.recovery_directory(STATE, create=True)
+    try:
+        descriptor = os.open("assistant-sessions.json", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW
+                             | os.O_NONBLOCK, 0o600, dir_fd=folder)
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise OSError("Assistant state is not a regular file.")
+            os.fchmod(descriptor, 0o600)
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(folder)
+
+
 def main():
     CACHE.mkdir(parents=True, exist_ok=True, mode=0o700)
     workbench = Workbench()
+    try:
+        prepare_assistant_store()
+    except OSError:
+        emit("assistantStorage", available=False)
+    else:
+        emit("assistantStorage", available=True)
     workbench.renderer.start()
     workbench.highlighter.start()
     buffer = b""
     try:
         while True:
-            watchers = (workbench.watcher, workbench.resource_watcher)
+            watchers = (workbench.watcher, workbench.resource_watcher, workbench.extension_watcher)
             watched = [sys.stdin.fileno()] + [watcher.fileno() for watcher in watchers if watcher.fileno() >= 0]
             ready = select.select(watched, [], [], min(watcher.timeout(1.0) for watcher in watchers))[0]
             for watcher in watchers:
@@ -1125,6 +1306,9 @@ def main():
                     workbench.rescan(moves)
                 if workbench.resource_watcher.take() is not None:
                     workbench.relist_resources()
+                if workbench.extension_watcher.take() is not None and workbench.course:
+                    workbench.observe_extensions()
+                    workbench.rescan([])
             except Exception:
                 traceback.print_exc()
     finally:

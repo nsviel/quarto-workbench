@@ -21,6 +21,15 @@ ShellRoot {
     }
     property var wheelInput: null
     property string reply: ""
+    property var extensionInvalidations: []
+    Connections {
+        id: extensionEvents
+        target: null
+        function onMessage(event: var) {
+            if (event.type === "extensionInvalidated")
+                shell.extensionInvalidations = shell.extensionInvalidations.concat([event.doc]);
+        }
+    }
     property point held: Qt.point(0, 0)
     property int textReports: 0
     Connections {
@@ -1573,6 +1582,22 @@ ShellRoot {
                 editorAt: [top(editor).x, top(editor).y], previewAt: [top(frame).x, top(frame).y],
                 resourcesAt: [top(resources).x, top(resources).y],
                 dockAt: [top(pane("Dock")).x, top(pane("Dock")).y]};
+        }
+
+        function watchExtensionInvalidations(): void {
+            shell.extensionInvalidations = [];
+            extensionEvents.target = pane("Dock").backend;
+        }
+
+        function extensionInvalidations(): var { return shell.extensionInvalidations; }
+
+        function assistantContextState(): var {
+            const dock = pane("Dock");
+            const panel = dock.panel(dock.assistant);
+            return {mode: dock.mode, extensions: dock.extensionsAvailable, execution: dock.execution,
+                scope: panel?.scope, history: panel?.snapshotTurns(), waiting: panel?.waiting,
+                draft: panel?.draft, files: panel?.extensionFiles, file: panel?.extensionFile,
+                proposal: !!panel?.proposal};
         }
 
         function compose(text: string): void {

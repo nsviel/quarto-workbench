@@ -45,6 +45,7 @@ ComboBox {
         required property var modelData
         width: choice.popup.availableWidth
         height: Shared.Config.controlHeight
+        enabled: modelData.enabled !== false
         highlighted: choice.highlightedIndex === index
         contentItem: Shared.PreferenceChoiceLabel {
             font: choice.font

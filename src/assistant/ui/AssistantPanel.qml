@@ -18,6 +18,7 @@ Item {
     // For hosts that keep several conversations: their own choice beside the provider, no rule
     // on the side, and no "new conversation" button since each session has its tab.
     property Component headerContent
+    property Component contextContent
     property bool newConversationVisible: true
     property bool framed: true
     // Typed and not sent yet.
@@ -58,6 +59,29 @@ Item {
         documentReview.clear();
     }
     property bool focusPending: false
+    property var turnSettings: null
+    signal conversationChanged()
+
+    function snapshotTurns() {
+        const history = [];
+        for (let i = 0; i < turns.count; ++i) {
+            const row = turns.get(i);
+            const interrupted = i === activeTurn;
+            history.push({prompt: row.prompt, file: row.file, provider: row.provider,
+                reply: interrupted ? "Request interrupted." : row.reply,
+                failed: interrupted || row.failed, usedContext: row.usedContext});
+        }
+        return history;
+    }
+
+    function restoreDraft(text) { instruction.text = text; }
+
+    function restoreTurns(history) {
+        for (const row of history.slice(-40))
+            turns.append(row);
+        viewport.followTail = true;
+        Qt.callLater(scrollToEnd);
+    }
     property string composerNotice: ""
     readonly property var attachments: String(attachment)
         ? [{ title: filename(attachment), details: documentSelection.pages ? filename(attachment) + " · Pages " + documentSelection.pages : documentSelection.ranges || filename(attachment), glyph: "󰈙" }].concat(references)
@@ -68,11 +92,13 @@ Item {
     readonly property bool preferencesEnabled: !!service && !service.busy && !waiting && !locked
     readonly property bool canAttach: !waiting && !locked
     readonly property bool canSend: service && !service.busy && !waiting && !locked
-        && !service.selectionError && instruction.length <= 6000
+        && service.provider === provider && !service.selectionError && instruction.length <= 6000
         && (instruction.text.trim().length > 0 || references.length > 0
             || (!!String(attachment) && (!retainDocument || !cachedAttachment(String(attachment), documentSelection))))
     property double quotaTime: Date.now()
-    readonly property string provider: service?.provider ?? ""
+    property string assignedProvider: ""
+    readonly property string provider: assignedProvider || service?.provider || ""
+    readonly property bool ownsProvider: service?.owner === root
     readonly property var quotaWindows: (service?.quotaByProvider?.[provider] ?? [])
         .filter(row => !(row.resetsAt > 0) || row.resetsAt * 1000 > quotaTime)
 
@@ -154,7 +180,7 @@ Item {
         });
         if (pendingDocument && String(request.file) === pendingDocument.file)
             prepared.document = pendingDocument.selection;
-        const settings = exchangeRequest?.settings || service.requestSettings;
+        const settings = exchangeRequest?.settings || turnSettings || service.requestSettings;
         if (!service.submit(root, prepared, cached?.payload || "", settings)) {
             complete("Another assistant request is in progress.", true);
             return;
@@ -175,6 +201,7 @@ Item {
         turns.setProperty(activeTurn, "reply", error);
         turns.setProperty(activeTurn, "failed", true);
         activeTurn = -1;
+        conversationChanged();
         turnCompleted(error, true);
     }
 
@@ -232,6 +259,7 @@ Item {
                 instruction.text = pendingDocument.instruction;
         }
         pendingDocument = null;
+        conversationChanged();
         turnCompleted(reply, Boolean(failed));
         if (visible)
             quotaAfterExchange.restart();
@@ -261,6 +289,7 @@ Item {
         attachment = "";
         references = [];
         conversationReset();
+        conversationChanged();
         instruction.forceActiveFocus();
     }
 
@@ -279,6 +308,7 @@ Item {
         if (!canSend)
             return;
         discardAuthRetry();
+        turnSettings = service.requestSettings;
         const prompt = instruction.text.trim();
         if (turns.count >= 40) {
             turns.remove(0);
@@ -298,6 +328,7 @@ Item {
         if (!retained)
             attachment = "";
         references = [];
+        conversationChanged();
         if (contextual) {
             requested(prompt, file, refs, cached?.file || "");
         } else {
@@ -370,6 +401,12 @@ Item {
             Layout.fillWidth: true
             spacing: Shared.Config.compactSpacing
 
+            Loader {
+                active: root.contextContent !== null
+                visible: active
+                sourceComponent: root.contextContent
+            }
+
             ProviderChoice {
                 panelWidth: root.width
                 selectedValue: root.provider
@@ -377,18 +414,7 @@ Item {
                 onActivated: root.service.selectProvider(currentValue)
             }
 
-            Loader {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                active: root.headerContent !== null
-                visible: active
-                sourceComponent: root.headerContent
-            }
-
-            Item {
-                Layout.fillWidth: true
-                visible: root.headerContent === null
-            }
+            Item { Layout.fillWidth: true }
 
             Shared.PopupActionButton {
                 visible: root.newConversationVisible
@@ -403,12 +429,26 @@ Item {
             }
         }
 
-        ProviderUsage {
+        RowLayout {
             Layout.fillWidth: true
-            visible: root.provider.length > 0
-            provider: root.provider
-            windows: root.quotaWindows
-            tooltipsEnabled: root.tooltipsEnabled
+            spacing: Shared.Config.controlSpacing
+
+            Loader {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                active: root.headerContent !== null
+                visible: active
+                sourceComponent: root.headerContent
+            }
+
+            ProviderUsage {
+                Layout.fillWidth: root.headerContent === null
+                Layout.preferredWidth: Math.min(root.width * 0.42, implicitWidth)
+                visible: root.provider.length > 0
+                provider: root.provider
+                windows: root.quotaWindows
+                tooltipsEnabled: root.tooltipsEnabled
+            }
         }
 
         Text {
@@ -511,7 +551,7 @@ Item {
                             Text {
                                 Layout.fillWidth: true
                                 text: exchange.active
-                                    ? [exchange.provider, root.service.progress || "Working…"].filter(Boolean).join(" · ")
+                                    ? [exchange.provider, (root.ownsProvider ? root.service.progress || "Working…" : "Preparing context…")].filter(Boolean).join(" · ")
                                     : exchange.provider
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
@@ -524,7 +564,7 @@ Item {
                         ConversationText {
                             width: parent.width
                             visible: length > 0
-                            text: exchange.active ? root.service.preview || ""
+                            text: exchange.active ? (root.ownsProvider ? root.service.preview || "" : "")
                                 : exchange.index === root.proposalTurn ? "" : exchange.reply
                             color: exchange.failed ? Shared.Config.danger : Shared.Config.text
                         }

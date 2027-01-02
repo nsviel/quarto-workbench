@@ -12,6 +12,7 @@ Flickable {
     property bool tooltipsEnabled: true
 
     implicitHeight: Shared.Config.controlHeight
+    implicitWidth: details.implicitWidth
     contentWidth: Math.max(width, details.implicitWidth)
     contentHeight: height
     clip: true

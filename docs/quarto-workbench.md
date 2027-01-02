@@ -876,15 +876,20 @@ each has its own page and `_files` folder.
   loose styles, scripts and images beside it, `content/`, `image/`, `images/`,
   `_extensions/`, `style/`, and the files it references at or below its folder
   (through included `.qmd` files too).
-- A symbolic link is followed, and what it names copied, only when that lies
-  inside the context (without `_quarto.yml`, the folder of the document) and is
-  not a folder on the way to the link. The other links are left out, and the
-  render log names them first. A copy of more than 100,000 files and folders is
-  refused: links between sibling folders can multiply the ways through them.
+- A symbolic link is followed when it stays inside the context and does not
+  point to a folder on the way to the link. The root `_extensions/` is the
+  explicit exception. Workbench resolves it to its physical directory, keeps
+  `_extensions/` in the copy, and confines links inside it to that directory.
+  The render log lists refused links. The 100,000-entry and 3 GiB limits include
+  extensions. An extension revision that changes during preparation is refused
+  and can be rendered again from the new revision.
 - The sources are only read. Code run by a render works in the copy, but what it
   writes by an absolute path is not contained.
-- A change elsewhere than in the presentation shown (configuration, image,
-  extension) is taken up by the next render: `F5`.
+- Extension saves, additions, removals and renames invalidate the renders and
+  thumbnail indexes of the presentations using that directory. Workbench
+  batches nearby events, watches a shared physical directory once, and refreshes
+  the current deck and visible thumbnails without executing cells. Other
+  resource changes are taken up on the next render (`F5`).
 
 Measured on 25 December 2026 (ext4, no reflinks): on the Big Data lectures
 (about 125 MB), a render takes 0.12 s at most with an empty copy and 50 to 80 ms
@@ -953,13 +958,41 @@ image or a style modified alone does not make the render stale: recompile with
 
 ## Assistant
 
-It reuses the Claude and Codex logins of the account. Tabs share the chosen
-provider and model, and handle a single request at a time. The chosen scope
-(**Slide**, **Selection**, **Block** or **Lecture**, the whole document) goes with
-the request, along with the names of the selected resources (a single image is
-attached). A proposal is applied after review (**Review changes**), through the
-same guarded write as typing. A non-contiguous selection, or a source of more
-than about 15 KB, gives an answer without a proposal.
+**Project** uses the current Quarto compilation root. **Slide**, **Selection**,
+**Block** and **Lecture** choose the QMD sent with the request, together with the
+names of the selected resources (a single image is attached). **Review changes**
+uses the same guarded write as typing. Non-contiguous selections and excerpts
+over approximately 15 KB can be discussed without offering a replacement.
+
+**Extensions** uses the `_extensions/` directory of that compilation context and
+is disabled if the directory is absent or inaccessible. Hover over the context
+selector to see the logical path, the physical directory if different, and any
+Git worktree boundary. **Extension source** selects a single file to share with
+the assistant. It lists up to 500 supported UTF-8 source files (40 KB each),
+including shortcodes, filters, styles, scripts, templates and documentation.
+Choose the file before requesting a reviewable edit. This workflow replaces an
+existing file after review, checks its bytes and identity and the Git boundary,
+and saves a before image under the Workbench XDG state directory. Use the usual
+editor and Git workflow for creating or deleting files, repository operations,
+and work that spans several source files.
+
+Each conversation stays with the physical project or extensions directory where
+it started. Projects using the same physical extensions directory see the same
+Extensions conversations. Switching mode, tab or project leaves the current
+request attached to its original conversation. Closing an assistant tab keeps
+it available through **Reopen last assistant** in the **+** menu. Workbench saves
+drafts, history, the provider choice and the last open conversation per context
+in a private XDG state file outside the sources. Attachments, credential files,
+temporary document analysis and pending write proposals are excluded from that
+file. Workbench retains up to 40 exchanges per conversation.
+
+Workbench reuses the local Claude and Codex logins and runs one provider request
+at a time. The local worker starts in the conversation's directory. The provider
+itself runs in the existing tool-free sandbox and receives only the explicitly
+prepared input and bounded conversation history. The adapters use ephemeral
+provider turns, so restoration uses Workbench history. Extension review does
+not run repository commands or propagate changes. A shared physical directory
+naturally makes an approved edit visible to each project that references it.
 
 Without a login, the assistant offers to sign in: in the browser, or in a
 terminal tab of the dock (**Continue in Terminal**, a device code for Codex) that
@@ -1203,13 +1236,13 @@ Synthetic slides are a few lines of text; real ones weigh about 25 KB each.
   stay in `$XDG_CACHE_HOME/quarto-workbench/render` until it is emptied.
 - Presentations are not searched in folders named `archive`, `dist`, `_output`,
   `_site`, `venv` or `node_modules`, nor through symbolic links to folders.
-- Changes are not observed inside `_extensions/`, in a file included from outside
-  the searched folders, or behind a symbolic link; nor beyond 4,096 folders, or
-  when the system has no inotify watch left (a message says so). Open the folder
-  again.
-- A shared folder linked from outside the context (a theme, `_extensions/`,
-  images) is not copied for rendering: move it inside, or put the `_quarto.yml`
-  above both.
+- Changes in files outside the searched folders or behind symbolic links are
+  generally observed on the next explicit render. The compilation context's
+  `_extensions/` directory is watched even when it is a link. Watch coverage is
+  bounded to 4,096 directories and the available inotify watches.
+- Shared themes, images and other resources linked from outside the compilation
+  context remain outside the render copy. The external-directory exception
+  applies to the project's `_extensions/` root.
 - Only `_quarto.yml` marks a context, not `_quarto.yaml`.
 - Under a project whose format is `revealjs`, a `.qmd` that is neither included
   nor recognised as documentation, and declares no format, is listed: declare its
@@ -1277,6 +1310,12 @@ once what it changed is laid out, so the next one may click on it.
 | Targeted | `--only columns,quiz` (names: `--list`) | The scenarios named; each is self-contained |
 | Full | nothing | Every scenario but `smoke`, whose assertions `main` opens with |
 | Real project | `--project <folder>` | A copy without render caches: every presentation renders, both modes, narrow window, restart, files unchanged |
+
+`assistant_contexts` uses temporary projects and a simulated provider. It
+asserts isolation by context, late replies, reopening, restart, the review
+guard, extension aliases and Git boundaries, scoped invalidation, and a real
+Quarto render through a shared shortcode. No credentials or screenshots are
+needed.
 
 `central` covers a centralized project: detection, shared context, resources,
 renders and failures per presentation, transfers and restoration. `discovery`

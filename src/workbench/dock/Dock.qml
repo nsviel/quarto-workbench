@@ -24,13 +24,120 @@ Item {
     readonly property var terminals: terminalLoader.item?.service ?? null
     readonly property var terminalSessions: terminals?.sessions ?? []
     property int assistant: 1
-    property int created: 1
+    property var lastKeys: ({"": 1})
+    readonly property var contexts: (backend.presentations.find(item => item.path === app.doc)
+        ?? backend.presentations[0])?.contexts ?? backend.courseContexts
+    readonly property bool extensionsAvailable: !!contexts?.extensions
+    readonly property string mode: sessions.mode === "extensions" && extensionsAvailable ? "extensions" : "project"
+    readonly property var execution: contexts?.[mode] ?? null
+    property string activeIdentity: ""
+    property var activeKeys: ({})
+    readonly property var closedSessions: sessions.groups[activeIdentity]?.closed ?? []
+    property bool switching: false
+    property int token: 0
+
+    function nextToken() { return "assistant:" + (++token); }
+    readonly property int visibleSessions: {
+        let count = 0;
+        for (let i = 0; i < assistants.count; ++i)
+            if (assistants.get(i).identity === activeIdentity)
+                ++count;
+        return count;
+    }
+
+    function selectMode(next) {
+        if (next === "extensions" && !extensionsAvailable)
+            return;
+        sessions.mode = next;
+    }
+
+    function synchronize() {
+        sessions.load();
+        const identity = execution?.identity ?? "";
+        if (identity === activeIdentity)
+            return;
+        switching = true;
+        saveGroup(activeIdentity);
+        activeIdentity = identity;
+        let keys = [];
+        for (let i = 0; i < assistants.count; ++i)
+            if (assistants.get(i).identity === identity)
+                keys.push(assistants.get(i).key);
+
+        if (!keys.length && !(identity in activeKeys)) {
+            const saved = sessions.groups[identity];
+            const records = saved?.rows?.length ? saved.rows : [{}];
+            let last = Number.isInteger(saved?.lastKey) ? saved.lastKey : 0;
+            for (const record of records) {
+                const key = Number.isInteger(record.key) ? record.key : last + 1;
+                last = Math.max(last, key);
+                assistants.append({key, identity, contextJson: JSON.stringify(execution),
+                    initialJson: JSON.stringify(record)});
+                keys.push(key);
+            }
+            lastKeys = Object.assign({}, lastKeys, {[identity]: last});
+            const selected = Math.max(0, Math.min(saved?.selected ?? 0, keys.length - 1));
+            activeKeys = Object.assign({}, activeKeys, {[identity]: keys[selected]});
+        }
+        assistant = keys.includes(activeKeys[identity]) ? activeKeys[identity] : keys[0] ?? 0;
+        switching = false;
+        restoreProvider();
+    }
+
+    function saveGroup(identity, closed = sessions.groups[identity]?.closed ?? []) {
+        if (!identity)
+            return;
+        const rows = [];
+        for (let i = 0; i < panels.count; ++i) {
+            const item = panels.itemAt(i);
+            if (item?.identity === identity)
+                rows.push(item.snapshot());
+        }
+        sessions.update(identity, {rows, closed, lastKey: lastKeys[identity],
+            selected: rows.findIndex(row => row.key === activeKeys[identity])});
+    }
+
+    function restoreProvider() {
+        const item = panel(assistant);
+        if (!service.busy && item?.sessionProvider)
+            service.selectProvider(item.sessionProvider);
+    }
+
+    onExecutionChanged: Qt.callLater(synchronize)
+    Component.onCompleted: Qt.callLater(synchronize)
+
+    AssistantSessions {
+        id: sessions
+        available: root.backend.assistantStorageReady
+    }
+    Connections {
+        target: root.backend
+        function onAssistantStorageReadyChanged() { root.synchronize(); }
+    }
+    Connections {
+        target: root.service
+        function onBusyChanged() {
+            if (!root.service.busy)
+                Qt.callLater(root.restoreProvider);
+        }
+    }
+    Connections {
+        target: root.app
+        function onClosingChanged() {
+            if (root.app.closing) {
+                root.saveGroup(root.activeIdentity);
+                sessions.flush();
+            }
+        }
+    }
     property var renaming: null
 
-    function panel(key) {
-        for (let i = 0; i < panels.count; ++i)
-            if (panels.itemAt(i)?.key === key)
-                return panels.itemAt(i);
+    function panel(key, identity = activeIdentity) {
+        for (let i = 0; i < panels.count; ++i) {
+            const item = panels.itemAt(i);
+            if (item?.key === key && item.identity === identity)
+                return item;
+        }
         return null;
     }
 
@@ -54,8 +161,12 @@ Item {
             app.overview = false;
         if (!assistantOnly)
             app.dockKind = kind;
-        if (kind === "assistant" && key !== undefined)
+        if (kind === "assistant" && key !== undefined) {
             assistant = key;
+            activeKeys = Object.assign({}, activeKeys, {[activeIdentity]: key});
+            restoreProvider();
+            saveGroup(activeIdentity);
+        }
         else if (kind === "terminal" && key)
             terminals.select(key);
         app.showDock();
@@ -64,24 +175,44 @@ Item {
     }
 
     function newAssistant() {
-        created += 1;
-        assistants.append({key: created});
-        show("assistant", created);
+        const key = (lastKeys[activeIdentity] ?? 0) + 1;
+        lastKeys = Object.assign({}, lastKeys, {[activeIdentity]: key});
+        assistants.append({key, identity: activeIdentity,
+            contextJson: JSON.stringify(execution), initialJson: "{}"});
+        show("assistant", key);
+    }
+
+    function reopenAssistant() {
+        const record = closedSessions[0];
+        if (!record)
+            return;
+        assistants.append({key: record.key, identity: activeIdentity,
+            contextJson: JSON.stringify(execution), initialJson: JSON.stringify(record)});
+        show("assistant", record.key);
+        saveGroup(activeIdentity, closedSessions.slice(1));
     }
 
     function closeAssistant(key) {
         const item = panel(key);
+        const snapshot = item?.snapshot();
         if (item)
             service.cancel(item);
         for (let i = 0; i < assistants.count; ++i) {
-            if (assistants.get(i).key !== key)
+            if (assistants.get(i).key !== key || assistants.get(i).identity !== activeIdentity)
                 continue;
             assistants.remove(i);
-            if (assistant === key && assistants.count)
-                assistant = assistants.get(Math.min(i, assistants.count - 1)).key;
+            if (assistant === key) {
+                assistant = 0;
+                for (let j = 0; j < assistants.count; ++j)
+                    if (assistants.get(j).identity === activeIdentity)
+                        assistant = assistants.get(j).key;
+                activeKeys = Object.assign({}, activeKeys, {[activeIdentity]: assistant});
+                restoreProvider();
+            }
+            saveGroup(activeIdentity, snapshot ? [snapshot, ...closedSessions] : closedSessions);
             break;
         }
-        if (!assistants.count && app.dockKind === "assistant" && terminalSessions.length)
+        if (!visibleSessions && app.dockKind === "assistant" && terminalSessions.length)
             app.dockKind = "terminal";
     }
 
@@ -122,7 +253,7 @@ Item {
 
     ListModel {
         id: assistants
-        ListElement { key: 1 }
+        ListElement { key: 1; identity: ""; contextJson: "null"; initialJson: "{}" }
     }
 
     Item {
@@ -152,11 +283,13 @@ Item {
                     delegate: Shared.ClosableTab {
                         id: assistantTab
                         required property int key
-                        readonly property var session: root.panel(key)
+                        required property string identity
+                        visible: identity === root.activeIdentity
+                        readonly property var session: root.panel(key, identity)
                         glyph: "󰚩"
                         text: "Assistant " + key
                         height: strip.height
-                        selected: root.kind === "assistant" && root.assistant === key
+                        selected: root.kind === "assistant" && identity === root.activeIdentity && root.assistant === key
                         statusText: session?.waiting ? "Waiting for an answer" : ""
                         statusColor: Shared.Config.stateWarning
                         onClicked: root.show("assistant", key)
@@ -211,7 +344,12 @@ Item {
                 glyph: "+"
                 Accessible.name: "New session"
                 tooltip: root.assistantOnly ? "New assistant" : "New assistant or terminal"
-                onClicked: root.assistantOnly ? root.newAssistant() : menu.openAt(addButton, 0, addButton.height)
+                onClicked: {
+                    if (root.assistantOnly && !root.closedSessions.length)
+                        root.newAssistant();
+                    else
+                        menu.openAt(addButton, 0, addButton.height);
+                }
             }
 
             Shared.ExpandButton {
@@ -237,10 +375,10 @@ Item {
     Shared.ActionMenu {
         id: menu
         parent: root.overlay
-        entries: [
-            {text: "New assistant", glyph: "󰚩", run: () => root.newAssistant()},
-            {text: "New terminal", glyph: "󰆍", run: () => root.newTerminal()}
-        ]
+        entries: [{text: "New assistant", glyph: "󰚩", run: () => root.newAssistant()}]
+            .concat(root.closedSessions.length
+                ? [{text: "Reopen last assistant", glyph: "󰑓", run: () => root.reopenAssistant()}] : [])
+            .concat(root.assistantOnly ? [] : [{text: "New terminal", glyph: "󰆍", run: () => root.newTerminal()}])
     }
 
     Item {
@@ -255,11 +393,24 @@ Item {
             id: panels
             model: assistants
             delegate: WorkbenchAssistant {
+                id: assistantPanel
                 required property int key
+                required property string identity
+                required property string contextJson
+                required property string initialJson
+                execution: JSON.parse(contextJson)
                 anchors.fill: parent
-                visible: root.kind === "assistant" && root.assistant === key
+                visible: root.kind === "assistant" && root.assistant === key && identity === root.activeIdentity
                 service: root.service
                 app: root.app
+                backend: root.backend
+                modeHost: root
+                Component.onCompleted: restore(JSON.parse(initialJson))
+                onConversationChanged: root.saveGroup(identity)
+                onScopeChanged: if (!root.switching && started) root.saveGroup(identity)
+                onDraftChanged: if (!root.switching && started) root.saveGroup(identity)
+                onExtensionFileChanged: if (!root.switching && started) root.saveGroup(identity)
+                onSessionProviderChanged: if (!root.switching && started) root.saveGroup(identity)
             }
         }
 
@@ -289,7 +440,7 @@ Item {
 
         Shared.Caption {
             anchors.centerIn: parent
-            visible: root.kind === "assistant" && !assistants.count
+            visible: root.kind === "assistant" && !root.visibleSessions
             text: "No session: + opens one."
             color: Shared.Config.textSecondary
         }

@@ -31,6 +31,7 @@ import codex_adapter
 
 MAX_TEXT = 6000
 MAX_REQUEST = 24 * 1024
+MAX_EXTENSION_REQUEST = 128 * 1024
 MAX_RESPONSE = 1024 * 1024
 MAX_EVENT = 8 * MAX_RESPONSE
 MAX_CACHE = 128 * MAX_RESPONSE
@@ -462,12 +463,40 @@ def terminate(_signum, _frame):
     raise SystemExit(0)
 
 
+def enter_context(context):
+    """Set the local worker's cwd. The provider still sees only its private /work sandbox."""
+    if context is None:
+        return
+    if not isinstance(context, dict) or context.get("mode") not in {"project", "extensions"}:
+        raise RequestError("Invalid assistant work context.")
+    directory = Path(context.get("directory", ""))
+    if (not directory.is_absolute() or ".." in directory.parts
+            or context.get("identity") != f"{context['mode']}:{directory}"
+            or context.get("permission") != "review"):
+        raise RequestError("Invalid assistant work context.")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open("/", flags)
+    try:
+        for name in directory.parts[1:]:
+            child = os.open(name, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        os.fchdir(descriptor)
+    except OSError as error:
+        raise RequestError("The assistant work directory is no longer accessible.") from error
+    finally:
+        os.close(descriptor)
+
+
 def main():
     try:
-        raw = sys.stdin.buffer.readline(MAX_REQUEST + 1)
-        if len(raw) > MAX_REQUEST:
+        raw = sys.stdin.buffer.readline(MAX_EXTENSION_REQUEST + 1)
+        if len(raw) > MAX_EXTENSION_REQUEST:
             raise RequestError("Shorten the request before sending.")
         request = json.loads(raw)
+        context = request.get("executionContext")
+        if len(raw) > MAX_REQUEST and (not isinstance(context, dict) or context.get("mode") != "extensions"):
+            raise RequestError("Shorten the request before sending.")
         if request["version"] != 1:
             raise RequestError("Unsupported assistant request.")
         if request.get("previewDocument") is True or request.get("previewPdf") is True:
@@ -493,6 +522,7 @@ def main():
         if effort is not None and (model is None or not isinstance(effort, str)
                 or not re.fullmatch(r"[a-z]{1,16}", effort)):
             raise RequestError(f"Invalid {provider.LABEL} reasoning selection.")
+        enter_context(context)
         auth = provider.credential()
         emit(progress=f"Preparing isolated {provider.LABEL} request…")
         with tempfile.TemporaryDirectory(prefix="quickshell-ai-", dir="/tmp") as directory:

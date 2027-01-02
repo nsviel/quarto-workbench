@@ -8,7 +8,7 @@ import os
 import struct
 import time
 
-CLOSE_WRITE, MOVED_FROM, MOVED_TO, CREATE, DELETE = 0x8, 0x40, 0x80, 0x100, 0x200
+ATTRIB, CLOSE_WRITE, MOVED_FROM, MOVED_TO, CREATE, DELETE = 0x4, 0x8, 0x40, 0x80, 0x100, 0x200
 DELETE_SELF, MOVE_SELF, OVERFLOW, ISDIR, ONLYDIR = 0x400, 0x800, 0x4000, 0x40000000, 0x01000000
 MASK = CLOSE_WRITE | MOVED_FROM | MOVED_TO | CREATE | DELETE | DELETE_SELF | MOVE_SELF | ONLYDIR
 CONFIGURATION = ("_quarto.yml", "_metadata.yml")
@@ -19,10 +19,11 @@ LIMIT = 4096
 
 
 class Watcher:
-    def __init__(self, ignored, all_files=False):
+    def __init__(self, ignored, all_files=False, relevant=None):
         """`ignored` are the names of the folders that hold nothing listed."""
         self.ignored = ignored
         self.all_files = all_files
+        self.relevant = relevant
         self.library = ctypes.CDLL(None, use_errno=True)
         self.descriptor = self.library.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
         self.folders = {}           # watch -> (folder, whether it belongs to the project)
@@ -41,7 +42,8 @@ class Watcher:
         wanted = [(str(folder), True) for folder in inside] + [(str(folder), False) for folder in above]
         folders, complete = {}, self.descriptor >= 0 and len(wanted) <= LIMIT
         for folder, belongs in wanted[:LIMIT]:
-            watch = self.library.inotify_add_watch(self.descriptor, os.fsencode(folder), MASK)
+            watch = self.library.inotify_add_watch(self.descriptor, os.fsencode(folder),
+                                                   MASK | (ATTRIB if self.relevant else 0))
             if watch >= 0:
                 folders[watch] = (folder, belongs)
             else:
@@ -79,7 +81,8 @@ class Watcher:
                 self.mark()
             return
         if self.all_files:
-            if belongs and not name.startswith(".") and name not in self.ignored:
+            if belongs and (self.relevant(folder, name) if self.relevant else
+                            not name.startswith(".") and name not in self.ignored):
                 self.mark()
             return
         path = os.path.join(folder, name)
