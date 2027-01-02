@@ -790,7 +790,7 @@ Item {
                         compact: true
                         quiet: true
                         glyph: "󰡏"
-                        tooltip: "Fit planned blocks"
+                        tooltip: "Fit planned timeline"
                         onClicked: timeline.item?.fit()
                     }
                 },

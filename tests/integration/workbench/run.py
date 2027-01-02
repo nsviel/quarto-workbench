@@ -4202,11 +4202,11 @@ def modes_scenario(session):
     assert shown["marks"][0] == ["0:00", shown["headerWidth"]], shown["marks"]
     intro, second = shown["tracks"][0]["blocks"]
     assert (intro["title"], second["title"]) == ("Intro", "Second")
-    assert intro["x"] == shown["headerWidth"] and second["x"] == intro["x"] + shown["unit"]
-    assert intro["width"] == second["width"] == shown["unit"]
+    assert intro["x"] == shown["headerWidth"] + shown["unit"] and second["x"] == intro["x"] + 2 * shown["unit"]
+    assert intro["width"] == second["width"] == 2 * shown["unit"]
     welcome = next(cell for cell in shown["tracks"][0]["cells"] if cell["title"] == "Welcome")
-    assert welcome["untimed"] and welcome["pictured"]
-    assert shown["tracks"][0]["total"] == 120 and shown["tracks"][3]["total"] == 0
+    assert not welcome["untimed"] and welcome["pictured"] and welcome["width"] == shown["unit"]
+    assert shown["tracks"][0]["total"] == 300 and shown["tracks"][3]["total"] == 2400
     hidden = [cell["title"] for cell in shown["tracks"][2]["cells"] if cell["hidden"]]
     assert hidden == ["Two b"] and [cell["quiz"] for cell in shown["tracks"][2]["cells"]][-1], shown["tracks"][2]
     # Only the slides in sight exist.
@@ -4257,9 +4257,9 @@ def modes_scenario(session):
     low = until(line, lambda t: t["unit"] == 8, "zoomed out")
     low = session.stable(line)
     assert not any(cell["pictured"] and not cell["untimed"] for track in low["tracks"] for cell in track["cells"]), low
-    assert 8 < len(low["tracks"][3]["cells"]) < 40 and low["tracks"][0]["blocks"], low
+    assert len(low["tracks"][3]["cells"]) == 40 and low["tracks"][0]["blocks"], low
     assert [cell["title"] for cell in low["tracks"][3]["cells"] if cell["selected"]] == ["L9"], low
-    session.call("click", "Fit planned blocks")
+    session.call("click", "Fit planned timeline")
     until(line, lambda t: t["scrollX"] == 0 and t["longest"] * t["unit"] <= t["width"] - t["headerWidth"],
           "planned blocks fit")
     # A sideways scroll moves every track and the ruler, the headers staying.
@@ -4430,7 +4430,7 @@ def modes_scenario(session):
     until(line, lambda t: abs(t["unit"] - 28.8) < 0.001, "zoom in button")
     assert session.call("click", "Zoom out").strip() == "true"
     until(line, lambda t: abs(t["unit"] - 24) < 0.001, "zoom out button")
-    assert session.call("click", "Fit planned blocks").strip() == "true"
+    assert session.call("click", "Fit planned timeline").strip() == "true"
     until(line, lambda t: t["scrollX"] == 0 and t["unit"] != 24, "fit button")
     session.call("toggleDisplayed", "CM2")
     displayed(3, "second left out")
@@ -4956,7 +4956,7 @@ def time_scenario(session):
     assert exercise["width"] == 30 * four["unit"] and not exercise["untimed"]
     reserve, detail = activity["blocks"][1:]
     briefing = next(cell for cell in activity["cells"] if cell["title"] == "Briefing")
-    assert detail["x"] == reserve["x"] and briefing["x"] == detail["x"] + four["unit"]
+    assert briefing["x"] == reserve["x"] and detail["x"] == briefing["x"] + four["unit"]
     assert not activity["issues"]
 
     session.call("resizeHeight", 650)
@@ -4990,11 +4990,12 @@ def time_scenario(session):
     one, two = timed["tracks"]
     unit = timed["unit"]
     path = "CM/CM1/index.qmd"
-    assert one["total"] == 240 and one["target"] == 360 and one["summary"] == "2:00 left"
-    assert [block["width"] for block in one["blocks"]] == [3 * unit, unit]
+    assert one["total"] == 360 and one["target"] == 360 and one["summary"] == "0:00 left"
+    assert [block["width"] for block in one["blocks"]] == [3 * unit, 2 * unit]
     assert cell(timed, 0, "Alpha")["width"] == cell(timed, 0, "Beta")["width"] == 1.5 * unit
-    assert cell(timed, 0, "Welcome")["untimed"] and cell(timed, 1, "Delta")["untimed"]
-    assert two["total"] == 0 and two["summary"] == "0:30 left"
+    assert all(not item["untimed"] and item["x"] == timed["headerWidth"] and item["width"] == unit
+               for item in (cell(timed, 0, "Welcome"), cell(timed, 1, "Delta")))
+    assert two["total"] == 60 and two["summary"].startswith("0:30 over")
     assert "0:00" in [mark[0] for mark in timed["marks"]]
     assert one["blocks"][0]["boundary"] == 2
     check_ratio(timed)
@@ -5003,13 +5004,13 @@ def time_scenario(session):
     compact = wait(lambda line: line["unit"] == 20 and not cell(line, 0, "Alpha").get("pictured", True),
                    "compact block cells")
     assert cell(compact, 0, "Alpha")["ground"] == cell(compact, 0, "Beta")["ground"]
-    assert cell(compact, 0, "Welcome")["width"] == cell(timed, 0, "Welcome")["width"]
+    assert cell(compact, 0, "Welcome")["width"] == compact["unit"]
     assert session.call("resizeBlockHold", path, "Intro", 20).strip() == "Intro"
     draft = wait(lambda line: line["draft"] == 240, "live compact block resize")
     assert not draft["dragging"] and session.first.read_text() == first
     assert cell(draft, 0, "Alpha")["width"] == cell(draft, 0, "Beta")["width"] == 40
     assert draft["tracks"][0]["blocks"][1]["x"] == compact["tracks"][0]["blocks"][1]["x"] + 20
-    assert draft["tracks"][0]["blocks"][1]["width"] == 20
+    assert draft["tracks"][0]["blocks"][1]["width"] == 40
     session.call("release", 0)
     resized = first.replace("<!-- duration: 3min -->", "<!-- duration: 4:00 -->")
     session.wait(lambda s: session.first.read_text() == resized, "only the block duration changed")
@@ -5019,9 +5020,13 @@ def time_scenario(session):
     session.wait(lambda s: session.first.read_text() == resized, "block duration redone")
 
     session.call("toggleDisplayed", "CM3")
-    quiz = wait(lambda line: len(line["tracks"]) == 3 and cell(line, 2, "Quiz · Check"), "untimed quiz")
-    assert quiz["tracks"][2]["total"] == 0 and not quiz["tracks"][2]["issues"]
-    assert all(item["untimed"] for item in quiz["tracks"][2]["cells"])
+    quiz = wait(lambda line: len(line["tracks"]) == 3 and cell(line, 2, "Quiz · Check"), "quiz on the main ruler")
+    assert quiz["tracks"][2]["total"] == 180 and not quiz["tracks"][2]["issues"]
+    first_hidden, second_hidden = (cell(quiz, 2, title) for title in ("Hidden", "Hidden again"))
+    assert first_hidden["untimed"] and second_hidden["untimed"]
+    assert first_hidden["x"] == second_hidden["x"] == cell(quiz, 2, "Zero")["x"]
+    assert first_hidden["y"] != second_hidden["y"]
+    assert not cell(quiz, 2, "Quiz · Check")["untimed"]
     quiz_path = "CM/CM3/index.qmd"
     previews = set()
     for title in ("Hidden", "Hidden again", "Zero"):
@@ -5032,28 +5037,28 @@ def time_scenario(session):
         previews.add(preview["slide"])
     assert len(previews) == 3
     session.call("key", LEFT)
-    wait(lambda line: cell(line, 2, "Hidden again").get("selected"), "keyboard in the untimed strip")
+    wait(lambda line: cell(line, 2, "Hidden again").get("selected"), "keyboard reaches the previous hidden slide")
     quiz_file = session.course / quiz_path
     original_quiz = quiz_file.read_text()
     session.call("pointerDrag", quiz_path, "Zero", quiz_path, "Start", "0.25")
     session.until(lambda: quiz_file.read_text().index("## Zero") < quiz_file.read_text().index("## Start"),
-                  "untimed slide moved structurally")
+                  "slide moved structurally")
     session.call("undo", "false")
-    session.until(lambda: quiz_file.read_text() == original_quiz, "untimed slide drag undone byte for byte")
+    session.until(lambda: quiz_file.read_text() == original_quiz, "slide drag undone byte for byte")
     session.call("pressRow", path, "Alpha", "true")
     assert session.call("pick", "Edit planned duration…").strip() == "false"
     session.call("key", ESCAPE)
 
     session.call("set", "timelineZoom", str(unit))
     assert session.call("resizeBlockHold", path, "Second", unit).strip() == "Second"
-    wait(lambda line: line["draft"] == 120, "draft for the final block")
+    wait(lambda line: line["draft"] == 180, "draft for the final block")
     session.call("key", ESCAPE)
     session.call("release", 0)
-    wait(lambda line: line["draft"] is None and line["tracks"][0]["total"] == 300, "Escape cancels")
+    wait(lambda line: line["draft"] is None and line["tracks"][0]["total"] == 420, "Escape cancels")
     assert session.first.read_text() == resized
     assert session.call("resizeBlockHold", path, "Second", unit).strip() == "Second"
     session.call("release", 0)
-    inserted = resized.replace("<!-- BLOC: Second -->", "<!-- BLOC: Second -->\n<!-- duration: 2:00 -->")
+    inserted = resized.replace("<!-- BLOC: Second -->", "<!-- BLOC: Second -->\n<!-- duration: 3:00 -->")
     session.wait(lambda s: session.first.read_text() == inserted, "new block comment inserted at release")
     session.call("undo", "false")
     session.wait(lambda s: session.first.read_text() == resized, "Undo removes inserted comment byte for byte")
@@ -5062,7 +5067,7 @@ def time_scenario(session):
     session.call("pressRow", path, "Second", "true")
     assert session.call("pick", "Reset duration").strip() == "true"
     session.wait(lambda s: session.first.read_text() == resized, "Reset removes only the block duration")
-    wait(lambda line: line["tracks"][0]["total"] == 300, "one minute restored for the block")
+    wait(lambda line: line["tracks"][0]["total"] == 420, "one minute per slide restored for the block")
 
     session.call("set", "overview", "false")
     session.call("select", "Intro", "single")
@@ -5115,7 +5120,7 @@ def scale_scenario(session):
     assert 0 < pool["before"] < pool["after"] and pool["retained"] == pool["before"], pool
     session.call("scrollBoard", 0, 0.6)
     timed = json.loads(session.call("timelineState"))
-    assert timed["scrollX"] > 0 and timed["tracks"][0]["total"] == (session.course / "CM1/index.qmd").read_text().count("<!-- BLOC:") * 60, timed
+    assert timed["scrollX"] > 0 and timed["tracks"][0]["total"] == 24000, timed
     assert sum(len(track["cells"]) for track in timed["tracks"]) < 200
     session.call("scrollBoard", 0, 0)
     start = time.monotonic()
