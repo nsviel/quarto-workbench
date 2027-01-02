@@ -1,8 +1,92 @@
 # Quarto Workbench
 
-A Quickshell desktop editor for Quarto Reveal.js presentations on Arch Linux. Open a project folder to navigate slides, edit `.qmd` source, and preview rendered presentations.
+**A nonlinear editor for presentations.**
 
-Download `quarto-workbench.tar.gz` from the [latest stable release](https://github.com/nsviel/quarto-workbench/releases/latest). Install [Quarto 2 (`q2`)](https://github.com/quarto-dev/q2/releases) separately and make it available on your PATH. The installer lists missing Arch packages and compiles native plugins locally. The first native build downloads pinned sources from GitHub if they are absent from the local cache.
+Quarto Workbench is an open-source desktop environment for designing, editing and organizing Quarto Reveal.js presentations.
+
+Inspired by nonlinear video editing, it combines source-based authoring with visual composition, structural editing, temporal planning and contextual AI assistance.
+
+From a single line of Markdown to an entire course, Workbench lets you work at the scale that matters.
+
+Built with Quickshell for Arch Linux.
+
+## Features
+
+- **Source-first editing** — Quarto Markdown remains the source of truth.
+- **Structural editing** — manipulate slides, sections and blocks independently of their source code.
+- **Multi-presentation timeline** — organize entire courses, move content between presentations and plan teaching time.
+- **Contact sheet** — explore presentations visually at a glance.
+- **Live preview** — keep source, structure and rendered slides synchronized.
+- **Resource management** — browse, preview and integrate local assets.
+- **Contextual AI assistance** — work across selections, slides, blocks, presentations, projects and extensions with Claude and Codex.
+- **Integrated development environment** — terminals, rendering diagnostics and Quarto extension workflows.
+
+## Two complementary workspaces
+
+### Editor
+
+Write, compose and refine individual presentations.
+
+The Editor brings together structural navigation, QMD source editing, slide preview, resources and AI assistance in a single workspace.
+
+Syntax highlighting, code folding and contextual structure insertion reduce the friction of working with complex Quarto documents.
+
+### Overview
+
+Think beyond individual slides.
+
+The Overview introduces a nonlinear approach to presentation design, inspired by video editing software.
+
+**Timeline**
+
+Each presentation occupies its own track. Slides and pedagogical blocks can be reorganized within and across presentations, while their durations provide a shared temporal representation of the project.
+
+Zoom from the overall course structure to individual slide previews.
+
+**Contact Sheet**
+
+Explore presentations through a visual overview of their slides, organized by pedagogical blocks.
+
+Both workspaces operate directly on the same Quarto sources.
+
+## AI assistance at every scale
+
+Workbench integrates Claude and Codex into the authoring environment.
+
+Choose the context appropriate to your task:
+
+| Context | Scope |
+|---|---|
+| Selection | Selected source content |
+| Slide | Current slide |
+| Block | Pedagogical block |
+| Lecture | Entire presentation |
+| Project | Quarto project |
+| Extensions | Local Quarto extensions |
+
+The assistant is designed to support the authoring process while preserving human control over the source documents.
+
+## Philosophy
+
+Quarto provides a powerful, programmable and reproducible foundation for presentations. Workbench builds on this foundation rather than replacing it.
+
+Its design follows five principles:
+
+- **Source first** — documents remain the source of truth.
+- **Visual composition** — manipulate content beyond individual lines of code.
+- **Multiple scales** — move seamlessly between details and overall structure.
+- **Integrated workflows** — editing, rendering, resources and assistance coexist.
+- **Human control** — technology supports the author rather than replacing them.
+
+Workbench is not another presentation format. It is a different way of working with Quarto.
+
+## Installation
+
+Workbench currently targets Arch Linux.
+
+Install [Quarto 2 (`q2`)](https://github.com/quarto-dev/q2/releases) and make it available on your PATH.
+
+Download `quarto-workbench.tar.gz` from the [latest stable release](https://github.com/nsviel/quarto-workbench/releases/latest).
 
 ```sh
 tar -xzf quarto-workbench.tar.gz
@@ -11,102 +95,49 @@ cd quarto-workbench
 quarto-workbench
 ```
 
-Choose **Open folder** on first launch, or pass a project directory to `quarto-workbench`. Run `./install --check` from the extracted archive to verify the active release, launchers and native plugins. To update, run `./install` from the new archive. Installation logs are in `${XDG_CACHE_HOME:-$HOME/.cache}/quarto-workbench/`. See the [installation guide](docs/quarto-workbench.md#installation) for the installed layout and recovery.
+The installer lists missing system dependencies and compiles the native plugins locally. The first build may download pinned dependencies from GitHub.
 
-See the [v0.1.0 documentation](https://github.com/nsviel/quarto-workbench/blob/v0.1.0/docs/quarto-workbench.md) for the current stable release. The [documentation on `main`](docs/quarto-workbench.md) covers current development.
+To open an existing project directly:
 
-## Philosophy
-
-Quarto provides a powerful, programmable and reproducible foundation for presentations. However, working directly with large source documents can make structural editing and long-term maintenance cumbersome.
-
-Quarto Workbench aims to bridge the gap between source-based authoring and visual presentation editors, without sacrificing the flexibility of code.
-
-Its design follows five principles:
-
-- **Source first** — Quarto documents remain the source of truth.
-- **Structural editing** — navigate and manipulate presentations beyond individual lines of code.
-- **Human control** — AI assists the author rather than replacing the authoring process.
-- **Integrated workflows** — editing, rendering, resources, terminals and AI assistance coexist in the same environment.
-- **Multiple scales** — work from individual slide elements to the organization of entire courses.
-
-## Workspace on `main`
-
-The current development branch includes the Overview with Timeline and Contact Sheet. These additions are newer than the v0.1.0 release.
-
-Workbench provides two complementary modes.
-
-### Editor
-
-A workspace dedicated to writing and composing presentations:
-
-- Structural navigation through slides and sections.
-- QMD source editing with syntax highlighting.
-- Slide preview and rendering.
-- Resource exploration.
-- Integrated terminals.
-- Contextual AI assistance.
-- Rendering logs and application diagnostics.
-
-### Overview
-
-A workspace dedicated to higher-level presentation organization.
-
-The selected slide stays in a large preview, and the chosen presentations of a project are laid out under it in one of two modes: a timeline, one track per presentation with its blocks as coloured segments and every slide at its place in the source; and a contact sheet of every slide, block by block. Each block carries a pedagogical description kept in the QMD source. Presentations created, renamed or removed appear at once, and a double click on a slide opens it in the editor.
-
-Compact counts of slides, hidden slides and quizzes show the size of the project, of each presentation and of its blocks and sections. The [workflow and its limits](docs/quarto-workbench.md#overview) are documented.
-
-Both modes operate on the same Quarto sources.
-
-The opened folder is a project holding one or several presentations, each a
-`.qmd` rendering as Reveal.js slides: independent Quarto projects side by side,
-or many sources under one `_quarto.yml`. No manifest is added. Each presentation
-keeps its own rendering and place in the source. Code cells run only when asked, with
-[Render with execution](docs/quarto-workbench.md#code-execution).
-
-## Architecture
-
-Workbench is built around a QML interface, a Python backend and native plugins.
-
-```text
-install, bin/                      Installation and launch
-distribution/                      Arch dependencies, desktop entry and release scripts
-shell.qml                          Quickshell entry point
-src/workbench/                     The window and its Resources and preview panes
-  layout/ dock/ diagnostics/       Columns and headers, assistant and terminal dock, diagnostics
-  editor/ structure/ backend/      QMD editor, structure tree and Overview, Python backend
-src/assistant/                     Assistant service and request
-  providers/ documents/ ui/        Claude and Codex, document reading, conversation panel
-src/files/                         File management
-  browsing/ operations/ ui/        Listing and navigation, file operations, explorer and viewer
-src/terminal/                      Terminal sessions
-src/platform/                      XDG paths, QML and Python
-src/ui/                            Theme and generic components
-plugins/                           Native plugins
-tests/                             Test suites
-docs/                              Documentation
+```sh
+quarto-workbench /path/to/project
 ```
 
-Native plugins provide QMD syntax highlighting and an integrated terminal based on a patched version of QMLTermWidget.
+To update, run `./install` from the new release archive.
 
-[AGENTS.md](AGENTS.md#where-things-are) tells where each responsibility lives.
+To verify the active installation:
+
+```sh
+./install --check
+```
+
+See the [installation guide](docs/quarto-workbench.md#installation) for additional information and recovery procedures.
+
+## Working with Quarto projects
+
+Open a folder containing one or several Quarto Reveal.js presentations.
+
+Workbench discovers presentations automatically, whether they belong to independent Quarto projects or share a common compilation context.
+
+No proprietary document format or project manifest is required.
+
+Computational code cells are executed only when explicitly requested.
 
 ## Development
 
-- [Documentation and testing](docs/quarto-workbench.md)
+Workbench is built with QML, Python and native plugins, using Quickshell as its desktop foundation.
+
+- [Documentation](docs/quarto-workbench.md)
+- [Data preservation](docs/data-preservation.md)
+- [Repository organization](AGENTS.md)
 - [Release process](docs/quarto-workbench.md#publishing-a-release)
 
-## Project history
-
-Quarto Workbench originated as part of a personal desktop environment and was extracted into an independent project at commit `e6c39fd4697700b12873be4e49c59e231c4d5ba8` of the original dotfiles repository.
-
-`src/assistant`, `src/files`, `src/terminal`, `src/platform`, most of `src/ui` and `plugins/terminal` began as independent copies of components of that repository (then under `src/core` and `src/modules`). They do not depend on a shared library or synchronization mechanism with the original project.
-
-Parts of those copies that only served the original desktop (calendar import, note search, remote machines, system updates, Proton Drive and archive browsing) have since been removed; they remain in the history of this repository.
+The documentation on `main` describes current development. Consult the corresponding release tag for version-specific documentation.
 
 ## License
 
-Quarto Workbench, including components inherited from the original dotfiles, is distributed under the [GPL-3.0 license](LICENSE).
+Quarto Workbench is distributed under the [GPL-3.0 license](LICENSE).
 
-The installer retrieves [QMLTermWidget](https://github.com/Swordfish90/qmltermwidget) at a pinned revision, applies `plugins/terminal/linear-text-blending.patch` and builds it locally.
+The integrated terminal uses a patched version of [QMLTermWidget](https://github.com/Swordfish90/qmltermwidget), downloaded and built locally. Its sources retain their original authorship and license.
 
-QMLTermWidget sources are not included in this repository or its release archive and retain their original authorship and license.
+Workbench originated as part of a personal desktop environment before becoming an independent open-source project.
