@@ -592,7 +592,9 @@ def bar(session, click):
                  "back into the last state", 15)
     session.call("set", "diagnosticsKind", json.dumps("errors"))
     click("renderState")
-    session.wait(lambda s: s["diagnostics"]["kind"] == "log", "render log from the state", 15)
+    session.wait(lambda s: s["diagnostics"]["visible"] and s["diagnostics"]["kind"] == "log",
+                 "render log from the state", 15)
+    click("Close diagnostics")
     session.call("select", "Gamma", "single")
     session.wait(lambda s: s["editor"].startswith("## Gamma"), "selection")
 
@@ -745,10 +747,12 @@ def pointer(session, shot):
     when(lambda s: s["dock"]["maximized"], "maximised by its button")
     click("maximizeDock")
     when(lambda s: not s["dock"]["maximized"], "restored by its button")
+    click("diagnosticsButton")
     click("Errors")
     when(lambda s: s["diagnostics"]["kind"] == "errors", "errors tab")
     click("Render log")
     when(lambda s: s["diagnostics"]["kind"] == "log", "log tab")
+    click("Close diagnostics")
 
     # The + menu, then closing what it made.
     click("New session")
@@ -1847,10 +1851,10 @@ def interruptions_scenario(session):
 
     # A write that fails is said, keeps the text and is tried again at the next change.
     # What the stopped backend left is cleared: the dot must come from this failure.
-    for label in ("Errors", "Clear the errors", "Tools"):
+    for label in ("diagnosticsButton", "Errors", "Clear the errors", "Close diagnostics", "Tools"):
         assert session.call("click", label).strip() == "true", label
         session.settle()
-    before = json.loads(session.call("toolsButton"))
+    before = session.state()["diagnostics"]
     assert before["dot"] != "#ff1744", ("no error before the write", before)
     session.first.parent.chmod(0o500)
     try:
@@ -1859,8 +1863,8 @@ def interruptions_scenario(session):
         state = session.wait(lambda s: any(item[1].startswith("Not saved") for item in s["problems"]),
                              "failed write said")
         assert not state["notice"], state["notice"]
-        assert json.loads(session.call("toolsButton"))["dot"] == "#ff1744", "a failed write is seen folded"
-        assert not state["diagnostics"]["visible"], "the column stays folded"
+        assert state["diagnostics"]["dot"] == "#ff1744", "a failed write is signalled"
+        assert not state["diagnostics"]["visible"], "the popup stays closed"
     finally:
         session.first.parent.chmod(0o755)
     assert "held" not in session.first.read_text() and "held" in editor()["text"]
@@ -2780,146 +2784,114 @@ def structure_scenario(session):
 
 
 def diagnostics_scenario(session):
-    """The diagnostics stay at the foot of the tools column and never move by themselves."""
+    """Diagnostics is anchored in both modes, copies both tabs, and never opens on a failure."""
     def diagnostics():
         return session.state()["diagnostics"]
 
     def press(label):
-        assert session.call("click", label).strip() == "true", label
+        session.accepted("click", label)
         session.settle()
 
-    def drag(dy):
-        session.call("dragSplitter", "diagnosticsSplitter", 0, dy)
-        session.settle()
-        return session.state()
+    def aligned(panel):
+        assert panel["visible"] and panel["y"] > panel["top"], panel
+        assert abs(panel["x"] + panel["width"] - panel["right"]) < 1, panel
+        assert 0 <= panel["x"] and panel["x"] + panel["width"] <= panel["windowSize"][0], panel
+        assert panel["y"] + panel["height"] <= panel["windowSize"][1], panel
+        assert panel["edges"] and max(panel["edges"]) <= panel["x"] + panel["width"], panel
 
     session.wait(lambda s: True, "window")
-    session.call("openFolder", session.course)
-    session.wait(lambda s: s["render"] == "ok", "course open")
+    opened(session)
     original = session.first.read_text()
-
-    # Compact, at the foot of the column, under the dock.
     state = session.state()
-    compact = state["diagnostics"]
-    assert compact["visible"] and compact["height"] == 132 and compact["bottom"] == 4, compact
-    assert state["layout"]["dockAt"][1] + state["dock"]["height"] <= compact["y"], (state["layout"], compact)
-    assert compact["errors"] == [0, 0] and compact["log"][0] == 0, compact
+    assert not state["diagnostics"]["visible"], state["diagnostics"]
+    assert session.call("controlGeometry", "diagnosticsSplitter").strip() == ""
+    assert state["layout"]["dockAt"][1] + state["dock"]["height"] == state["diagnostics"]["windowSize"][1] - 4
 
-    # The splitter resizes it, between a few lines and what leaves the two panes their room.
-    assert drag(-100)["diagnostics"]["height"] == 232
-    assert drag(2000)["diagnostics"]["height"] == 76
-    state = drag(-2000)
-    assert state["dock"]["height"] == 120 and state["layout"]["resources"] == 120, (state["dock"], state["layout"])
-    drag(state["diagnostics"]["height"] - 180)
-    assert diagnostics()["height"] == 180
+    for render_state, text, color in (
+            ("ok", "rendered", ""), ("running", "rendering", "#7ca7cf"),
+            ("ok", "Warning: a", "#cfa468"), ("error", "Error: b", "#ff1744")):
+        session.call("fakeLog", render_state, json.dumps(text))
+        state = session.wait(lambda s: s["diagnostics"]["dot"] == color, "diagnostics indicator")
+        assert not state["diagnostics"]["visible"], state["diagnostics"]
 
-    # A failure changes neither the layout nor the tab, folded column included.
+    def pane_geometry(state):
+        layout = state["layout"]
+        return {key: layout[key] for key in ("editor", "preview", "resources", "overview",
+                                             "editorAt", "previewAt", "resourcesAt", "dockAt")}
+
+    # A real failed render leaves the panes, the active tab and the editor's focus alone.
     for tools in ("true", "false"):
         session.call("set", "toolsOpen", tools)
+        session.accepted("click", "qmdSource")
         session.settle()
         before = session.state()
         session.first.write_text("---\nformat: [revealjs\n---\n\n## Broken\n")
-        state = session.wait(lambda s: s["render"] == "error", "compile error")
-        for key in ("height", "y", "kind", "visible"):
-            assert state["diagnostics"][key] == before["diagnostics"][key], (key, before, state["diagnostics"])
-        assert state["dock"] == before["dock"] and not state["notice"], (before["dock"], state["dock"])
-        assert state["diagnostics"]["log"][0] >= 1 and state["diagnostics"]["errors"] == [1, 0], state["diagnostics"]
+        state = session.wait(lambda s: s["render"] == "error" and s["problems"], "compile error")
+        assert pane_geometry(state) == pane_geometry(before), (pane_geometry(before), pane_geometry(state))
+        assert state["dock"] == before["dock"], (before["dock"], state["dock"])
+        panel = state["diagnostics"]
+        assert not panel["visible"] and panel["kind"] == before["diagnostics"]["kind"]
+        assert panel["log"][0] >= 1 and panel["errors"] == [1, 0] and panel["dot"] == "#ff1744", panel
         assert state["problems"][0][1].startswith("Render failed (CM1"), state["problems"]
+        assert session.call("keyboardIn", "EditorPane").strip() == "true"
         session.first.write_text(original)
-        session.wait(lambda s: s["render"] == "ok" and not s["problems"], "recovered, the failure gone")
-    session.call("set", "toolsOpen", "true")
-    session.wait(lambda s: s["diagnostics"]["height"] == 180, "unfolded as it was")
+        session.wait(lambda s: s["render"] == "ok" and not s["problems"], "render recovered")
 
-    # Counts on both tabs; the same failure twice is one line.
-    session.call("fakeLog", "ok", json.dumps("Warning: a\nWarning: b\n  Error: c\nrendered"))
+    log = "Warning: a\nWarning: b\nError: c\n" + "\n".join(f"Render output line {n}" for n in range(80))
+    session.call("fakeLog", "ok", json.dumps(log))
     session.call("report", "Not saved: full disk", "error")
     session.call("report", "Not saved: full disk", "error")
-    session.call("report", "A document was removed: CM9", "warning")
-    state = session.state()
-    assert state["diagnostics"]["log"] == [1, 2] and state["diagnostics"]["errors"] == [1, 1], state["diagnostics"]
-    assert [item[2] for item in state["problems"]] == [1, 2], state["problems"]
+    for n in range(40):
+        session.call("report", f"Warning {n}", "warning")
+    before = session.state()
+    assert before["diagnostics"]["log"] == [1, 2] and before["diagnostics"]["errors"] == [1, 40]
+    assert before["problems"][-1][2] == 2
 
-    # Both modes show the same panel, tab and lines.
+    press("diagnosticsButton")
+    aligned(diagnostics())
+    assert session.state()["layout"] == before["layout"]
+    session.call("diagnosticsScroll", "true")
+    session.until(lambda: json.loads(session.call("diagnosticsScroll", "false"))[0] > 0,
+                  "diagnostics scrolls", 3, lambda: session.call("diagnosticsScroll", "false"))
+    press("Copy diagnostics")
+    assert session.call("systemClipboard").strip() == log
     press("Errors")
+    session.call("diagnosticsScroll", "true")
+    session.until(lambda: json.loads(session.call("diagnosticsScroll", "false"))[0] > 0,
+                  "diagnostics scrolls", 3, lambda: session.call("diagnosticsScroll", "false"))
+    press("Copy diagnostics")
+    copied = session.call("systemClipboard")
+    assert "Not saved: full disk  ×2" in copied and "Warning 39" in copied, copied
+    session.call("key", 0x01000000)     # Escape
+    assert not diagnostics()["visible"]
+
     session.call("mark")
-    kept = session.state()
-    for label in ("Overview (Ctrl+Shift+O)", "Editor"):
-        press(label)
-        state = session.state()
-        assert state["diagnostics"] == kept["diagnostics"] and state["problems"] == kept["problems"], (label, state)
-        assert state["selection"] == kept["selection"], state["selection"]
-    assert session.call("same").strip() == "true", "a pane was created again"
-    press("Render log")
-    assert diagnostics()["kind"] == "log"
-    press("Errors")
+    for mode in ("true", "false"):
+        session.call("set", "overview", mode)
+        press("diagnosticsButton")
+        aligned(diagnostics())
+        assert diagnostics()["kind"] == "errors"
+        press("diagnosticsButton")
+        assert not diagnostics()["visible"]
+    assert session.call("same").strip() == "true"
 
-    # The smallest window, the narrowest column: everything stays inside and usable.
-    session.call("set", "toolsShare", "0.05")
     session.call("resize", 720)
     session.call("resizeHeight", 480)
-    session.until(lambda: json.loads(session.call("widths"))["window"] == 720, "resized", 10)
     session.settle()
-    state = session.state()
-    small = state["diagnostics"]
-    assert small["width"] <= 220 and len(small["edges"]) == 3 and max(small["edges"]) <= small["width"] + 0.5, small
-    assert small["bottom"] == 4 and state["dock"]["height"] >= 120 and state["layout"]["resources"] >= 120, state
-    drag(-2000)
-    state = session.state()
-    assert state["dock"]["height"] >= 120 and state["layout"]["resources"] >= 120, state
-    press("Render log")
-    assert diagnostics()["kind"] == "log"
-    session.call("resize", 1500)
-    session.call("resizeHeight", 900)
-    session.call("set", "toolsShare", "0.28")
-    session.call("set", "diagnosticsShare", "0")
-    session.until(lambda: json.loads(session.call("widths"))["window"] == 1500, "resized", 10)
-    session.settle()
-
-    press("Errors")
+    press("diagnosticsButton")
+    aligned(diagnostics())
     press("Clear the errors")
-    state = session.wait(lambda s: not s["problems"], "cleared")
-    assert state["diagnostics"]["errors"] == [0, 0], state["diagnostics"]
+    assert diagnostics()["errors"] == [0, 0] and diagnostics()["log"] == [1, 2]
+    press("Close diagnostics")
+    assert not diagnostics()["visible"]
 
-    # The column folded, a dot on its button tells the worst of both tabs, and nothing else moves.
-    def tools():
-        session.settle()
-        return json.loads(session.stable(lambda: session.call("toolsButton")))
-
-    red, amber = "#ff1744", "#cfa468"
-    session.call("fakeLog", "ok", json.dumps("rendered"))
-    session.call("set", "toolsOpen", "false")
-    quiet = tools()
-    assert quiet["dot"] == "" and quiet["tooltip"] == "Tools", quiet
-    for log, severity, colour, said in (
-            ("Warning: a", "", amber, ("0 error(s), 1 warning(s)", "0 error(s), 0 warning(s)")),
-            ("rendered", "warning", amber, ("0 error(s), 0 warning(s)", "0 error(s), 1 warning(s)")),
-            ("Error: b", "warning", red, ("1 error(s), 0 warning(s)", "0 error(s), 1 warning(s)")),
-            ("Warning: a", "error", red, ("0 error(s), 1 warning(s)", "1 error(s), 0 warning(s)"))):
-        press("Tools")
-        press("Errors")
-        if diagnostics()["errors"] != [0, 0]:
-            press("Clear the errors")
-        session.call("fakeLog", "ok", json.dumps(log))
-        if severity:
-            session.call("report", "something", severity)
-        assert tools()["dot"] == "", "nothing on the button while the column is shown"
-        assert tools()["tooltip"] == "Tools"
-        press("Tools")
-        shown = tools()
-        assert shown["dot"] == colour, (log, severity, shown)
-        assert shown["tooltip"] == f"Tools\nRender log: {said[0]}\nErrors: {said[1]}", shown
-        assert shown["button"] == quiet["button"] and shown["mode"] == quiet["mode"], (quiet, shown)
-        assert not session.state()["diagnostics"]["visible"], "nothing unfolds"
-    press("Tools")
-
-    # Tab and height come back; a state saved when the log was in the dock opens on a conversation.
-    drag(-50)
     session.call("set", "dockKind", json.dumps("log"))
     session.persisted()
+    assert "diagnosticsShare" not in json.loads(session.call("persisted"))
     session.restart()
     state = session.wait(lambda s: s["render"] == "ok", "restored")
     assert state["dock"]["kind"] == "assistant", state["dock"]
-    assert state["diagnostics"]["kind"] == "errors" and state["diagnostics"]["height"] == 182, state["diagnostics"]
+    assert state["diagnostics"]["kind"] == "errors" and not state["diagnostics"]["visible"], state["diagnostics"]
     assert session.first.read_text() == original
 
 

@@ -115,16 +115,14 @@ Three columns, which first take 20, 52 and 28 % of the window:
 |---|---|
 | left, navigation | **Structure**, in Editor only |
 | centre, work | **Slide**, and under it the editor or **Overview** |
-| right, tools | **Resources**, under it the dock (assistant, terminal), and at the very bottom the diagnostics |
+| right, tools | **Resources**, under it the dock (assistant, terminal) |
 
 The two side columns are resized by their splitter and each folds with its
 toolbar button (**Structure**, **Tools**); the centre takes the room, with
-minimum widths in a small window. The diagnostics follow the folding of the right
-column. In the centre and right columns, the horizontal splitter moves, and each
-of the four panes folds down to its header or takes its whole column for a while
-(maximise button, which then gives back the previous layout; on the right, the
-room above the diagnostics). No pane is recreated: sessions, conversations,
-processes and scroll positions remain.
+minimum widths in a small window. In the centre and right columns, the horizontal
+splitter moves and a pane can fold or take its whole column. Restoring it gives
+back the previous layout. Sessions, conversations, processes and scroll
+positions remain.
 
 - **Structure**: under its header, the tree of the active presentation with
   thumbnails, over the whole height, single or multiple selection, structural
@@ -364,10 +362,9 @@ leaves to whatever had it (editor, tree, terminal).
 
 There is no global status bar. Passing information (reload, import,
 presentation) replaces the document name in the window header for a few seconds;
-failures go to the **Errors** tab of the [diagnostics](#diagnostics), and nowhere
-else. **Saved** appears at the lower right of the QMD source. Session state appears in the tabs.
-With Slide folded, the render state is no longer visible;
-the diagnostic counters are, as long as the right column is shown.
+failures appear in the **Errors** tab of [Diagnostics](#diagnostics). **Saved**
+appears at the lower right of the QMD source. Session state appears in the tabs.
+The **Diagnostics** button remains available when Slide or Tools is folded.
 
 ### Resources
 
@@ -406,33 +403,26 @@ Its tabs are the assistant conversations and the terminals. `+` creates an
 assistant or a terminal (your shell, `$SHELL`, in the folder of the document; else the
 login shell of the account, else `/bin/sh`); `×` or a middle click
 closes a session, and a terminal is renamed in its tab. The dock is resized by its
-splitter, takes the room above the diagnostics and folds down to its header
-alone. Changing tab, folding or maximising closes nothing: conversations, unsent
+splitter, can take the whole right column and folds down to its header. Changing tab, folding or maximising closes nothing: conversations, unsent
 text and processes go on.
 
 ### Diagnostics
 
-At the bottom of the right column, identical in both modes, two tabs:
+Click **Diagnostics** in the top bar in Editor or Overview. The dropdown is
+anchored under the button and leaves both columns in place. It has two tabs:
 
-- **Render log**: the output of the last render, selectable;
-- **Errors**: what the application could not do (saving, operation, files,
-  presentation, backend stop, failed render) and its warnings, the most recent at
-  the top, with the time. A repetition is counted on its line (`×2`). A successful
-  render removes the render lines of its document; the header button empties the
-  list, which is not kept on closing.
+- **Render log** shows the output of the last render. Clicking the render state
+  under Slide opens this tab directly.
+- **Errors** lists application errors and warnings, newest first. Repetitions
+  are counted on their line. A successful render clears the render problems for
+  its document. **Clear the errors** empties the list.
 
-Each tab shows its number of errors (red) and warnings (amber); nothing when there
-are none. In a narrow column, only the icons and numbers remain. The pane is
-compact at first, is resized by its splitter (the two panes above keep at least
-120 px each) and does not fold by itself. An error changes neither its height, nor
-the tab, nor the layout. A click on the render state under the slide brings up the
-Render log.
-
-With the right column folded, a dot on the **Tools** button sums up both tabs: red
-if there is at least one error, amber if there are only warnings; the button
-tooltip gives the numbers. Nothing unfolds. The dot stays as long as the line is
-there: a failed save remains signalled until the list is emptied, even after a
-successful save.
+Both tabs scroll and allow text selection. **Copy diagnostics** copies the
+active tab. Close the dropdown with its button, with **Esc**, or by clicking
+outside. The top bar shows a red dot for errors, a blue dot while rendering
+without recorded errors, an amber dot for warnings otherwise, and no dot
+when all is clear. New diagnostics update the indicator without opening the
+dropdown or taking focus.
 
 ### What is remembered
 
@@ -441,7 +431,7 @@ document and selection, for each presentation the slide left, open branches, Edi
 columns, shares, folding and maximising of the panes in each mode, scale of the
 Timeline, mode of Overview and presentations left out of it for each project,
 share of the resource tree,
-type of the active tab, tab and height of the diagnostics.
+type of the active dock tab and the selected diagnostics tab.
 
 Conversations and processes do not survive the closing of the window. On
 reopening, an active tab of terminal type starts a shell again, and an assistant

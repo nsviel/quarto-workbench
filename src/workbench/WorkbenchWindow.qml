@@ -80,7 +80,6 @@ FloatingWindow {
     property real editorShare: 0
     property real dockShare: 0
     property real resourceSplit: 0.45
-    property real diagnosticsShare: 0      // of the tools column; 0: compact
     // Presentation -> {id, hash}: where it was left, to come back to it.
     property var visits: ({})
 
@@ -131,7 +130,7 @@ FloatingWindow {
         hash: backend.course ? anchorSlide(primary)?.hash ?? "" : saved.hash ?? "",
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
         workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
-        resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, modes, leftOut,
+        resourceSplit, dockKind, diagnosticsKind, modes, leftOut,
         overviewPreviewOpen, overviewMaximized, overviewShare, timelineZoom,
         visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: anchorSlide(primary)?.hash ?? ""}})
             : visits
@@ -963,10 +962,9 @@ FloatingWindow {
         }
     }
 
-    // Only asked for by hand: a failing render changes nothing in the layout.
     function showRenderLog() {
-        toolsOpen = true;
         diagnosticsKind = "log";
+        diagnostics.open();
     }
 
     function focusTree() {
@@ -1650,6 +1648,46 @@ FloatingWindow {
                     spacing: Shared.Config.compactSpacing
 
                     Shared.PopupActionButton {
+                        id: diagnosticsButton
+                        objectName: "diagnosticsButton"
+                        compact: true
+                        quiet: true
+                        glyph: "\uea6c"
+                        tooltip: "Diagnostics" + (diagnostics.summary ? "\n" + diagnostics.summary : "")
+                        Accessible.name: "Diagnostics"
+                        Accessible.description: diagnostics.summary
+                        buttonColor: diagnostics.visible ? Shared.Config.surfaceControl : "transparent"
+                        onClicked: diagnostics.visible ? diagnostics.close() : diagnostics.open()
+
+                        Rectangle {
+                            objectName: "diagnosticsIndicator"
+                            visible: diagnostics.indicatorColor.a > 0
+                            x: parent.width - width - Shared.Config.borderWidth
+                            y: Shared.Config.borderWidth
+                            width: Shared.Config.statusDotSize + 2 * Shared.Config.borderWidth
+                            height: width
+                            radius: width / 2
+                            color: diagnostics.indicatorColor
+                        }
+                        readonly property Diagnostics panel: Diagnostics {
+                            id: diagnostics
+                            parent: diagnosticsButton
+                            x: diagnosticsButton.width - width
+                            y: diagnosticsButton.height + Shared.Config.controlSpacing
+                            width: Math.min(Shared.Config.diagnosticsPopupWidth,
+                                content.width - 2 * Shared.Config.controlSpacing)
+                            height: Math.min(Shared.Config.diagnosticsPopupHeight,
+                                content.height - Shared.Config.tabHeight - 2 * Shared.Config.controlSpacing)
+                            app: window
+                            backend: backend
+                            onCopyRequested: text => {
+                                systemClipboard.text = text;
+                                systemClipboard.selectAll();
+                                systemClipboard.copy();
+                            }
+                        }
+                    }
+                    Shared.PopupActionButton {
                         compact: true
                         quiet: true
                         visible: !window.overview
@@ -1661,28 +1699,8 @@ FloatingWindow {
                         compact: true
                         quiet: true
                         glyph: "\uebf4"
-                        // While the column is folded away, a dot tells what its diagnostics hold.
-                        readonly property int errors: diagnostics.logErrors + diagnostics.errors
-                        readonly property int warnings: diagnostics.logWarnings + diagnostics.warnings
-                        readonly property bool signalling: !window.toolsOpen && errors + warnings > 0
-                        tooltip: !signalling ? "Tools"
-                            : "Tools\nRender log: " + diagnostics.logErrors + " error(s), "
-                                + diagnostics.logWarnings + " warning(s)\nErrors: " + diagnostics.errors
-                                + " error(s), " + diagnostics.warnings + " warning(s)"
-                        Accessible.name: "Tools"
-                        Accessible.description: signalling ? tooltip : ""
+                        tooltip: "Tools"
                         onClicked: window.toolsOpen = !window.toolsOpen
-
-                        Rectangle {
-                            objectName: "toolsIndicator"
-                            visible: parent.signalling
-                            x: parent.width - width - 2
-                            y: 2
-                            width: 7
-                            height: width
-                            radius: width / 2
-                            color: parent.errors ? Shared.Config.danger : Shared.Config.stateWarning
-                        }
                     }
                     Shared.Separator {
                         implicitWidth: Shared.Config.borderWidth
@@ -1826,7 +1844,7 @@ FloatingWindow {
                     onMoved: delta => window.toolsShare
                         = columns.toolsFit(columns.toolsWidth - delta) / columns.width
                 }
-                // Resources over the dock of assistants and terminals, the diagnostics always under both.
+                // Resources over the dock of assistants and terminals.
                 Item {
                     id: side
                     visible: window.toolsOpen
@@ -1843,17 +1861,10 @@ FloatingWindow {
                         color: Shared.Config.surfacePanel
                     }
 
-                    // The two panes above keep their least height.
-                    function diagnosticsFit(wanted) {
-                        const least = diagnostics.headerHeight + 48;
-                        return Math.round(Math.max(least, Math.min(wanted,
-                            height - 2 * tools.minimum - 2 * diagnosticsSplitter.height)));
-                    }
-
                     SplitColumn {
                         id: tools
                         width: parent.width
-                        height: parent.height - diagnostics.height - diagnosticsSplitter.height
+                        height: parent.height
                         name: "toolsColumnSplitter"
                         upper: resources
                         lower: dock
@@ -1885,26 +1896,6 @@ FloatingWindow {
                             overlay: content
                             foldedHeight: tools.unfolded
                         }
-                    }
-                    Splitter {
-                        id: diagnosticsSplitter
-                        objectName: "diagnosticsSplitter"
-                        z: 1
-                        horizontal: true
-                        y: tools.height
-                        width: parent.width
-                        height: implicitHeight
-                        onMoved: delta => window.diagnosticsShare
-                            = side.diagnosticsFit(diagnostics.height - delta) / side.height
-                    }
-                    Diagnostics {
-                        id: diagnostics
-                        y: parent.height - height
-                        width: parent.width
-                        height: side.diagnosticsFit(window.diagnosticsShare > 0
-                            ? side.height * window.diagnosticsShare : 132)
-                        app: window
-                        backend: backend
                     }
                 }
             }

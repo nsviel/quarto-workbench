@@ -26,6 +26,8 @@ Singleton {
     readonly property int controlRadius: 0
 
     // Control metrics and motion
+    readonly property int diagnosticsPopupWidth: 440
+    readonly property int diagnosticsPopupHeight: 360
     readonly property int previewCompactWidth: 480
     readonly property int controlHeight: 28
     readonly property int actionHeight: 34

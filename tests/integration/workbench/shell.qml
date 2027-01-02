@@ -1402,7 +1402,7 @@ ShellRoot {
                 thickness: rule.height,
                 previewInWork: within(pane("PreviewPane"), work),
                 workspaceInWork: within(workspace, work),
-                toolsInSide: [pane("ResourcePane"), pane("Dock"), pane("Diagnostics")]
+                toolsInSide: [pane("ResourcePane"), pane("Dock")]
                     .every(item => within(item, tools))
             });
         }
@@ -1463,28 +1463,29 @@ ShellRoot {
             dock.show("terminal", dock.terminalSessions[index]);
         }
         function showLog(): void { window.showRenderLog(); }
-        // The Tools button: its dot, what it says, and where it and the switch are.
-        function toolsButton(): string {
-            const dot = named(window.contentItem, "toolsIndicator");
-            const button = dot.parent;
-            const place = item => [item.mapToItem(window.contentItem, 0, 0).x,
-                item.mapToItem(window.contentItem, 0, 0).y, item.width, item.height];
-            return JSON.stringify({dot: dot.visible ? dot.color.toString() : "", tooltip: button.tooltip,
-                button: place(button), mode: place(named(window.contentItem, "modeSwitch"))});
-        }
         function diagnosticsState(): var {
-            const item = pane("Diagnostics");
-            const at = item.mapToItem(window.contentItem, 0, 0);
-            const counts = name => {
-                const row = named(item, name);
-                return [row.errors, row.warnings];
-            };
-            // The right edge of what the header shows, to tell it fits.
-            const edges = ["Render log", "Errors", "Clear the errors"].map(label => control(item, label))
-                .filter(tab => tab).map(tab => tab.mapToItem(item, tab.width, 0).x);
-            return {visible: item.visible, kind: window.diagnosticsKind, x: at.x, y: at.y, width: item.width,
-                height: item.height, bottom: window.contentItem.height - at.y - item.height, edges,
-                log: counts("logCounts"), errors: counts("errorCounts")};
+            const scene = window.contentItem;
+            const button = named(scene, "diagnosticsButton");
+            const panel = button.panel;
+            const dot = named(button, "diagnosticsIndicator");
+            const buttonEnd = button.mapToItem(scene, button.width, button.height);
+            const at = panel.visible ? panel.contentItem.mapToItem(scene, -panel.leftPadding, -panel.topPadding)
+                : Qt.point(0, 0);
+            const tabs = ["Render log", "Errors", "Clear the errors"].map(label => control(panel.contentItem, label))
+                .filter(tab => tab).map(tab => tab.mapToItem(scene, tab.width, 0).x);
+            return {visible: panel.visible, kind: window.diagnosticsKind, x: at.x, y: at.y,
+                width: panel.width, height: panel.height, edges: tabs, dot: dot.visible ? String(dot.color) : "",
+                right: buttonEnd.x, top: buttonEnd.y, windowSize: [scene.width, scene.height],
+                log: [panel.logErrors, panel.logWarnings], errors: [panel.errors, panel.warnings]};
+        }
+
+        function diagnosticsScroll(wheel: bool): string {
+            const panel = named(window.contentItem, "diagnosticsButton").panel;
+            const view = panel.app.diagnosticsKind === "log"
+                ? named(panel.contentItem, "renderLog").contentItem : named(panel.contentItem, "errorList");
+            if (wheel)
+                mouse.mouseWheel(view, view.width / 2, 30, 0, -240);
+            return JSON.stringify([view.contentY, view.height, view.contentHeight]);
         }
         // A log as q2 would give it, and a failure as the application would record it.
         function fakeLog(state: string, log: string): void {
@@ -1507,12 +1508,12 @@ ShellRoot {
         function mark(): void {
             shell.marked = ["StructurePane", "EditorPane", "PreviewPane", "ResourcePane", "Dock"].map(pane)
                 .concat([named(window.contentItem, "overview"), pane("Dock").panel(pane("Dock").assistant),
-                    pane("Dock").terminals?.selected ?? window, pane("Diagnostics")]);
+                    pane("Dock").terminals?.selected ?? window, named(window.contentItem, "diagnosticsButton").panel]);
         }
         function same(): bool {
             const now = ["StructurePane", "EditorPane", "PreviewPane", "ResourcePane", "Dock"].map(pane)
                 .concat([named(window.contentItem, "overview"), pane("Dock").panel(pane("Dock").assistant),
-                    pane("Dock").terminals?.selected ?? window, pane("Diagnostics")]);
+                    pane("Dock").terminals?.selected ?? window, named(window.contentItem, "diagnosticsButton").panel]);
             return now.length === shell.marked.length && now.every((item, at) => item === shell.marked[at]);
         }
         function shellText(text: string): void { pane("Dock").terminals.selected.terminal.session.sendText(text); }
