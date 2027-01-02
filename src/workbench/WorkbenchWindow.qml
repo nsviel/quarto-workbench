@@ -76,7 +76,7 @@ FloatingWindow {
     property real toolsShare: 0.28
     property real editorShare: 0
     property real dockShare: 0
-    property real resourceSplit: 0.45
+    property real resourceBrowserShare: 0
     // Presentation -> {id, hash}: where it was left, to come back to it.
     property var visits: ({})
 
@@ -127,7 +127,7 @@ FloatingWindow {
         hash: backend.course ? anchorSlide(primary)?.hash ?? "" : saved.hash ?? "",
         expanded, structureOpen, toolsOpen, overview, dockOpen,
         workMaximized, dockMaximized, structureShare, toolsShare, editorShare, dockShare,
-        resourceSplit, dockKind, diagnosticsKind, modes, leftOut,
+        resourceBrowserShare, dockKind, diagnosticsKind, modes, leftOut,
         overviewMaximized, overviewShare, overviewAssistantOpen, overviewAssistantShare, timelineZoom,
         visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: anchorSlide(primary)?.hash ?? ""}})
             : visits
@@ -1919,8 +1919,8 @@ FloatingWindow {
 
                             ResourcePane {
                                 id: resources
-                                split: window.resourceSplit
-                                onSplitMoved: share => window.resourceSplit = share
+                                split: window.resourceBrowserShare
+                                onSplitMoved: share => window.resourceBrowserShare = share
                                 backend: backend
                                 app: window
                             }

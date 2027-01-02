@@ -1888,12 +1888,22 @@ def resources_scenario(session):
     content = session.first.parent / "content"
     content.mkdir(parents=True, exist_ok=True)
     (content / "0.txt").write_text("".join(f"line {n}\n" for n in range(120)))
-    for n in range(40):
-        (content / f"file{n:02}.csv").write_text("a\n")
     session.wait(lambda s: True, "window")
+    session.call("set", "dockShare", "0.25")
     session.call("openFolder", session.course)
     session.wait(lambda s: s["render"] == "ok", "course open")
     assert resources()["header"] == ["Resources", "CM1", "", 0], resources()["header"]
+    few = session.until(
+        lambda: (state if (state := resources())["bands"] and state["treeHeight"]
+                 == len(state["bands"]) * state["rowHeight"] else None),
+        "small list fits its content", 10, resources,
+    )
+    assert few["columns"] == 1 and few["height"] > few["treeHeight"], few
+    for n in range(40):
+        (content / f"file{n:02}.csv").write_text("a\n")
+    wide_name = content / ("W" * 12 + ".csv")
+    wide_name.write_text("a\n")
+    session.until(lambda: str(wide_name) in resources()["rows"], "wide name listed", 10, resources)
     session.until(lambda: any(len(band) > 1 for band in resources()["bands"]),
                   "files share rows", 10, resources)
     session.call("set", "toolsShare", "0.15")

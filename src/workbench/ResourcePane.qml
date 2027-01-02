@@ -17,12 +17,14 @@ ColumnLayout {
     property var expanded: ({})
     property var selected: []
     property string current: ""
-    property real split: 0.45      // Share of the available height taken by the browser.
+    property real split: 0         // Manual share of the available height. Zero fits the content.
     signal splitMoved(real share)
     readonly property var rows: flatten(backend.resources.items, 0, expanded)
     readonly property int rowHeight: 22
-    readonly property int minimumCellWidth: 128
-    readonly property int columns: Math.max(1, Math.floor(list.width / minimumCellWidth))
+    readonly property int rowInset: 2
+    readonly property int indent: 12
+    readonly property real widestFile: measureFiles(rows)
+    readonly property int columns: chooseColumns(rows, list.width, body.browserLimit, widestFile)
     readonly property var bands: packRows(rows, columns)
     readonly property var entry: find(backend.resources.items, current)
     spacing: Shared.Config.compactSpacing
@@ -36,6 +38,42 @@ ColumnLayout {
                 result = result.concat(flatten(item.children, depth + 1, open));
         }
         return result;
+    }
+
+    FontMetrics {
+        id: nameMetrics
+        font.family: Shared.Config.fontFamily
+        font.pixelSize: Shared.Config.popupFontSecondary
+    }
+
+    component ResourceIcon: FileIcon { iconSize: 15 }
+    ResourceIcon {
+        id: iconMetrics
+        visible: false
+    }
+
+    function measureFiles(items) {
+        let widest = 0;
+        for (const item of items) {
+            if (item.kind === "directory")
+                continue;
+            const margins = rowInset + item.depth * indent + 2 * Shared.Config.compactSpacing;
+            widest = Math.max(widest, Math.ceil(nameMetrics.advanceWidth(item.name))
+                + iconMetrics.implicitWidth + margins);
+        }
+        return widest;
+    }
+
+    function chooseColumns(items, width, height, widest) {
+        const limit = widest ? Math.max(1, Math.min(items.length, Math.floor(width / widest))) : 1;
+        // Use the fewest columns that keep the names intact and fit without scrolling.
+        let columns = 1;
+        let bands = packRows(items, columns);
+        while (columns < limit && bands.length * rowHeight > height) {
+            columns++;
+            bands = packRows(items, columns);
+        }
+        return columns;
     }
 
     // A folder starts a full-width band. Only consecutive files at the same depth share a band.
@@ -301,6 +339,7 @@ ColumnLayout {
 
         readonly property real availableHeight: Math.max(0, height - divider.height)
         readonly property real minimumHeight: Math.min(availableHeight / 2, 2 * root.rowHeight)
+        readonly property int browserLimit: browserHeight(availableHeight * (root.split || 0.45))
         function browserHeight(wanted) {
             return Math.round(Math.max(minimumHeight, Math.min(availableHeight - minimumHeight, wanted)));
         }
@@ -315,7 +354,7 @@ ColumnLayout {
             id: list
             objectName: "resourceTree"
             width: parent.width
-            height: body.browserHeight(body.availableHeight * root.split)
+            height: root.split > 0 ? body.browserLimit : Math.min(body.browserLimit, root.bands.length * root.rowHeight)
             readonly property real cellWidth: width / root.columns
             clip: true
             model: root.bands
@@ -356,19 +395,23 @@ ColumnLayout {
                         }
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 2 + cell.modelData.depth * 12
-                            anchors.rightMargin: 4
-                            spacing: 4
-                            FileIcon {
-                                iconSize: 15
+                            anchors.leftMargin: root.rowInset + cell.modelData.depth * root.indent
+                            anchors.rightMargin: Shared.Config.compactSpacing
+                            spacing: Shared.Config.compactSpacing
+                            ResourceIcon {
                                 name: cell.modelData.name
                                 kind: cell.folder ? (cell.modelData.open ? "folderOpen" : "folder") : "file"
                             }
                             Shared.Caption {
                                 Layout.fillWidth: true
                                 text: cell.modelData.name
+                                font: nameMetrics.font
                                 elide: Text.ElideMiddle
                             }
+                        }
+                        Shared.StatusTooltip {
+                            visible: handle.containsMouse
+                            text: cell.modelData.name
                         }
                         Handle {
                             id: handle

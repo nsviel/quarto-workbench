@@ -621,7 +621,8 @@ ShellRoot {
                 rows: pane_.rows.map(row => row.path),
                 shown: viewer.shown, textual: viewer.textual, width: viewer.width, height: viewer.height,
                 tree: tree.width, treeHeight: tree.height, viewerTop: viewer.y, columns: pane_.columns,
-                bands: pane_.bands.map(band => band.map(item => item.name)), split: window.resourceBrowserShare, rowHeight: pane_.rowHeight});
+                bands: pane_.bands.map(band => band.map(item => item.name)), split: window.resourceBrowserShare,
+                rowHeight: pane_.rowHeight});
         }
         // A wheel notch over the tree and over the text shown, then where each of them is.
         function resourceWheel(name: string): real {
