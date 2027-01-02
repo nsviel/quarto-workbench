@@ -1598,26 +1598,33 @@ def snippets_scenario(session):
     session.call("select", "Alpha", "single")
     session.wait(lambda s: s["editor"] == "## Alpha\n\nfirst text\n", "slide source")
     session.call("focusEditor")
-    assert state()["loaded"] == len(definitions) == 23, state()
+    assert state()["loaded"] == len(definitions) == 27, state()
 
-    actions = ["Code block", "Columns 50/50", "Three equal columns", "Fragment"]
+    actions = ["Empty div", "Fragment", "Code block", "Speaker notes", "",
+               "Columns 50/50", "Columns 30/70", "Columns 70/30", "Three equal columns"]
     structures = [
+        ("::: {{}}\n{}\n:::", "  alpha\n  beta"),
+        ("::: {{.fragment}}\n{}\n:::", "  alpha\n  beta"),
         ("```{{python}}\n{}\n```", "  x = '$1'\n  print(x)"),
+        ("::: {{.notes}}\n{}\n:::", "  alpha\n  beta"),
         (':::: {{.columns}}\n::: {{.column width="50%"}}\n{}\n:::\n\n'
          '::: {{.column width="50%"}}\n\x01\n:::\n::::', "  alpha\n  beta"),
+        (':::: {{.columns}}\n::: {{.column width="30%"}}\n{}\n:::\n\n'
+         '::: {{.column width="70%"}}\n\x01\n:::\n::::', "  alpha\n  beta"),
+        (':::: {{.columns}}\n::: {{.column width="70%"}}\n{}\n:::\n\n'
+         '::: {{.column width="30%"}}\n\x01\n:::\n::::', "  alpha\n  beta"),
         (':::: {{.columns}}\n::: {{.column width="33.33%"}}\n{}\n:::\n\n'
          '::: {{.column width="33.33%"}}\n\x01\n:::\n\n'
          '::: {{.column width="33.33%"}}\n\x01\n:::\n::::', "  alpha\n  beta"),
-        ("::: {{.fragment}}\n{}\n:::", "  alpha\n  beta"),
     ]
-    for index, (action, (template, content)) in enumerate(zip(actions, structures)):
+    for action, (template, content) in zip(filter(None, actions), structures):
         for selected in ("", content):
             base = HEAD + (selected or "  ") + "\n\nNext paragraph."
             buffer(base)
             session.call("selectRange", len(HEAD) if selected else len(HEAD) + 2,
                          len(HEAD) + len(selected) if selected else len(HEAD) + 2)
             assert json.loads(session.call("qmdStructureMenu")) == actions, action
-            session.call("pickQmdStructure", index)
+            session.call("pickQmdStructure", actions.index(action))
             lines = template.format("\x00").splitlines()
             before, after = "\n".join("  " + line if line else "" for line in lines).replace("\x01", "").split("\x00")
             body = selected.removeprefix("  ")
@@ -1630,16 +1637,16 @@ def snippets_scenario(session):
             session.wait(lambda s: s["editor"] == expected + "\n", f"redo {action}")
 
     # Wrap existing delimiters, with the final selected line break outside the wrapper.
-    for index, content, opening, closing in (
-        (0, "```text\nsource\n```", "````{python}", "````"),
-        (3, ":::: {.columns}\n::: {.column width=\"50%\"}\nsource\n:::\n::::",
+    for action, content, opening, closing in (
+        ("Code block", "```text\nsource\n```", "````{python}", "````"),
+        ("Fragment", ":::: {.columns}\n::: {.column width=\"50%\"}\nsource\n:::\n::::",
          "::::: {.fragment}", ":::::"),
     ):
         base = HEAD + content + "\n\nNext paragraph."
         buffer(base)
         session.call("selectRange", len(HEAD), len(HEAD + content) + 1)
         assert json.loads(session.call("qmdStructureMenu")) == actions
-        session.call("pickQmdStructure", index)
+        session.call("pickQmdStructure", actions.index(action))
         expected = HEAD + opening + "\n" + content + "\n" + closing + "\n\nNext paragraph."
         session.wait(lambda s: s["editor"] == expected + "\n" and not s["inFlight"], "nested delimiters")
         assert expected in session.first.read_text()

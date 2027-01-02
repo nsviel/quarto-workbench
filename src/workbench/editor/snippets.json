@@ -1,6 +1,17 @@
 {
+  "Empty div": {
+    "structure": 1,
+    "label": "Empty div",
+    "glyph": "󰝣",
+    "prefix": "div",
+    "body": [
+      "::: {}",
+      "${0}",
+      ":::"
+    ]
+  },
   "Fragment": {
-    "structure": 4,
+    "structure": 2,
     "label": "Fragment",
     "glyph": "󰧾",
     "prefix": "frag",
@@ -30,7 +41,7 @@
     "description": "Quarto block"
   },
   "Python Block": {
-    "structure": 1,
+    "structure": 3,
     "label": "Code block",
     "glyph": "󰅴",
     "prefix": "python",
@@ -40,6 +51,17 @@
       "```"
     ],
     "description": "Python code block"
+  },
+  "Speaker notes": {
+    "structure": 4,
+    "label": "Speaker notes",
+    "glyph": "󰎛",
+    "prefix": "notes",
+    "body": [
+      "::: {.notes}",
+      "${0}",
+      ":::"
+    ]
   },
   "Equal": {
     "prefix": "=",
@@ -152,7 +174,7 @@
     ]
   },
   "Column": {
-    "structure": 2,
+    "structure": 5,
     "label": "Columns 50/50",
     "glyph": "󰯌",
     "prefix": "column",
@@ -166,10 +188,45 @@
       "${0}",
       ":::",
       "::::"
+    ],
+    "separatorBefore": true
+  },
+  "Columns 30/70": {
+    "structure": 6,
+    "label": "Columns 30/70",
+    "glyph": "󰯌",
+    "prefix": "cols30",
+    "body": [
+      ":::: {.columns}",
+      "::: {.column width=\"30%\"}",
+      "${1}",
+      ":::",
+      "",
+      "::: {.column width=\"70%\"}",
+      "${0}",
+      ":::",
+      "::::"
+    ]
+  },
+  "Columns 70/30": {
+    "structure": 7,
+    "label": "Columns 70/30",
+    "glyph": "󰯌",
+    "prefix": "cols70",
+    "body": [
+      ":::: {.columns}",
+      "::: {.column width=\"70%\"}",
+      "${1}",
+      ":::",
+      "",
+      "::: {.column width=\"30%\"}",
+      "${0}",
+      ":::",
+      "::::"
     ]
   },
   "Three equal columns": {
-    "structure": 3,
+    "structure": 8,
     "label": "Three equal columns",
     "glyph": "󰕭",
     "prefix": "columns3",

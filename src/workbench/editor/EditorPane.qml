@@ -719,23 +719,29 @@ Item {
         if (to > from && text[to - 1] === "\n")
             --to;
         const selected = textBetween(from, to, text);
-        structureMenu.entries = snippetSession.structures.map(snippet => ({
-            text: snippet.label,
-            glyph: snippet.glyph,
-            run: () => {
-                whenSaved(() => {
-                    if (field.readOnly || token !== viewToken || field.text !== text)
-                        return;
-                    snippetSession.end();
-                    field.forceActiveFocus();
-                    const result = Snippets.structure(snippet, text, from, to, selected);
-                    const before = text.slice(from, to).replace(/\n/g, "\u2029");
-                    snippetSession.apply(result, from, to,
-                        (at, replacement) => highlight.item?.replace(at, before, replacement));
-                    flush();
-                });
-            }
-        }));
+        const entries = [];
+        for (const snippet of snippetSession.structures) {
+            if (snippet.separatorBefore)
+                entries.push({separator: true});
+            entries.push({
+                text: snippet.label,
+                glyph: snippet.glyph,
+                run: () => {
+                    whenSaved(() => {
+                        if (field.readOnly || token !== viewToken || field.text !== text)
+                            return;
+                        snippetSession.end();
+                        field.forceActiveFocus();
+                        const result = Snippets.structure(snippet, text, from, to, selected);
+                        const before = text.slice(from, to).replace(/\n/g, "\u2029");
+                        snippetSession.apply(result, from, to,
+                            (at, replacement) => highlight.item?.replace(at, before, replacement));
+                        flush();
+                    });
+                }
+            });
+        }
+        structureMenu.entries = entries;
         structureMenu.openAt(field, x, y);
     }
 
