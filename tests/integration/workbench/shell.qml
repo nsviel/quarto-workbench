@@ -254,12 +254,14 @@ ShellRoot {
                 if (item.objectName === "rulerLabel" && item.parent.visible)
                     marks.push([line.timed ? item.text : Number(item.text), x(item.parent)]);
                 if (item.objectName === "track") {
-                    const cells = [], blocks = [];
+                    const cells = [], blocks = [], insertions = [];
                     const inside = child => {
+                        if (child.objectName === "insertionLine" && child.visible)
+                            insertions.push({x: x(child), width: child.width, height: child.height});
                         if (child.objectName === "timelineCell" && child.row) {
                             const image = named(child, "thumbnail");
                             cells.push({title: child.row.title, number: child.row.number, x: x(child),
-                                width: child.width, height: child.height, ground: String(child.ground),
+                                width: child.width, height: child.height, border: child.border.width, ground: String(child.ground),
                                 separator: named(child, "slideSeparator").width, selected: child.selected, hidden: !!child.row.node?.hidden,
                                 quiz: !!child.row.node?.quiz,
                                 pictured: named(child, "thumbnail").visible,
@@ -279,7 +281,7 @@ ShellRoot {
                         header: x(item.header), y: Math.round(item.y), height: item.height,
                         total: item.plan.total, target: item.plan.target, unresolved: item.plan.unresolved,
                         issues: item.plan.issues, summary: named(item, "trackBudget").text,
-                        selectedTime: named(item, "selectedSlideTime").text,
+                        selectedTime: named(item, "selectedSlideTime").text, insertions,
                         cells: cells.sort((a, b) => a.x - b.x), blocks: blocks.sort((a, b) => a.x - b.x)});
                 }
                 item.children.forEach(visit);

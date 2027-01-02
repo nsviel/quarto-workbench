@@ -4332,7 +4332,13 @@ def modes_scenario(session):
     session.call("undo", "false")
     unchanged("all undone")
     # A slide reordered on its track, then taken to another one.
-    session.call("pointerDrag", "CM/CM1/index.qmd", "Gamma", "CM/CM1/index.qmd", "Alpha", "0.2")
+    session.call("dragHold", "CM/CM1/index.qmd", "Gamma", "CM/CM1/index.qmd", "Alpha", "0.2")
+    track = line()["tracks"][0]
+    target = next(cell for cell in track["cells"] if cell["title"] == "Alpha")
+    assert not target["border"] and track["insertions"] == [
+        {"x": target["x"] - 2, "width": 2, "height": target["height"]}
+    ], (target["border"], track["insertions"])
+    session.call("release", 0)
     session.wait(lambda s: session.first.read_text().index("## Gamma") < session.first.read_text().index("## Alpha"),
                  "reordered")
     session.call("undo", "false")

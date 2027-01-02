@@ -756,6 +756,17 @@ Item {
                     height: parent.height
                     clip: true
 
+                    // A presentation with no rendered cells still has an insertion edge.
+                    Rectangle {
+                        objectName: "insertionLine"
+                        visible: root.pane.dragging && root.pane.lineIndex === track.entry.head
+                            && !root.pane.dropProblem
+                        y: track.place.slideY
+                        width: 2
+                        height: track.place.slideHeight
+                        color: Shared.Config.accent
+                    }
+
                     Item {
                         x: -root.scrollX
 
@@ -788,14 +799,12 @@ Item {
                                 readonly property var row: root.pane.rows[at] ?? null
                                 readonly property bool selected: !!row && root.pane.isSelected(row)
                                 readonly property alias title: segmentTitle.text
-                                readonly property bool target: root.pane.dragging && root.pane.dropIndex === at
-                                    && !root.pane.dropProblem
                                 x: root.edge(track.index, block.from) * root.unit
                                 y: root.pad + block.level * root.barHeight
                                 width: root.segmentWidth(track.index, block)
                                 height: root.barHeight - 2
 
-                                z: 1
+                                z: blockInsertion.visible ? 2 : 1
                                 readonly property color headerColor: root.blockColor(row)
                                 Rectangle {
                                     objectName: "blockBoundary"
@@ -808,7 +817,7 @@ Item {
                                 Rectangle {
                                     objectName: "blockHeaderFill"
                                     anchors.fill: parent
-                                    color: segment.target || root.pane.hoverIndex === segment.at
+                                    color: !root.pane.dragging && root.pane.hoverIndex === segment.at
                                         ? Qt.lighter(segment.headerColor, 1.12) : segment.headerColor
                                     border.width: segment.selected ? 2 : 0
                                     border.color: Shared.Config.accent
@@ -867,9 +876,10 @@ Item {
                                 }
 
                                 Rectangle {
+                                    id: blockInsertion
                                     objectName: "insertionLine"
                                     visible: root.pane.dragging && root.pane.lineIndex === segment.at
-                                        && !root.pane.dropProblem && root.pane.dropWhere !== "inside"
+                                        && !root.pane.dropProblem
                                     x: root.pane.lineBelow ? parent.width - width : 0
                                     width: 2
                                     height: track.place.height - segment.y - root.pad
@@ -911,11 +921,12 @@ Item {
                                     : Shared.Config.textMuted
                                 x: (inRange ? from : 0) * root.unit
                                 y: track.place.slideY + (root.timed && !length ? track.place.slideHeight - height : 0)
-                                z: root.timed && !length ? 1 : 0
+                                // Keep the marker above the adjacent cell when drawing after this one.
+                                z: slideInsertion.visible ? 2 : root.timed && !length ? 1 : 0
                                 width: root.timed ? (length || 3) : length
                                 height: root.timed && !length ? 10 : track.place.slideHeight
                                 border.width: length < 8 ? 0 : selected || covered ? 2
-                                    : root.pane.hoverIndex === at ? 1 : 0
+                                    : !root.pane.dragging && root.pane.hoverIndex === at ? 1 : 0
 
                                 Rectangle {
                                     objectName: "slideSeparator"
@@ -950,6 +961,7 @@ Item {
                                     }
                                 }
                                 Rectangle {
+                                    id: slideInsertion
                                     objectName: "insertionLine"
                                     visible: root.pane.dragging && root.pane.lineIndex === cell.at
                                         && !root.pane.dropProblem && !!cell.row
@@ -973,9 +985,7 @@ Item {
                     width: root.headerWidth - 1
                     height: parent.height
                     color: selected ? Shared.Config.accentSurface
-                        : root.pane.dragging && root.pane.dropIndex === track.entry.head && !root.pane.dropProblem
-                            ? Shared.Config.buttonHover
-                        : root.pane.hoverIndex === track.entry.head ? Shared.Config.surfaceHover
+                        : !root.pane.dragging && root.pane.hoverIndex === track.entry.head ? Shared.Config.surfaceHover
                         : Shared.Config.surfaceHeader
 
                     Rectangle {
