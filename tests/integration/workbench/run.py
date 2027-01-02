@@ -520,7 +520,7 @@ def main_scenario(session, shots=None):
     shot("7-restored")
 
     # Folded and on the log, then maximised: both come back too.
-    for expected, actions in (("folded", [("showAssistant", "1"), ("showLog",), ("toggleDock",), ("set", "previewOpen", "false")]),
+    for expected, actions in (("folded", [("showAssistant", "1"), ("showLog",), ("toggleDock",)]),
                               ("maximized", [("maximizeDock", "true")]),
                               ("sides", [("set", "structureOpen", "false"), ("set", "toolsOpen", "false"),
                                          ("maximizePane", "editor"), ("set", "overviewAssistantOpen", "false"),
@@ -528,7 +528,7 @@ def main_scenario(session, shots=None):
                               ("shared", [("set", "structureOpen", "true"), ("set", "toolsOpen", "true"),
                                           ("set", "overview", "false"), ("maximizePane", "editor"),
                                           ("maximizeDock", "false"),
-                                          ("set", "dockOpen", "true"), ("set", "previewOpen", "true"),
+                                          ("set", "dockOpen", "true"),
                                           ("set", "dockShare", "0.5")])):
         for action in actions:
             session.call(*action)
@@ -540,7 +540,7 @@ def main_scenario(session, shots=None):
         assert state["diagnostics"]["kind"] == "log", state["diagnostics"]
         if expected == "folded":
             assert not state["dock"]["open"] and state["dock"]["height"] == state["dock"]["header"], state["dock"]
-            assert state["layout"]["preview"] < 60 and state["layout"]["resources"] > 60, state["layout"]
+            assert state["layout"]["preview"] >= 120 and state["layout"]["resources"] > 60, state["layout"]
             shot("8-folded")
         elif expected == "maximized":
             assert state["dock"]["maximized"] and not state["layout"]["resources"], (state["dock"], state["layout"])
@@ -696,18 +696,13 @@ def pointer(session, shot):
     session.accepted("pick", "Trash")
     session.wait(lambda s: not (content / "table.csv").exists(), "trash", 15)
 
-    # The Slide header folds the preview.
+    before = session.state()["layout"]
     click("Slide")
-    when(lambda s: s["layout"]["preview"] < 60, "preview folded")
-    click("Slide")
-    when(lambda s: s["layout"]["preview"] > 60, "preview unfolded")
+    session.settle()
+    assert session.state()["layout"] == before
     session.accepted("rightClick", "workSplitter")
-    session.accepted("pick", "Fold the editor")
-    state = when(lambda s: s["layout"]["editor"] < 60, "editor folded")
-    fits(state["layout"])
-    session.accepted("rightClick", "workSplitterRule")
-    session.accepted("pick", "Unfold the editor")
-    when(lambda s: s["layout"]["editor"] > 60, "editor unfolded")
+    assert session.call("pick", "Fold the editor").strip() == "false"
+    session.call("key", 0x01000000)
     # Each pane takes its column for a while, then gives the same layout back.
     before = session.wait(lambda s: True, "layout")["layout"]
     for pane, hidden in (("editor", "preview"), ("preview", "editor"), ("dock", "resources")):
@@ -2306,7 +2301,7 @@ def columns_scenario(session):
     session.call("set", "structureOpen", "false")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
-    session.call("set", "overviewPreviewOpen", "false")    # the columns over the whole height
+    session.call("set", "overviewShare", "0.8")
     session.call("mode", "sheet")
     until(lambda s, c: len(c["views"]) == 7, "one column per presentation")
     # A long name on the left, then a narrow window: the switch keeps to the middle.
@@ -2548,7 +2543,7 @@ def structure_scenario(session):
     session.wait(lambda s: s["render"] == "ok", "course open")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
-    session.call("set", "overviewPreviewOpen", "false")
+    session.call("set", "overviewShare", "0.8")
     session.call("mode", "sheet")
 
     def view():
@@ -4576,13 +4571,11 @@ def modes_scenario(session):
     displayed(3, "second left out")
     assert all(path.read_text() == text for path, text in original.items())
 
-    # The slide over the workspace folds and takes the column with the controls of its pane.
+    # The Slide header keeps the split in Overview too.
     both = preview()
-    session.call("click", "Slide")
-    folded = until(preview, lambda p: not p["open"], "folded")
-    assert folded["boardHeight"] > both["boardHeight"] + 100, (both, folded)
-    session.call("click", "Slide")
-    until(preview, lambda p: p["open"], "unfolded")
+    session.accepted("click", "Slide")
+    session.settle()
+    assert preview()["boardHeight"] == both["boardHeight"]
     session.call("maximizePane", "preview")
     until(preview, lambda p: p["maximized"] and not p["board"], "maximised")
     session.call("maximizePane", "preview")

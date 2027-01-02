@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../ui" as Shared
-import "layout"
 import "Logic.js" as Logic
 
 // Enlarged rendering of the current slide, with its quiz states and fragments.
@@ -17,10 +16,8 @@ ColumnLayout {
     property int step: 0
     property int fragment: -1
     property var exact: null        // capture with a chosen number of fragments
-    property bool open: true
     property bool maximized: false
     property string detail: ""      // which slide of which presentation, where the panes around do not say
-    signal toggled()
     readonly property var images: slide ? backend.thumbs[slide.doc]?.[slide.hash] ?? [] : []
     readonly property string image: exact ? exact.path : images[Math.min(step, images.length - 1)] ?? ""
 
@@ -119,19 +116,18 @@ ColumnLayout {
         }
     }
 
-    PaneHeader {
+    Shared.PanelHeader {
         id: header
         Layout.fillWidth: true
         title: "Slide"
         detail: root.detail
-        open: root.open
-        onToggled: root.toggled()
+        glyph: ""
+        implicitHeight: Shared.Config.tabHeight
     }
 
     // The largest frame of the slide's ratio that fits, its controls right under it, centred together.
     Item {
         id: area
-        visible: root.open
         Layout.fillWidth: true
         Layout.fillHeight: true
 

@@ -16,8 +16,6 @@ Item {
     required property var app
     property string doc: ""
     property int startLine: 0
-    property bool open: true
-    onOpenChanged: if (!open) search.visible = false
     property string base: ""
     property string baseRevision: ""
     property bool loading: false
@@ -1001,7 +999,6 @@ Item {
     Rectangle {
         objectName: "qmdSurface"
         z: -1
-        visible: root.open
         anchors.fill: parent
         anchors.margins: -Shared.Config.compactSpacing
         anchors.topMargin: 0
@@ -1044,7 +1041,7 @@ Item {
         }
 
         Rectangle {
-            visible: root.open && root.conflict !== null
+            visible: root.conflict !== null
             Layout.fillWidth: true
             implicitHeight: notice.implicitHeight + 12
             color: Shared.Config.dangerSurface
@@ -1073,7 +1070,7 @@ Item {
 
         Rectangle {
             objectName: "goneNotice"
-            visible: root.open && root.gone !== null
+            visible: root.gone !== null
             Layout.fillWidth: true
             implicitHeight: lost.implicitHeight + 12
             color: Shared.Config.dangerSurface
@@ -1113,7 +1110,6 @@ Item {
         }
 
         Item {
-            visible: root.open
             Layout.fillWidth: true
             Layout.fillHeight: true
 
@@ -1504,7 +1500,7 @@ Item {
             objectName: "qmdSaveStatus"
             Layout.alignment: Qt.AlignRight
             Layout.rightMargin: Shared.Config.controlSpacing
-            visible: root.open && (root.doc !== "" || problem)
+            visible: root.doc !== "" || problem
             readonly property bool problem: !!root.conflict || !!root.gone || (root.saveFailed && root.dirty)
             text: root.conflict ? "Conflict" : root.gone ? "File removed" : problem ? "Not saved"
                 : root.loading ? "" : root.dirty || root.inFlight ? "Saving…" : "Saved"

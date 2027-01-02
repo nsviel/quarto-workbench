@@ -59,14 +59,11 @@ FloatingWindow {
     readonly property var shortNames: Logic.shortNames(presentations, backend.trees, backend.courseTitle)
     // The blocks closed in the contact sheet, for as long as the window.
     property var closedGroups: ({})
-    property bool editorOpen: true
-    property bool previewOpen: true
     property bool dockOpen: true
     // The pane taking its whole column for a while: "upper", "lower" or "".
     property string workMaximized: ""
     property bool dockMaximized: false
     // Layout above Overview, independent of Editor.
-    property bool overviewPreviewOpen: true
     property string overviewMaximized: ""
     property real overviewShare: 0
     property bool overviewAssistantOpen: true
@@ -128,10 +125,10 @@ FloatingWindow {
         doc: backend.course ? doc : saved.doc ?? "",
         primary: backend.course ? primary : saved.primary ?? "",
         hash: backend.course ? anchorSlide(primary)?.hash ?? "" : saved.hash ?? "",
-        expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, dockOpen,
+        expanded, structureOpen, toolsOpen, overview, dockOpen,
         workMaximized, dockMaximized, structureShare, toolsShare, editorShare, dockShare,
         resourceSplit, dockKind, diagnosticsKind, modes, leftOut,
-        overviewPreviewOpen, overviewMaximized, overviewShare, overviewAssistantOpen, overviewAssistantShare, timelineZoom,
+        overviewMaximized, overviewShare, overviewAssistantOpen, overviewAssistantShare, timelineZoom,
         visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: anchorSlide(primary)?.hash ?? ""}})
             : visits
     })
@@ -511,7 +508,7 @@ FloatingWindow {
     // ← and → over a slide, from the structure as from Slide. A panel out of sight has no states
     // to show: the neighbouring slide comes at once.
     function browse(direction) {
-        if (preview.visible && preview.open) {
+        if (preview.visible) {
             preview.go(direction);
             return;
         }
@@ -887,7 +884,6 @@ FloatingWindow {
 
     function focusEditor() {
         overview = false;
-        editorOpen = true;
         if (workMaximized === "upper")
             workMaximized = "";
         editor.focusEditor();
@@ -895,25 +891,10 @@ FloatingWindow {
 
     // --- Panes ----------------------------------------------------------------------------------
 
-    // Folding or unfolding a pane ends the maximisation in its column.
-    function foldPane(name) {
-        if (name === "preview" && overview) {
-            overviewPreviewOpen = !overviewPreviewOpen;
-            overviewMaximized = "";
-            return;
-        }
-        window[name + "Open"] = !window[name + "Open"];
-        if (name === "editor" || name === "preview")
-            workMaximized = "";
-        else
-            dockMaximized = false;
-    }
-
     // The pane takes its column, or gives it back.
     function maximizePane(name) {
         if (name === "preview" && overview) {
             overviewMaximized = overviewMaximized ? "" : "upper";
-            overviewPreviewOpen = true;
             return;
         }
         if (name === "dock") {
@@ -924,16 +905,12 @@ FloatingWindow {
         }
         const side = name === "preview" ? "upper" : "lower";
         workMaximized = workMaximized === side ? "" : side;
-        if (workMaximized)
-            window[name + "Open"] = true;
     }
 
     function openEditorMenu(anchor, point) {
         const subject = window.selectedName;
         editorMenu.entries = [
-            {text: editorOpen ? "Fold the editor" : "Unfold the editor", run: () => foldPane("editor")},
-            {text: workMaximized === "lower" ? "Restore split" : "Maximize editor", run: () => maximizePane("editor")}
-        ].concat(editorOpen ? [
+            {text: workMaximized === "lower" ? "Restore split" : "Maximize editor", run: () => maximizePane("editor")},
             {separator: true},
             {text: "Find and replace", shortcut: "Ctrl+F", run: () => editor.openSearch()},
             ...(editor.folding.available && editor.foldables.length ? [{
@@ -946,7 +923,7 @@ FloatingWindow {
                         window.renameNode(subject, value);
                 }, true, editor.textField)
             }] : [])
-        ] : []);
+        ];
         editorMenu.openAt(anchor, point.x, point.y);
     }
 
@@ -973,7 +950,8 @@ FloatingWindow {
             showDock();
             Qt.callLater(dock.focusActive);
         } else {
-            foldPane("dock");
+            dockOpen = false;
+            dockMaximized = false;
         }
     }
 
@@ -1264,8 +1242,7 @@ FloatingWindow {
 
     function dropResource(path, item, x, y) {
         ghost.visible = false;
-        // A hidden or folded editor keeps its geometry, now under something else.
-        if (editor.visible && window.editorOpen)
+        if (editor.visible)
             editor.dropResourceAt(item, x, y, path);
     }
 
@@ -1803,9 +1780,6 @@ FloatingWindow {
                     onContextRequested: (anchor, point) => window.openEditorMenu(anchor, point)
                     upper: above
                     lower: below
-                    upperHeader: preview.implicitHeight
-                    upperOpen: window.overview ? window.overviewPreviewOpen || above.assistantShown : window.previewOpen
-                    lowerOpen: window.overview || window.editorOpen
                     maximized: window.overview ? window.overviewMaximized : window.workMaximized
                     share: window.overview ? window.overviewShare : window.editorShare
                     // In Editor the slide takes the whole width, the editor keeping at least half.
@@ -1833,7 +1807,6 @@ FloatingWindow {
                             anchors.fill: parent
                             backend: backend
                             app: window
-                            open: window.editorOpen
                         }
                         StructurePane {
                             id: board
@@ -1855,9 +1828,7 @@ FloatingWindow {
                         PreviewPane {
                             id: preview
                             width: parent.width - (window.overview ? assistantDivider.extent : 0)
-                            height: open ? parent.height : implicitHeight
-                            open: window.overview ? window.overviewPreviewOpen : window.previewOpen
-                            onToggled: window.foldPane("preview")
+                            height: parent.height
                             maximized: (window.overview ? window.overviewMaximized : window.workMaximized) === "upper"
                             detail: slide ? window.shortNames[slide.doc] ?? window.documentTitle(slide.doc) : ""
                             backend: backend

@@ -56,7 +56,7 @@ Item {
         onMoved: delta => root.shareChosen(Math.max(root.minimum, Math.min(root.height - root.gap - root.minimum,
             root.lowerHeight - delta)) / root.height)
     }
-    // Keep the folded editor reachable through the separator as well.
+    // The center splitter also offers the editor actions.
     Item {
         id: contextHandle
         z: 2

@@ -412,7 +412,7 @@ ShellRoot {
         }
         function previewState(): string {
             const preview = pane("PreviewPane");
-            return JSON.stringify({visible: preview.visible, open: preview.open, height: preview.height,
+            return JSON.stringify({visible: preview.visible, height: preview.height,
                 width: preview.width, detail: preview.detail, number: named(preview, "slideNumber").text, maximized: preview.maximized,
                 slide: preview.slide?.hash ?? "", image: preview.image.split("/").pop(),
                 board: named(window.contentItem, "overview").visible,
@@ -1529,7 +1529,6 @@ ShellRoot {
             if (window.dockMaximized !== value)
                 window.maximizePane("dock");
         }
-        function foldPane(name: string): void { window.foldPane(name); }
         function maximizePane(name: string): void { window.maximizePane(name); }
         // Marks the panes and sessions, then tells which of them are still the same objects.
         function mark(): void {
