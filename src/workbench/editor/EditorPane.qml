@@ -1117,8 +1117,12 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
+            // Inset the viewport and both margins together.
+            Layout.topMargin: Shared.Config.popupSpacing
+
             Item {
                 id: gutter
+                objectName: "qmdGutter"
                 width: (String(root.startLine + root.lineStarts.length).length + 1) * 8 + 4
                 height: parent.height
                 clip: true

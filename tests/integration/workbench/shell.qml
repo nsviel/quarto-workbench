@@ -1420,6 +1420,8 @@ ShellRoot {
             const playback = control(controls, "Previous fragment").parent;
             return JSON.stringify({
                 sourceTop: source.mapToItem(editor, 0, 0).y,
+                gutterTop: named(editor, "qmdGutter").mapToItem(editor, 0, 0).y,
+                foldMarginTop: named(editor, "structureMargin").mapToItem(editor, 0, 0).y,
                 sourceBackground: String(named(editor, "qmdSurface").color),
                 sourceFont: source.font.family,
                 status: status.text,

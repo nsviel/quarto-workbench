@@ -313,7 +313,8 @@ def smoke_scenario(session):
                         "overview": "#141516", "tools": "#0c0c0c", "separator": "#262626", "thickness": 1,
                         "previewInWork": True, "workspaceInWork": True, "toolsInSide": True}, surfaces
     appearance = json.loads(session.call("qmdAppearance"))
-    assert not appearance["headerPresent"] and appearance["sourceTop"] == 0, appearance
+    assert not appearance["headerPresent"], appearance
+    assert appearance["sourceTop"] == appearance["gutterTop"] == appearance["foldMarginTop"] == 12, appearance
     assert appearance["sourceBackground"] == "#101112", appearance
     assert appearance["sourceFont"] == "JetBrainsMono Nerd Font Mono", appearance
     assert appearance["status"] == "Saved" and appearance["statusFont"] == "Adwaita Sans", appearance
