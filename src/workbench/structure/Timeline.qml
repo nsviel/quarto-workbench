@@ -1278,15 +1278,21 @@ Item {
         }
     }
 
-    // Own Ctrl+wheel across the ruler, tracks, handles and scrollbars.
+    // Route zoom and fitted-timeline navigation across the ruler, tracks and handles.
     MouseArea {
         anchors.fill: parent
         z: 3
         acceptedButtons: Qt.NoButton
         onWheel: wheel => {
-            wheel.accepted = !!(wheel.modifiers & Qt.ControlModifier);
-            if (wheel.accepted)
+            wheel.accepted = false;
+            if (wheel.modifiers & Qt.ControlModifier) {
+                wheel.accepted = true;
                 root.wheel(wheel);
+            } else if (root.contentWidth <= root.laneWidth && root.contentHeight <= root.bodyHeight
+                    && !root.pane.dragging && !durationHandle.pressed
+                    && root.tracks.some(track => track.doc === root.app.previewTarget?.doc)) {
+                root.app.browsePreviewWheel(wheel);
+            }
         }
     }
 }

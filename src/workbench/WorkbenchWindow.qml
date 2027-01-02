@@ -529,6 +529,10 @@ FloatingWindow {
             showSlide(id, previewTarget.doc);
     }
 
+    function browsePreviewWheel(event) {
+        preview.browseWheel(event);
+    }
+
     function showPart(index) {
         if (previewNode()?.parts?.length)
             part = index;

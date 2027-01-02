@@ -167,6 +167,9 @@ Then, after a separator:
 Scroll over the slide image in Editor or Overview. Each wheel detent or touchpad
 gesture moves one step. Scroll down to reveal the next fragment or open the next
 rendered page, including quiz pages. Scroll up to reverse that sequence.
+The Timeline follows the same sequence when every displayed track fits and no
+horizontal scrollbar is needed. With overflowing tracks, the wheel scrolls the
+Timeline.
 
 A click on the Slide header folds the preview. In Overview, Assistant can stay
 open beside the folded preview. In Editor, until their splitters have been
