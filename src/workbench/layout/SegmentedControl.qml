@@ -8,7 +8,7 @@ import "../../ui" as Shared
 Rectangle {
     id: control
 
-    required property var entries       // [{name, glyph, tooltip}]
+    required property var entries       // [{name, glyph, label?, tooltip?}]
     required property int current
     property int segmentWidth: 40
     signal chosen(int index)
@@ -35,7 +35,8 @@ Rectangle {
                 implicitWidth: control.segmentWidth
                 implicitHeight: control.height - 2 * Shared.Config.borderWidth
                 glyph: modelData.glyph
-                tooltip: modelData.tooltip
+                tooltip: modelData.tooltip ?? ""
+                Accessible.name: modelData.label ?? tooltip
                 buttonColor: active ? Shared.Config.accentSurface : "transparent"
                 hoverColor: active ? Shared.Config.accentHover : Shared.Config.surfaceHover
                 pressedColor: hoverColor

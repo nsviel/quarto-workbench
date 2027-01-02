@@ -1564,7 +1564,8 @@ FloatingWindow {
                         Layout.fillWidth: true
                         Layout.minimumWidth: (presentationButton.visible ? 3 : 4) * Shared.Config.controlHeight
                         Layout.maximumWidth: implicitWidth
-                        tooltip: backend.course ? backend.course.path + "\nCtrl+O" : "Choose the working folder (Ctrl+O)"
+                        Accessible.name: window.projectName || "Choose the working folder (Ctrl+O)"
+                        Accessible.description: backend.course ? backend.course.path + "\nCtrl+O" : ""
                         onClicked: window.pickFolder()
                         contentItem: RowLayout {
                             id: folder
@@ -1607,7 +1608,6 @@ FloatingWindow {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 2 * Shared.Config.controlHeight
                         Layout.maximumWidth: implicitWidth
-                        tooltip: "Active presentation: " + window.documentTitle(window.doc) + "\n" + window.doc
                         Accessible.name: "Presentation"
                         onClicked: presentationMenu.openAt(presentationButton, 0, presentationButton.height)
                         contentItem: RowLayout {
@@ -1668,7 +1668,6 @@ FloatingWindow {
                         compact: true
                         quiet: true
                         glyph: "\uea6c"
-                        tooltip: "Diagnostics" + (diagnostics.summary ? "\n" + diagnostics.summary : "")
                         Accessible.name: "Diagnostics"
                         Accessible.description: diagnostics.summary
                         buttonColor: diagnostics.visible ? Shared.Config.surfaceControl : "transparent"
@@ -1707,14 +1706,14 @@ FloatingWindow {
                         quiet: true
                         visible: !window.overview
                         glyph: "\uebf3"
-                        tooltip: "Structure"
+                        Accessible.name: "Structure"
                         onClicked: window.structureOpen = !window.structureOpen
                     }
                     Shared.PopupActionButton {
                         compact: true
                         quiet: true
                         glyph: "\uebf4"
-                        tooltip: window.overview ? "Assistant" : "Tools"
+                        Accessible.name: window.overview ? "Assistant" : "Tools"
                         onClicked: {
                             if (window.overview)
                                 window.toggleDock();
@@ -1732,7 +1731,7 @@ FloatingWindow {
                         quiet: true
                         glyph: "\udb81\udc0d"
                         enabled: window.doc !== ""
-                        tooltip: "Present from the first slide"
+                        Accessible.name: "Present from the first slide"
                         onClicked: window.present()
                     }
                 }
