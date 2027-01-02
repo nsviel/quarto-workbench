@@ -998,6 +998,16 @@ Item {
         onTriggered: root.flush()
     }
 
+    Rectangle {
+        objectName: "qmdSurface"
+        z: -1
+        visible: root.open
+        anchors.fill: parent
+        anchors.margins: -Shared.Config.compactSpacing
+        anchors.topMargin: 0
+        color: Shared.Config.surfaceEditor
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: Shared.Config.compactSpacing

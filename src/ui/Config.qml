@@ -56,6 +56,7 @@ Singleton {
     readonly property color surfaceRaised: "#1b1b1b"
     readonly property color surfacePanel: "#0c0c0c"
     readonly property color surfaceWork: "#141516"
+    readonly property color surfaceEditor: "#101112"
     // A separator that can be dragged.
     readonly property int splitterSize: 5
     readonly property color splitter: border

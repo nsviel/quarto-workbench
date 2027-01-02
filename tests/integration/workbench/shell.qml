@@ -1416,6 +1416,7 @@ ShellRoot {
             const render = control(controls, "Render again, without running code cells (F5)");
             return JSON.stringify({
                 sourceTop: source.mapToItem(editor, 0, 0).y,
+                sourceBackground: String(named(editor, "qmdSurface").color),
                 sourceFont: source.font.family,
                 status: status.text,
                 statusFont: status.font.family,
