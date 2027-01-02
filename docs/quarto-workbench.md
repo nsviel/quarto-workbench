@@ -244,7 +244,8 @@ from any preceding block metadata.
 ```
 
 Durations accept positive whole seconds (`90s` or `90sec`), minutes (`20min`),
-hours (`1h`), or a minutes and seconds clock (`1:30`). Each scope takes one
+hours (`1h`), or a minutes and seconds clock (`1:30`). A number alone is in
+minutes. Each scope takes one
 duration. Invalid or repeated values are flagged in the track header tooltip.
 The example allocates 15 minutes explicitly and estimates 5 minutes for the
 correction.
@@ -263,23 +264,27 @@ correction.
    Start times accumulate in source order. The geometry uses the full
    allocation and displayed clock values round to the nearest second.
 
-Explicit durations retain their full value even when a budget is exceeded.
-Track headers report planned and target time, remaining time or overrun, and
+Explicit slide durations retain their full value when a budget is exceeded.
+The Timeline shows the resulting overrun. Unallocated time within an explicit
+block budget remains reserved at the end of that block. Track headers report planned and target time, remaining time or overrun, and
 any unplanned slides. Hover over the header for block budget warnings. Hidden
 and unplanned slides take no time. A thin mark represents zero-time slides
 at a shared position, and Slides mode gives each source slide its own cell.
 
-In Time mode, drag the accented right edge of a detailed slide to change its
-duration in whole seconds. At the end of a compact block, hover over the
-boundary with the next block and drag to adjust the preceding block's budget.
-The Timeline shows the new duration while you drag. A block can resize when
-it has slides eligible for allocation by its budget. Its explicit slide
-durations are preserved. The selected slide's header shows its planned start
-and duration, with `≈` for an estimated allocation.
-**Edit planned duration…** on the slide's context menu accepts precise input.
-Clear it to return the slide to budget allocation. Duration edits use the
-same undo and redo history as structural edits. The QMD stores the duration
-and its block and presentation budgets. Moving or copying a slide or block
+In Time mode, drag a block header’s right boundary to adjust its budget in
+whole seconds. The header and the duration tooltip update during the drag.
+Release to write the duration comment or press Escape to cancel. Double-click
+the duration in the header or choose **Edit planned duration…** for precise
+input. **Reset duration** removes the block comment and restores automatic
+allocation.
+
+The right edge of a detailed slide adjusts the slide’s duration. The
+selected slide’s header shows its start and duration, with `≈` for an
+estimated allocation. **Edit planned duration…** in the slide’s context menu
+also accepts precise input. Clear that value to return the slide to budget
+allocation. Duration edits use the same undo and redo history as structural
+edits. The QMD stores the slide durations and the block and presentation
+budgets. Moving or copying a slide or block
 carries its authored metadata.
 
 #### Contact Sheet

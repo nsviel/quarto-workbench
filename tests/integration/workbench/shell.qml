@@ -339,6 +339,15 @@ ShellRoot {
             return JSON.stringify({before, after, unit: line.unit});
         }
 
+        function doubleDuration(document: string, title: string): bool {
+            const label = rowItem(document, title).item?.durationLabel;
+            if (!label?.visible)
+                return false;
+            const at = label.mapToItem(window.contentItem, label.width / 2, label.height / 2);
+            mouse.mouseDoubleClickSequence(window.contentItem, at.x, at.y);
+            return true;
+        }
+
         function resizeBlockHold(document: string, title: string, dx: real): string {
             const line = named(window.contentItem, "timeline");
             const header = rowItem(document, title).item;

@@ -958,6 +958,18 @@ class Durations(unittest.TestCase):
                 self.assertEqual(updated, written.replace("duration: 2:00", "duration: 1:30"))
                 self.assertEqual(qmd.set_duration(qmd.parse(updated), "b1", "")[0], source)
 
+    def test_duration_values_and_existing_comment_format(self):
+        for value, seconds in (("30s", 30), ("10min", 600), ("1h", 3600), ("10", 600)):
+            with self.subTest(value=value):
+                source = ("<!-- BLOC -->\r\n<!-- title: Lab -->\r\n"
+                          f"  <!-- duration :  {value}   --> \r\n"
+                          "<!-- description: Discuss. -->\r\n\r\n## First\r\n\r\nWork\r\n"
+                          "<!-- /BLOC -->")
+                parsed = qmd.parse(source)
+                self.assertEqual(parsed.nodes()["b1"].duration, seconds)
+                changed, _ = qmd.set_duration(parsed, "b1", "5")
+                self.assertEqual(changed, source.replace(f":  {value}   -->", ":  5:00   -->"))
+
     def test_scopes_and_invalid_values(self):
         text = """---
 format: revealjs
@@ -1033,6 +1045,15 @@ Text
         self.assertTrue(doc.slides()[2].quiz)
         self.assertEqual(doc.slides()[2].duration, 60)
         self.assertEqual(len(doc.slides()[2].parts), 2)
+
+    def test_block_budget_survives_adding_and_removing_a_slide(self):
+        source = ("<!-- BLOC: Lab -->\n<!-- duration: 30min -->\n\n"
+                  "## Exercise\n\nWork\n\n<!-- /BLOC -->\n")
+        added, selection = qmd.new_slide(qmd.parse(source), "b1")
+        self.assertIn("<!-- BLOC: Lab -->\n<!-- duration: 30min -->\n", added)
+        self.assertEqual(len(qmd.parse(added).slides()), 2)
+        removed, _ = qmd.delete(qmd.parse(added), selection)
+        self.assertEqual(removed, source)
 
     def test_moving_and_copying_duration_metadata(self):
         source = qmd.parse("## Start\n\n<!-- BLOC: Lab -->\n<!-- duration: 4min -->\n\n"

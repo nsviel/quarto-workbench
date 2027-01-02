@@ -718,10 +718,10 @@ FloatingWindow {
         });
     }
 
-    function editSlideDuration(path, id) {
+    function editDuration(path, id) {
         const data = backend.trees[path];
         const node = data && Logic.find(data.tree, id);
-        if (node?.kind !== "slide")
+        if (node?.kind !== "slide" && node?.kind !== "block")
             return;
         const generation = backend.course?.generation;
         prompt.ask("Planned duration · " + Logic.label(node) + " (e.g. 1:30, or empty)",

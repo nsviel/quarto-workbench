@@ -4923,13 +4923,18 @@ def time_scenario(session):
     session.second.write_text("---\nformat: revealjs\nduration: 30s\n---\n\n"
                               "## Delta\n<!-- duration: 45s -->\n\nd\n")
     for name in ("CM3", "CM4"):
-        path = session.course / "CM" / name
-        path.mkdir()
-        (path / "index.qmd").write_text(
-            '---\nformat: revealjs\nduration: 3min\n---\n\n## Start\n\n'
-            '## Hidden {visibility="hidden"}\n<!-- duration: 99min -->\n\n'
-            '## Check\n<!-- duration: 1min -->\n\n'
-            '::: {.quiz}\n\n- [a]{.correct}\n\n::: {.answer}\n\nBecause.\n\n:::\n\n:::\n')
+        (session.course / "CM" / name).mkdir()
+    (session.course / "CM/CM3/index.qmd").write_text(
+        '---\nformat: revealjs\nduration: 3min\n---\n\n## Start\n\n'
+        '## Hidden {visibility="hidden"}\n<!-- duration: 99min -->\n\n'
+        '## Check\n<!-- duration: 1min -->\n\n'
+        '::: {.quiz}\n\n- [a]{.correct}\n\n::: {.answer}\n\nBecause.\n\n:::\n\n:::\n')
+    (session.course / "CM/CM4/index.qmd").write_text(
+        '---\nformat: revealjs\n---\n\n'
+        '<!-- BLOC -->\n<!-- title: Activity -->\n<!-- duration: 30 -->\n\n'
+        '## Exercise\n\nWork\n\n<!-- /BLOC -->\n\n'
+        '<!-- BLOC: Reserve -->\n<!-- duration: 2min -->\n\n'
+        '## Briefing\n<!-- duration: 30s -->\n\nRead\n\n<!-- /BLOC -->\n')
     session.wait(lambda s: True, "window")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
@@ -4947,8 +4952,16 @@ def time_scenario(session):
             and all(abs(track["height"] - (line["bodyHeight"] / count - 1)) < 1 for track in line["tracks"])
 
     session.call("resizeHeight", 1100)
-    four = wait(lambda line: fills(line, 4), "four tracks fill the body")
+    four = wait(lambda line: fills(line, 4) and len(line["tracks"][3]["blocks"]) == 2,
+                "four tracks fill the body")
     assert four["timed"], "planned tracks open on Time"
+    activity = four["tracks"][3]
+    assert activity["total"] == 32 * 60 and activity["target"] is None
+    assert [block["width"] for block in activity["blocks"]] == [30 * four["unit"], 2 * four["unit"]]
+    exercise = next(cell for cell in activity["cells"] if cell["title"] == "Exercise")
+    assert exercise["time"] == {"start": 0, "seconds": 1800, "status": "estimated"}
+    assert activity["issues"] == ["Reserve · 1:30 unallocated"]
+
     session.call("resizeHeight", 650)
     compact = wait(lambda line: line["contentHeight"] > line["bodyHeight"] + 1, "tracks overflow at their minimum")
     assert all(track["height"] >= 84 for track in compact["tracks"]), compact
@@ -5071,6 +5084,51 @@ def time_scenario(session):
     assert session.call("click", "Switch to slide positions").strip() == "true"
     back = wait(lambda line: not line["timed"] and cell(line, 2, "Hidden"), "back to source slides")
     assert cell(back, 2, "Hidden")["width"] == cell(back, 2, "Quiz · Check")["width"]
+
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == resized, "precise slide edit undone")
+    assert session.call("click", "Switch to planned time").strip() == "true"
+    ready = wait(lambda line: line["timed"] and line["tracks"][0]["total"] == 360, "Time restored")
+    unit = ready["unit"]
+    second = ready["tracks"][0]["blocks"][1]
+    assert session.call("resizeBlockHold", path, "Second", unit).strip() == "Second"
+    wait(lambda line: line["draft"] == round(second["width"] / unit * 60) + 60,
+         "draft of final block with no authored duration")
+    assert session.first.read_text() == resized
+    session.call("key", ESCAPE)
+    session.call("release", 0)
+    wait(lambda line: line["draft"] is None and line["tracks"][0]["total"] == 360, "cancelled with Escape")
+    assert session.first.read_text() == resized
+
+    assert session.call("resizeBlockHold", path, "Second", unit).strip() == "Second"
+    session.call("release", 0)
+    inserted = resized.replace("<!-- BLOC: Second -->", "<!-- BLOC: Second -->\n<!-- duration: 3:00 -->")
+    session.wait(lambda s: session.first.read_text() == inserted, "new comment inserted at release")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == resized, "Undo removes inserted comment byte for byte")
+    session.call("undo", "true")
+    session.wait(lambda s: session.first.read_text() == inserted, "Redo reinserts the comment")
+
+    assert session.call("doubleDuration", path, "Second").strip() == "true"
+    assert session.call("accept_field", "4").strip() == "true"
+    precise = inserted.replace("<!-- BLOC: Second -->\n<!-- duration: 3:00 -->",
+                               "<!-- BLOC: Second -->\n<!-- duration: 4:00 -->")
+    session.wait(lambda s: session.first.read_text() == precise, "precise block duration")
+    wait(lambda line: line["tracks"][0]["blocks"][1]["width"] == 4 * unit, "precise block width")
+    session.call("pressRow", path, "Second", "true")
+    assert session.call("pick", "Reset duration").strip() == "true"
+    session.wait(lambda s: session.first.read_text() == resized, "Reset removes only the duration")
+    wait(lambda line: line["tracks"][0]["total"] == 360, "automatic allocation restored")
+
+    session.call("set", "overview", "false")
+    session.call("select", "Intro", "single")
+    session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro -->"), "block source in Editor")
+    session.call("edit", 1, 1, json.dumps("<!-- duration: 4 -->\n"))
+    edited = resized.replace("<!-- duration: 3min -->", "<!-- duration: 4 -->")
+    session.wait(lambda s: session.first.read_text() == edited, "Editor duration saved exactly")
+    session.call("set", "overview", "true")
+    wait(lambda line: line["tracks"][0]["blocks"][0]["width"] == 4 * unit, "Editor budget appears on Timeline")
+
 
 
 def scale_scenario(session):

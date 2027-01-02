@@ -42,8 +42,8 @@ Item {
     readonly property int boundaryHit: 5
 
     function detailed(number, spot) {
-        const edges = timed ? timeAxes[number]?.edges : null;
-        return (timed ? (edges?.[spot + 1] ?? 0) - (edges?.[spot] ?? 0) : 1)
+        const axis = timed ? timeAxes[number] : null;
+        return (timed ? (axis?.ends[spot] ?? 0) - (axis?.edges[spot] ?? 0) : 1)
             * densityUnit >= pictureUnit;
     }
 
@@ -66,24 +66,21 @@ Item {
         if (number < 0)
             return -1;
         const track = tracks[number];
-        const drawn = axisOf(number).drawn;
         let candidate = -1;
         let bestDistance = boundaryHit;
         let bestLevel = -1;
         for (const block of track.blocks) {
-            if (at < layout[number].y + pad + block.level * barHeight)
+            const top = layout[number].y + pad + block.level * barHeight;
+            if (at < top)
                 continue;
-            const end = edge(number, block.to);
-            const distance = Math.abs(headerWidth + end * unit - scrollX - x);
-            if (distance > bestDistance || (distance === bestDistance && block.level <= bestLevel)
-                    || end <= edge(number, block.from))
+            // Header boundaries are always available. In compact lanes, extend their
+            // hit area down over the cells, where there are no slide handles.
+            if (at >= top + barHeight && detailed(number, block.to - 1))
                 continue;
-            const last = drawn[lowerBound(drawn, end) - 1];
-            const row = pane.rows[block.index];
-            if (!last || detailed(number, last.spot) || !plans[number].blocks[row.id]?.adjustable)
-                continue;
-            if (!track.blocks.some(next => next.from === block.to && next.level === block.level
-                    && pane.rows[next.index]?.within === row.within && edge(number, next.to) > end))
+            const span = segmentSpan(number, block);
+            const distance = Math.abs(headerWidth + span.from * unit
+                + segmentWidth(number, block) - scrollX - x);
+            if (distance > bestDistance || (distance === bestDistance && block.level <= bestLevel))
                 continue;
             candidate = block.index;
             bestDistance = distance;
@@ -93,10 +90,8 @@ Item {
     }
 
     function planText(plan) {
-        if (!plan?.configured)
-            return "No time plan";
-        return Logic.clock(plan.total) + " planned"
-            + (plan.target == null ? "" : " / " + Logic.clock(plan.target));
+        return Logic.clock(plan?.total ?? 0) + " planned"
+            + (plan?.target == null ? "" : " / " + Logic.clock(plan.target));
     }
 
     function budgetText(plan) {
@@ -123,18 +118,47 @@ Item {
 
     // Timed positions are independent of zoom, the viewport and which axis is selected.
     function timeAxis(track, plan, rows) {
-        const edges = [0];
+        const edges = [];
+        const ends = [];
+        const blocks = {};
         const drawn = [];
+        const open = [];
         let seconds = 0;
-        for (let i = 0; i < track.cells.length; ++i) {
+        let spot = 0;
+        let group = 0;
+        // Merge block headers and cells in source order. Closing a block reserves
+        // its unused time before the next row, even if it contains no cells.
+        const close = depth => {
+            while (open.length > depth) {
+                const block = open.pop();
+                seconds += plan.blocks[rows[block.index].id]?.slack ?? 0;
+                blocks[block.index].to = seconds / 60;
+            }
+        };
+        while (spot < track.cells.length || group < track.blocks.length) {
+            const block = track.blocks[group];
+            const cell = track.cells[spot];
+            if (block && (cell === undefined || block.index < cell)) {
+                close(block.level);
+                blocks[block.index] = {from: seconds / 60, to: seconds / 60};
+                open.push(block);
+                ++group;
+                continue;
+            }
+            const row = rows[cell];
+            close(row.blocks.length);
             const from = seconds / 60;
-            seconds += plan.slides[rows[track.cells[i]]?.slide?.id]?.seconds ?? 0;
+            seconds += plan.slides[row.slide.id]?.seconds ?? 0;
             const to = seconds / 60;
-            edges.push(to);
+            edges.push(from);
+            ends.push(to);
             if (from !== to || drawn[drawn.length - 1]?.from !== from)
-                drawn.push({spot: i, from, to});
+                drawn.push({spot, from, to});
+            ++spot;
         }
-        return {edges, drawn};
+        close(0);
+        edges.push(seconds / 60);
+        return {edges, ends, blocks, drawn};
     }
 
     readonly property var timeAxes: {
@@ -287,14 +311,24 @@ Item {
             return null;
         if (row.group) {
             const block = track.blocks.find(item => item.index === index);
-            return block ? {from: edge(number, block.from),
-                to: timed ? edge(number, block.to) : Math.max(block.to, block.from + 1)} : null;
+            return block ? (timed ? segmentSpan(number, block)
+                : {from: block.from, to: Math.max(block.to, block.from + 1)}) : null;
         }
-        return {from: edge(number, row.number - 1), to: edge(number, row.number)};
+        return {from: edge(number, row.number - 1),
+            to: timed ? axisOf(number)?.ends[row.number - 1] ?? 0 : row.number};
+    }
+
+    function segmentSpan(number, block) {
+        if (!timed)
+            return {from: block.from, to: block.to};
+        const axis = axisOf(number);
+        return axis?.blocks[block.index] ?? {from: axis?.edges[block.from] ?? 0,
+            to: axis?.ends[block.to - 1] ?? 0};
     }
 
     function segmentWidth(number, block) {
-        const width = (edge(number, block.to) - edge(number, block.from)) * unit;
+        const span = segmentSpan(number, block);
+        const width = (span.to - span.from) * unit;
         return timed ? (width || 3) : Math.max(6, width - 1);
     }
 
@@ -341,8 +375,8 @@ Item {
         const inside = at - layout[number].y;
         const level = Math.floor((inside - pad) / barHeight);
         if (inside < layout[number].slideY - 2) {
-            const block = track.blocks.find(item => item.level === level && along >= edge(number, item.from) * unit
-                && along < edge(number, item.from) * unit + segmentWidth(number, item));
+            const block = track.blocks.find(item => item.level === level && along >= segmentSpan(number, item).from * unit
+                && along < segmentSpan(number, item).from * unit + segmentWidth(number, item));
             if (block)
                 return block.index;
         }
@@ -808,7 +842,8 @@ Item {
                                 readonly property var row: root.pane.rows[at] ?? null
                                 readonly property bool selected: !!row && root.pane.isSelected(row)
                                 readonly property alias title: segmentTitle.text
-                                x: root.edge(track.index, block.from) * root.unit
+                                readonly property alias durationLabel: segmentDuration
+                                x: root.segmentSpan(track.index, block).from * root.unit
                                 y: root.pad + block.level * root.barHeight
                                 width: root.segmentWidth(track.index, block)
                                 height: root.barHeight - 2
@@ -835,15 +870,29 @@ Item {
                                 Item {
                                     id: label
                                     x: Math.max(6, Math.min(root.scrollX - segment.x + 4, segment.width - 80))
-                                    width: segment.width - x - 2
+                                    width: (segment.width > 90 ? descriptionButton.x : segment.width) - x - 2
                                     height: parent.height
                                     visible: width > 14
                                     clip: true
                                     Shared.Caption {
+                                        id: segmentDuration
+                                        objectName: "segmentDuration"
+                                        readonly property var timing: track.plan?.blocks[segment.row?.id]
+                                        visible: root.timed && label.width >= implicitWidth + 3
+                                        x: segmentTitle.width + (segmentTitle.width ? 6 : 0)
+                                        height: parent.height
+                                        text: Logic.clock(timing?.duration
+                                            ?? (root.segmentSpan(track.index, segment.block).to
+                                                - root.segmentSpan(track.index, segment.block).from) * 60)
+                                        color: Shared.Config.timelineBlockInk
+                                        font.pixelSize: Shared.Config.popupFontMini
+                                    }
+                                    Shared.Caption {
                                         id: segmentTitle
                                         height: parent.height
-                                        width: Math.min(implicitWidth, parent.width
-                                            - (segmentCount.visible ? segmentCount.implicitWidth + 8 : 0))
+                                        width: Math.max(0, Math.min(implicitWidth, parent.width
+                                            - (segmentDuration.visible ? segmentDuration.implicitWidth + 6 : 0)
+                                            - (segmentCount.visible ? segmentCount.implicitWidth + 8 : 0)))
                                         text: segment.row?.title ?? ""
                                         font.bold: true
                                         font.pixelSize: Shared.Config.popupFontCaption
@@ -852,8 +901,10 @@ Item {
                                     Shared.Caption {
                                         id: segmentCount
                                         objectName: "segmentCount"
-                                        visible: label.width > 60
-                                        x: segmentTitle.width + 8
+                                        visible: label.width >= implicitWidth + 28
+                                            + (segmentDuration.visible ? segmentDuration.implicitWidth + 6 : 0)
+                                        x: (segmentDuration.visible ? segmentDuration.x + segmentDuration.width
+                                            : segmentTitle.width) + 8
                                         height: parent.height
                                         text: Logic.blockCount(segment.row?.node, root.app.renderNumbering(segment.row?.doc))
                                         color: Shared.Config.timelineBlockInk
@@ -862,8 +913,8 @@ Item {
                                     Shared.Caption {
                                         objectName: "segmentAbout"
                                         x: segmentCount.x + segmentCount.width + 10
-                                        width: Math.max(0, parent.width - x - 22)
-                                        visible: width > 60
+                                        width: Math.max(0, parent.width - x)
+                                        visible: segmentCount.visible && width > 60
                                         height: parent.height
                                         text: (segment.row?.node?.description ?? "").replace(/\s*\n\s*/g, " ")
                                         color: Shared.Config.timelineBlockInk
@@ -871,6 +922,7 @@ Item {
                                     }
                                 }
                                 Shared.Caption {
+                                    id: descriptionButton
                                     objectName: "editDescription"
                                     visible: segment.width > 90
                                     // At the end of what is in sight of it.
@@ -1029,7 +1081,6 @@ Item {
                         x: 10
                         y: 40
                         width: parent.width - x - 8
-                        visible: root.timed || !!track.plan?.configured
                         text: root.planText(track.plan)
                         color: Shared.Config.textMuted
                         font.pixelSize: Shared.Config.popupFontMini
@@ -1094,7 +1145,13 @@ Item {
         activate: (row, x, y) => {
             if (!row.group)
                 return false;
-            root.app.describeBlock(row.doc, row.id);
+            const duration = root.itemAt(indexOf(x, y))?.durationLabel;
+            const local = duration ? pointer.mapToItem(duration, x, y) : null;
+            if (duration?.visible && local.x >= 0 && local.x < duration.width
+                    && local.y >= 0 && local.y < duration.height)
+                root.app.editDuration(row.doc, row.id);
+            else
+                root.app.describeBlock(row.doc, row.id);
             return true;
         }
         onWheel: wheel => {
@@ -1139,8 +1196,10 @@ Item {
             ? root.pad + (root.tracks[track]?.blocks.find(item => item.index === at)?.level ?? 0) * root.barHeight
             : place?.slideY ?? 0
         readonly property real cellY: place ? root.rulerHeight + place.y - root.scrollY + resizeTop : 0
-        readonly property real edgeX: span ? root.headerWidth + span.to * root.unit - root.scrollX : 0
-        x: block ? edgeX - root.boundaryHit : edgeX - width
+        readonly property real edgeX: span ? root.headerWidth + (block
+            ? span.from * root.unit + ((span.to - span.from) * root.unit || 3)
+            : span.to * root.unit) - root.scrollX : 0
+        x: block ? Math.max(root.headerWidth, edgeX - root.boundaryHit) : edgeX - width
         y: Math.max(root.rulerHeight, cellY)
         width: !span ? 0 : block ? root.boundaryHit * 2 : Math.min(9, (span.to - span.from) * root.unit * 0.4)
         height: place ? Math.max(0, Math.min(root.rulerHeight + root.bodyHeight,
@@ -1151,7 +1210,7 @@ Item {
         preventStealing: true
 
         Rectangle {
-            x: durationHandle.block ? (parent.width - width) / 2 : parent.width - width
+            x: durationHandle.block ? Math.max(0, durationHandle.edgeX - parent.x - width / 2) : parent.width - width
             width: Math.min(3, parent.width)
             height: parent.height
             color: Shared.Config.accent
@@ -1193,7 +1252,7 @@ Item {
             const draft = root.resizeDraft;
             root.resizeDraft = null;
             heldIndex = -1;
-            if (draft && generation === root.pane.backend.course?.generation && draft.seconds !== initialSeconds)
+            if (draft && generation === root.pane.backend.course?.generation && draft.seconds !== Math.round(initialSeconds))
                 root.app.operate("duration", {doc: path, ids: [nodeId], target: nodeId,
                     value: Logic.clock(draft.seconds), rev: revision});
         }

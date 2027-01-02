@@ -443,9 +443,12 @@ Item {
             ] : [], many ? [
                 {text: "Group into a block", glyph: "󰉗", shortcut: "Ctrl+G", run: () => app.group()},
                 renamable(one) && {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.editName()},
-                root.timelined && ["slide", "section"].includes(one?.kind)
+                root.timelined && ["block", "slide", "section"].includes(one?.kind)
                     && {text: "Edit planned duration…", glyph: "󰔛",
-                        run: () => app.editSlideDuration(app.doc, one.kind === "section" ? one.children[0].id : one.id)},
+                        run: () => app.editDuration(app.doc, one.kind === "section" ? one.children[0].id : one.id)},
+                one?.kind === "block" && (one.duration != null || one.durationProblem)
+                    && {text: "Reset duration", run: () => app.operate("duration",
+                        {target: one.id, value: "", rev: data.rev})},
                 one?.kind === "block"
                     && {text: "Edit description…", glyph: "󰦨", run: () => app.describeBlock(app.doc, one.id)},
                 one?.kind === "block"

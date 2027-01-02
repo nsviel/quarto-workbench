@@ -462,7 +462,7 @@ function tracks(rows) {
             const run = track.loose[track.loose.length - 1];
             if (around.length)
                 return;
-            if (run && run.to === at)
+            if (run && run.to === at && track.cells[at - 1] === index - 1)
                 run.to++;
             else
                 track.loose.push({from: at, to: at + 1});
@@ -508,7 +508,7 @@ function timePlan(tree, draft) {
         }
         const duration = draft?.id === node.id ? draft.seconds : node.duration;
         if (node.kind === "block")
-            blocks[node.id] = {fixed: total, adjustable: pending.length > 0};
+            blocks[node.id] = {fixed: total, slack: 0, duration};
         if (duration != null) {
             const remaining = duration - total;
             if (remaining < 0)
@@ -524,8 +524,11 @@ function timePlan(tree, draft) {
             } else if (node.kind === "block") {
                 if (pending.length)
                     issues.push(label + " · " + pending.length + " slides without a duration");
-                else if (remaining > 0)
+                else if (remaining > 0) {
                     issues.push(label + " · " + clock(remaining) + " unallocated");
+                    blocks[node.id].slack = remaining;
+                    total = duration;
+                }
                 // An ancestor cannot assign time inside a block with its own exhausted budget.
                 pending = [];
             }

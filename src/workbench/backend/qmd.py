@@ -249,13 +249,13 @@ def unescaped(text):
 
 
 def duration_seconds(value):
-    """Positive whole seconds, with a suffix or a minutes:seconds clock."""
-    found = re.fullmatch(r"([0-9]{1,9})\s*(s|sec|min|h)|([0-9]{1,11}):([0-5][0-9])", value.strip())
+    """Positive whole seconds, from minutes by default, a suffix or a minutes:seconds clock."""
+    found = re.fullmatch(r"([0-9]{1,9})(?:\s*(s|sec|min|h))?|([0-9]{1,11}):([0-5][0-9])", value.strip())
     if not found:
         return None
     if found[3] is not None:
         return (int(found[3]) * 60 + int(found[4])) or None
-    return (int(found[1]) * {"s": 1, "sec": 1, "min": 60, "h": 3600}[found[2]]) or None
+    return (int(found[1]) * {"s": 1, "sec": 1, "min": 60, "h": 3600}[found[2] or "min"]) or None
 
 
 def read_duration(node, values):
@@ -1123,8 +1123,17 @@ def set_duration(document, identifier, value):
             written = written.replace("<!--", "<!~~").replace("-->", "~~>")
         if at and not lines[at - 1].endswith(("\n", "\r")):
             lines[at - 1] += newline
-        lines.insert(at, written + newline)
-        if not block and node.marker == "implicit" and any(n.kind == "block" and n.head_end == at
+        if fields:
+            original = document.lines[at]
+            opening, tail = original.split(":", 1)
+            closer = "~~>" if not block and node.opening is not None else "-->"
+            previous, ending = tail.split(closer, 1)
+            leading = previous[:len(previous) - len(previous.lstrip())]
+            trailing = previous[len(previous.rstrip()):] if previous.strip() else ""
+            lines.insert(at, opening + ":" + leading + label + trailing + closer + ending)
+        else:
+            lines.insert(at, written + newline)
+        if not fields and not block and node.marker == "implicit" and any(n.kind == "block" and n.head_end == at
                                                for n in document.root.walk()):
             lines.insert(at, newline)
     result = "".join(lines)
