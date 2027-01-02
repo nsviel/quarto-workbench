@@ -220,14 +220,6 @@ FloatingWindow {
         return {doc: path, id: visits[path]?.id ?? "", hash: visits[path]?.hash ?? ""};
     }
 
-    // Chosen among the presentations of Overview: the active one already is only brought into view.
-    function showPresentation(path) {
-        if (path === doc)
-            board.showColumn(path);
-        else
-            switchPresentation(path);
-    }
-
     function switchPresentation(path) {
         if (path === doc)
             return;

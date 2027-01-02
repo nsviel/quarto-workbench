@@ -434,7 +434,12 @@ ShellRoot {
         function toggleDisplayed(document: string): void {
             openFilter();
             const item = filterEntries().find(entry => entry.entry.name === document);
-            mouse.mouseClick(named(item, "displayToggle"));
+            const color = String(item.background.color);
+            const icon = named(item, "displayToggle");
+            mouse.mouseMove(icon, icon.width / 2, icon.height / 2);
+            if (String(item.background.color) !== color)
+                throw new Error("Presentation row changes background on icon hover");
+            mouse.mouseClick(item, item.width / 2, item.height / 2);
             closeFilter();
         }
         function shownState(): string {
@@ -1281,15 +1286,6 @@ ShellRoot {
             closeFilter();
             return result;
         }
-        function chooseEntry(label: string): bool {
-            openFilter();
-            const found = filterEntries().find(item => item.entry.label === label);
-            if (found)
-                mouse.mouseClick(found, 120, found.height / 2);
-            closeFilter();
-            return !!found;
-        }
-
         // How far the tree of Edit mode is scrolled, after moving it by `step`.
         function treeScroll(step: int): int {
             const view = pane("StructurePane").views()[0];

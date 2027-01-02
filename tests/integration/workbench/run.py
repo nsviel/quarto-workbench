@@ -2355,24 +2355,24 @@ def columns_scenario(session):
         return json.loads(session.call("project"))
 
     assert [entry[0] for entry in project()] == names, project()
-    assert session.call("chooseEntry", "CM5").strip() == "true"
-    until(lambda s, c: s["editor"].startswith("## CM5 only") and c["board"] > 0, "chosen and brought into view")
+    active = session.state()["doc"]
+    session.call("toggleDisplayed", "CM5")
+    until(lambda s, c: len(c["views"]) == 6 and s["doc"] == active, "hidden without activating")
+    session.call("toggleDisplayed", "CM5")
+    until(lambda s, c: len(c["views"]) == 7 and s["doc"] == active, "shown without activating")
+    session.call("pressRow", "CM5", "CM5 only", "false")
+    until(lambda s, c: s["editor"].startswith("## CM5 only") and c["board"] > 0, "chosen from the column")
     board = columns()
     fifth = column("CM5")
     assert board["board"] <= fifth["x"] and fifth["x"] + fifth["width"] <= board["board"] + board["width"] + 1, board
     assert fifth["active"] and not column("CM1")["active"], board
     assert [entry[0] for entry in project() if entry[1]] == ["CM5"], project()
-    # The active one is only scrolled back to.
-    session.call("wheel", "CM3", 6000, 0)
-    until(lambda s, c: c["board"] == 0, "scrolled away")
-    assert session.call("chooseEntry", "CM5").strip() == "true"
-    until(lambda s, c: c["board"] > 0, "shown again")
     # The cursor goes from one column to the next.
     session.call("walk", "1")
     session.wait(lambda s: s["doc"] == str(several / "a.qmd") and s["primary"] == "s1", "next column")
     session.call("walk", "-1")
     session.wait(lambda s: s["editor"].startswith("## CM5 only"), "and back")
-    assert session.call("chooseEntry", "CM6 · b").strip() == "true"
+    choose(session, "CM6 · b")
     session.wait(lambda s: s["doc"] == str(several / "b.qmd"), "the other one of the context")
     session.call("pressRow", "CM6 · b", "Upsilon", "false")
     session.wait(lambda s: s["editor"].startswith("## Upsilon"), "a slide of it")
@@ -2390,11 +2390,11 @@ def columns_scenario(session):
     # A presentation is come back to where it was left.
     session.call("pressRow", "CM1", "Alpha", "false")
     session.wait(lambda s: s["editor"].startswith("## Alpha"), "elsewhere")
-    assert session.call("chooseEntry", "CM6 · b").strip() == "true"
+    choose(session, "CM6 · b")
     session.wait(lambda s: s["editor"].startswith("## Upsilon"), "back where it was left")
 
     # The tree keeps its scroll, away from the selection, over a round trip through Overview.
-    session.call("chooseEntry", "CM3")
+    choose(session, "CM3")
     session.wait(lambda s: s["editor"].startswith("## Slide 00"), "the long one")
     assert session.call("click", "Editor").strip() == "true"
     session.settle()
@@ -3019,11 +3019,11 @@ exec "{shutil.which('q2')}" "$@"
     session.call("select", "Gamma", "single")
     session.wait(lambda s: s["editor"].startswith("## Gamma"), "a slide of the first")
 
-    # The folder refuses writes: neither the selector, nor a row of another presentation in Overview,
-    # nor the project panel leaves it.
+    # The folder refuses writes: the selector and rows of other presentations
+    # in Overview both keep the active document open.
     first.chmod(0o500)
     try:
-        for leave in ("selector", "row", "panel"):
+        for leave in ("selector", "row"):
             session.call("type", f"{leave} ")
             if leave == "selector":
                 choose(session, "CM2")
@@ -3031,10 +3031,7 @@ exec "{shutil.which('q2')}" "$@"
                 session.call("set", "overview", "true")
                 session.call("mode", "sheet")
                 session.settle()
-                if leave == "row":
-                    session.call("pressRow", "CM2", "Delta", "false")
-                else:
-                    assert session.call("chooseEntry", "CM2").strip() == "true", "presentation selector"
+                session.call("pressRow", "CM2", "Delta", "false")
             state = session.wait(lambda s: any(p[1].startswith("Not saved") for p in s["problems"])
                                  and not s["inFlight"], f"failed save by the {leave}")
             session.quiet(1)
@@ -3579,12 +3576,14 @@ def project_scenario(session, project):
     assert session.state()["doc"] == active, "Overview keeps the document"
     session.call("set", "toolsOpen", "false")
     for path in paths:
-        session.call("chooseEntry", view()["all"][paths.index(path)])
+        if session.state()["doc"] != str(session.course / path):
+            choose(session, path)
         rendered(path)
         restructure(session, path)
     if len(paths) > 1:
         sources = qualify_overview(session, paths)
-    session.call("chooseEntry", view()["all"][paths.index(Path(active).relative_to(session.course).as_posix())])
+    if session.state()["doc"] != active:
+        choose(session, Path(active).relative_to(session.course).as_posix())
     session.wait(lambda s: s["doc"] == active and s["render"] == "ok", "back", 180)
     session.call("set", "toolsOpen", "true")
     assert session.call("click", "Editor").strip() == "true"

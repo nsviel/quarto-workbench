@@ -5,8 +5,7 @@ import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
 
-// Which presentations Overview shows, one switch each. Apart from the active one, which a click on
-// a name chooses; nothing is written in them.
+// Each row controls whether its presentation is shown in Overview.
 Shared.PopupActionButton {
     id: root
 
@@ -70,7 +69,7 @@ Shared.PopupActionButton {
                 model: root.entries.length
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                delegate: Rectangle {
+                delegate: ItemDelegate {
                     id: line
                     required property int index
                     readonly property var entry: root.entries[index]
@@ -79,37 +78,41 @@ Shared.PopupActionButton {
                     objectName: "filterEntry"
                     width: list.width
                     height: 42
-                    radius: Shared.Config.controlRadius
-                    color: pointer.containsMouse ? Shared.Config.surfaceHover
-                        : entry.shown ? Shared.Config.accentSurface : "transparent"
+                    padding: 0
+                    hoverEnabled: true
+                    Accessible.name: entry.label
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.checkable: true
+                    Accessible.checked: entry.shown
+                    onClicked: root.app.toggleDisplayed(entry.path)
 
-                    MouseArea {
-                        id: pointer
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: root.app.showPresentation(line.entry.path)
+                    background: Rectangle {
+                        radius: Shared.Config.controlRadius
+                        color: line.entry.shown ? Shared.Config.accentSurface : "transparent"
+                        border.width: line.visualFocus ? Shared.Config.borderWidth : 0
+                        border.color: Shared.Config.textPrimary
                     }
-                    Shared.PopupActionButton {
-                        objectName: "displayToggle"
-                        x: 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        compact: true
-                        quiet: true
-                        glyph: line.entry.shown ? "\uea70" : "\ueae7"
-                        foreground: line.entry.shown ? Shared.Config.textPrimary : Shared.Config.textMuted
-                        tooltip: line.entry.shown ? "Shown in Overview: leave it out" : "Left out of Overview: show it"
-                        onClicked: root.app.toggleDisplayed(line.entry.path)
-                    }
-                    Shared.Caption {
-                        objectName: "entryName"
-                        x: 34
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - x - Shared.Config.controlSpacing
-                        text: line.entry.label
-                        color: line.entry.shown ? Shared.Config.textPrimary : Shared.Config.textMuted
+                    contentItem: Item {
+                        Shared.Caption {
+                            objectName: "displayToggle"
+                            x: 2
+                            width: Shared.Config.controlHeight
+                            height: parent.height
+                            horizontalAlignment: Text.AlignHCenter
+                            font.pixelSize: Shared.Config.iconSize
+                            text: line.entry.shown ? "\uea70" : "\ueae7"
+                            color: line.entry.shown ? Shared.Config.textPrimary : Shared.Config.textMuted
+                        }
+                        Shared.Caption {
+                            x: 34
+                            height: parent.height
+                            width: parent.width - x - Shared.Config.controlSpacing
+                            text: line.entry.label
+                            color: line.entry.shown ? Shared.Config.textPrimary : Shared.Config.textMuted
+                        }
                     }
                     Shared.StatusTooltip {
-                        visible: pointer.containsMouse
+                        visible: line.hovered
                         text: line.entry.relative
                     }
                 }

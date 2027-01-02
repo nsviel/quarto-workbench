@@ -167,13 +167,6 @@ Item {
         return true;
     }
 
-    // The header of the column of a presentation, scrolled into view.
-    function showColumn(path) {
-        const index = rows.findIndex(row => row.column && row.doc === path);
-        if (index >= 0)
-            showRow(index);
-    }
-
     function renamed(map) {
         const next = Object.assign({}, moves);
         for (const old in map) {

@@ -273,12 +273,10 @@ Implicit block durations are calculated without editing the QMD.
 
 #### Presentations shown
 
-**Presentations**, at the right of the header, lists every presentation with a
-switch saying whether Overview shows it, **All** and **None**, and the slides of
-the project and of those shown. A click on a name makes it active. This is apart
-from the active one, which may be left out (no key then acts on it), is
-remembered for each project, and writes nothing in any file. A new presentation
-is shown.
+**Presentations**, at the right of the header, lists every presentation with
+its visibility in Overview, plus **All** and **None**. Click anywhere on a row
+to change its visibility. The active presentation keeps its selection when
+left out. Visibility is remembered per project. New presentations are shown.
 
 #### Block titles and descriptions
 
