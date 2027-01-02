@@ -310,6 +310,10 @@ Item {
                 }
             }
 
+            DragSourceVeil {
+                visible: root.pane.dragVeil(line.row, line.covered)
+            }
+
             Rectangle {
                 objectName: "insertionLine"
                 visible: line.insertion
@@ -419,7 +423,8 @@ Item {
                         || ["course", "document", "cover", "title"].includes(pressedRow.kind)
                         || !root.pane.isSelected(pressedRow))
                     return;
-                root.pane.startDrag(pressedRow);
+                const item = root.itemAt(indexAt(origin.y));
+                root.pane.startDrag(pressedRow, item?.row === pressedRow ? item : null);
             }
             root.pane.dragTo(mapToItem(root.pane, mouse.x, mouse.y), !!(mouse.modifiers & Qt.ControlModifier));
         }

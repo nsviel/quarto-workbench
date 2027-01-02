@@ -81,4 +81,7 @@ Rectangle {
         anchors.fill: parent
         color: root.selected ? Shared.Config.accent : Shared.Config.accentHover
     }
+    DragSourceVeil {
+        visible: root.pane.dragVeil(root.row, root.covered)
+    }
 }

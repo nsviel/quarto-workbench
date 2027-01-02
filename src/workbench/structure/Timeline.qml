@@ -862,6 +862,10 @@ Item {
                                     text: "󰦨"
                                     color: Shared.Config.timelineBlockInk
                                 }
+                                DragSourceVeil {
+                                    visible: root.pane.dragVeil(segment.row, !!segment.row && root.pane.covered[segment.row.id] === true)
+                                }
+
                                 Rectangle {
                                     objectName: "insertionLine"
                                     visible: root.pane.dragging && root.pane.lineIndex === segment.at
@@ -1056,6 +1060,7 @@ Item {
         anchors.topMargin: root.rulerHeight
         pane: root.pane
         keyboard: keys
+        itemOf: index => root.itemAt(index)
         indexOf: (x, y) => root.indexAt(x, y + root.rulerHeight)
         control: (row, x, y) => {
             const item = row.group ? root.itemAt(indexOf(x, y)) : null;

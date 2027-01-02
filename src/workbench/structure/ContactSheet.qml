@@ -257,6 +257,8 @@ Item {
             height: entry.cells ? Math.round(root.cellWidth / ratio) + root.gap + lead
                 : root.groupHeight + (headRow?.node?.description ? root.aboutHeight : 0)
 
+            readonly property Item dragHeader: group
+
             function cellOf(index) {
                 if (!entry.cells)
                     return index === entry.head ? line : null;
@@ -336,6 +338,10 @@ Item {
                     color: Shared.Config.textSecondary
                     font.pixelSize: Shared.Config.popupFontMini
                 }
+                DragSourceVeil {
+                    visible: root.pane.dragVeil(group.row, !!group.row && root.pane.covered[group.row.id] === true)
+                }
+
                 Rectangle {
                     objectName: "insertionLine"
                     visible: !!group.row && root.pane.dragging && root.pane.lineIndex === line.entry.head
@@ -391,6 +397,10 @@ Item {
         pane: root.pane
         keyboard: list
         // In the coordinates of the whole view, header included.
+        itemOf: index => {
+            const item = root.itemAt(index);
+            return item?.dragHeader ?? item;
+        }
         indexOf: (x, y) => root.indexAt(x, y + list.y)
         control: (row, x, y) => {
             if (root.onFold(row, x))

@@ -476,9 +476,21 @@ Item {
 
     // --- Drag and drop --------------------------------------------------------------------------
 
-    function startDrag(row) {
+    property var draggedRows: new Set()
+    readonly property Item dragVisual: preview.visual
+    readonly property string dragLabel: preview.label
+
+    function dragVeil(row, covered) {
+        return !preview.pending && dragging && row?.doc === dragDoc
+            && (draggedRows.has(row.id) || (overview && row.kind === "section"
+                && draggedRows.has(row.slide?.id)) || covered);
+    }
+
+    function startDrag(row, item) {
         dragDoc = row.doc;
         dragIds = app.selection.filter(id => id !== "doc" && id !== "title");
+        draggedRows = new Set(dragIds);
+        preview.capture(item);
     }
 
     function dragTo(point, copy) {
@@ -496,6 +508,8 @@ Item {
 
     function cancelDrag() {
         dragIds = [];
+        draggedRows = new Set();
+        preview.clear();
         dropIndex = -1;
         lineIndex = -1;
         dropProblem = null;
@@ -882,24 +896,9 @@ Item {
         color: Shared.Config.textMuted
     }
 
-    Rectangle {
-        visible: root.dragging
-        x: root.pointer.x + 14
-        y: root.pointer.y + 8
-        width: ghost.implicitWidth + 16
-        height: 24
-        color: Shared.Config.surfaceControl
-        border.color: Shared.Config.accent
-        Shared.Caption {
-            id: ghost
-            objectName: "dragLabel"
-            anchors.centerIn: parent
-            text: root.dropProblem || (root.dragCopy ? "Copy " : "Move ") + root.dragIds.length
-                + (root.dragIds.length === 1 ? " item" : " items")
-                + (root.dropDoc ? " to " + root.app.documentLabel(root.dropDoc) : "")
-                + (root.dragCopy ? "" : " · Ctrl to copy")
-            color: root.dropProblem ? Shared.Config.danger : Shared.Config.textPrimary
-        }
+    DragPreview {
+        id: preview
+        pane: root
     }
 
     Shared.ActionMenu {

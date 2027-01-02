@@ -1143,6 +1143,37 @@ ShellRoot {
             shell.held = rowPoint(to, target, ratio);
             mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
         }
+        function editorDragHold(title: string, target: string): void {
+            const tree = named(window.contentItem, "tree");
+            const point = (name, ratio) => {
+                const index = tree.pane.rows.findIndex(row => row.title === name);
+                const item = tree.itemAt(index);
+                return item.mapToItem(window.contentItem, item.width / 2, item.height * ratio);
+            };
+            const from = point(title, 0.5);
+            mouse.mousePress(window.contentItem, from.x, from.y);
+            mouse.mouseMove(window.contentItem, from.x + 20, from.y + 4, -1, Qt.LeftButton);
+            shell.held = point(target, 0.2);
+            mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
+        }
+        function dragAppearance(document: string, title: string): string {
+            const board = named(window.contentItem, window.overview ? "overview" : "tree");
+            const preview = (window.overview ? board : board.pane).dragVisual;
+            if (!preview.visible)
+                return "null";
+            const picture = named(preview, "dragPicture");
+            const index = board.rows?.findIndex(row => row.title === title
+                && window.documentPath(row.doc) === document) ?? board.pane.rows.findIndex(row => row.title === title);
+            const item = window.overview ? board.viewOf(index)?.itemAt(index) : board.itemAt(index);
+            const source = item?.dragHeader ?? item;
+            const veil = source ? named(source, "dragSourceVeil") : null;
+            const point = preview.mapToItem(window.contentItem, 0, 0);
+            return JSON.stringify({snapshot: String(picture.source), picture: picture.visible ? [picture.width, picture.height] : null,
+                source: source ? [source.width, source.height] : null, dimmed: !!veil?.visible,
+                opacity: preview.opacity, enabled: preview.enabled,
+                offset: [Math.round(point.x - held.x), Math.round(point.y - held.y)],
+                size: [preview.width, preview.height]});
+        }
         // Held near the foot of a column, where it scrolls by itself.
         function dragFoot(document: string, title: string): void {
             const from = rowPoint(document, title, 0.5);
@@ -1172,6 +1203,10 @@ ShellRoot {
             shell.held = Qt.point(board.mapToItem(window.contentItem, board.width - 12, 0).x, from.y);
             mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
         }
+        function moveHeld(dx: int, dy: int): void {
+            shell.held = Qt.point(held.x + dx, held.y + dy);
+            mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
+        }
         function release(modifiers: int): void {
             mouse.mouseRelease(window.contentItem, held.x, held.y, Qt.LeftButton, modifiers);
         }
@@ -1196,7 +1231,7 @@ ShellRoot {
             visit(tree);
             return JSON.stringify({selected: titles(window.selection), covered: titles(Object.keys(tree.covered)),
                 cut: titles(window.cutIds), dragging: tree.dragging, lines: lines.length,
-                label: tree.dragging ? named(tree, "dragLabel").text : "",
+                label: tree.dragging ? tree.dragLabel : "",
                 line: tree.dragging && tree.lineIndex >= 0 && !tree.dropProblem
                     ? [tree.rows[tree.lineIndex].title, tree.lineBelow, tree.lineDepth - 2] : null});
         }

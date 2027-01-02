@@ -2470,6 +2470,23 @@ ESCAPE, DELETE, UP, DOWN, CONTROL_KEY = 0x01000000, 0x01000007, 0x01000013, 0x01
 LEFT, RIGHT = 0x01000012, 0x01000014
 
 
+def drag_appearance(session, document, title, compact=False):
+    def ready():
+        visual = json.loads(session.call("dragAppearance", document, title))
+        return visual if visual and visual["picture"] else None
+
+    visual = session.until(ready, "live drag preview", 5, lambda: session.call("dragAppearance", document, title))
+    width, height = visual["picture"]
+    source_width, source_height = visual["source"]
+    assert visual["dimmed"] and not visual["enabled"] and 0 < visual["opacity"] < 1, visual
+    assert 0 < width <= source_width + 1 and 0 < height <= source_height + 1, visual
+    assert abs(height - width * source_height / source_width) <= 1, visual
+    if compact:
+        assert width <= 220 and height <= 110, visual
+    for offset, size, gap in zip(visual["offset"], visual["size"], (14, 16)):
+        assert abs(offset - gap) <= 1 or -size - gap - 1 <= offset <= 0, visual
+
+
 def structure_scenario(session):
     """Sections, clipboard, ranges and drag and drop in the Contact Sheet: exact sources, one undo step each."""
     course = session.course
@@ -2609,6 +2626,7 @@ def structure_scenario(session):
     session.call("dragHold", "Deck", "Epsilon", "Deck", "Part one", 0.8)
     now = view()
     assert now["line"] == ["Part one", True, 0] and now["lines"] == 1 and now["label"].startswith("Move 1 item"), now
+    drag_appearance(session, "CM/CM1/index.qmd", "Epsilon")
     # Ctrl tells a copy from a move while held; Esc gives the drag up.
     session.call("keyDown", CONTROL_KEY)
     until(lambda v: v["label"] == "Copy 1 item", "copy announced")
@@ -2619,6 +2637,19 @@ def structure_scenario(session):
     session.call("release", 0)
     session.quiet(0.5)          # nothing must be written
     assert deck.read_text() == STRUCTURED
+
+    assert json.loads(session.call("dragAppearance", "", "")) is None
+    pick("Alpha")
+    press("Beta", CTRL)
+    session.call("dragHold", "Deck", "Alpha", "CM2", "CM2", 0.5)
+    assert view()["label"].startswith("Move 2 items"), view()
+    drag_appearance(session, "CM/CM1/index.qmd", "Alpha", compact=True)
+    session.call("release", 0)
+    session.wait(lambda s: all("## " + title in other.read_text() for title in ("Alpha", "Beta")),
+                 "both slides transferred")
+    command("Z")
+    session.wait(lambda s: deck.read_text() == STRUCTURED and "## Alpha" not in other.read_text(),
+                 "multiple transfer undone")
 
     # An external change during a drag gives it up.
     session.call("dragHold", "Deck", "Epsilon", "Deck", "Alpha", 0.2)
@@ -4283,7 +4314,9 @@ def modes_scenario(session):
     assert written in session.first.read_text(), session.first.read_text()
     session.call("undo", "false")
     session.wait(lambda s: session.first.read_text() == described, "moved back")
-    session.call("pointerDrag", "CM/CM1/index.qmd", "Intro", "CM/CM2/index.qmd", "CM/CM2/index.qmd", "0.5")
+    session.call("dragHold", "CM/CM1/index.qmd", "Intro", "CM/CM2/index.qmd", "CM/CM2/index.qmd", "0.5")
+    drag_appearance(session, "CM/CM1/index.qmd", "Intro")
+    session.call("release", 0)
     session.wait(lambda s: written in session.second.read_text() and "title: Intro" not in session.first.read_text(),
                  "block and description on the other track")
     session.call("undo", "false")
@@ -4660,6 +4693,14 @@ secret
     assert session.call("click", "Unfold all").strip() == "true"
     shows(every, opened_, "all unfolded")
 
+    session.call("set", "overview", "false")
+    session.call("editorDragHold", "Lead", "First")
+    drag_appearance(session, "", "Lead")
+    session.call("keyWith", ESCAPE, 0)
+    session.call("release", 0)
+    assert json.loads(session.call("dragAppearance", "", "")) is None
+    assert deck.read_text() == GROUPED
+
 
 def indicators_scenario(session):
     """The counts of Overview: at each level, after edits, undo, outside changes and transfers."""
@@ -4987,6 +5028,25 @@ def scale_scenario(session):
     print(f"scale: {count - before} captured for the Contact Sheet, cache {count} files {size / 1e6:.1f} MB; memory "
           f"{memory(session)}", flush=True)
     assert count < 120, ("captures beyond what is in view", count)
+
+    # Repeated real mouse moves on a large deck reuse the same preview and loaded pictures.
+    path = "CM1/index.qmd"
+    sources = json.loads(session.call("pictures"))["sources"]
+    session.call("dragHold", path, "Slide 2", path, "Slide 3", 0.5)
+    drag_appearance(session, path, "Slide 2")
+    visual = lambda: json.loads(session.call("dragAppearance", path, "Slide 2"))
+    snapshot = visual()["snapshot"]
+    session.call("watchGaps")
+    for step in range(24):
+        session.call("moveHeld", 6 if step % 2 == 0 else -6, 0)
+    gap = float(session.call("longestGap"))
+    assert visual()["snapshot"] == snapshot and visual()["dimmed"], "drag preview was replaced"
+    assert json.loads(session.call("pictures"))["sources"] == sources, "drag changed thumbnail sources"
+    assert gap < 120, ("interface gap during drag in ms", gap)
+    print(f"scale: 24 drag moves, longest interface gap {gap:.0f} ms, same preview and thumbnails", flush=True)
+    session.call("keyWith", ESCAPE, 0)
+    session.call("release", 0)
+    assert visual() is None
 
     # Scrolling through: what is passed over is given up.
     session.call("watchGaps")

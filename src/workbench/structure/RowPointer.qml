@@ -8,6 +8,7 @@ MouseArea {
     required property var pane
     required property Item keyboard     // what takes the keys once something is pressed
     readonly property var app: pane.app
+    property var itemOf: index => null
     property var indexOf: (x, y) => -1
     // What of a row acts by itself, such as the triangle of a block: true when it has.
     property var control: (row, x, y) => false
@@ -79,7 +80,8 @@ MouseArea {
             if (Math.abs(mouse.x - origin.x) + Math.abs(mouse.y - origin.y) < 10
                     || ["document", "title"].includes(pressedRow.kind) || !pane.isSelected(pressedRow))
                 return;
-            pane.startDrag(pressedRow);
+            const item = itemOf(indexOf(origin.x, origin.y));
+            pane.startDrag(pressedRow, item?.row === pressedRow ? item : null);
         }
         pane.dragTo(mapToItem(pane, mouse.x, mouse.y), !!(mouse.modifiers & Qt.ControlModifier));
     }
