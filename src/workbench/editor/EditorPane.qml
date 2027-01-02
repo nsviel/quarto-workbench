@@ -706,6 +706,41 @@ Item {
         field.forceActiveFocus();
     }
 
+    function openStructures(x, y, position) {
+        if (field.readOnly || !snippetSession.structures.length)
+            return;
+        completions = [];
+        const text = field.text;
+        const viewToken = token;
+        const selectedRange = hasSelection() ? root.selectedRange() : null;
+        const from = selectedRange ? offsetOf(selectedRange.from) : position;
+        let to = selectedRange ? offsetOf(selectedRange.to) : position;
+        // Keep the final line break at the boundary, outside the structure.
+        if (to > from && text[to - 1] === "\n")
+            --to;
+        const selected = textBetween(from, to, text);
+        structureMenu.entries = snippetSession.structures.map(snippet => ({text: snippet.label, run: () => {
+            whenSaved(() => {
+                if (field.readOnly || token !== viewToken || field.text !== text)
+                    return;
+                snippetSession.end();
+                field.forceActiveFocus();
+                const result = Snippets.structure(snippet, text, from, to, selected);
+                const before = text.slice(from, to).replace(/\n/g, "\u2029");
+                snippetSession.apply(result, from, to,
+                    (at, replacement) => highlight.item?.replace(at, before, replacement));
+                flush();
+            });
+        }}));
+        structureMenu.openAt(field, x, y);
+    }
+
+    Shared.ActionMenu {
+        id: structureMenu
+        objectName: "qmdStructureMenu"
+        parent: root
+    }
+
     // A square in the room the highlighter opens before each colour value.
     function placeColors() {
         const room = 14;
@@ -1318,6 +1353,13 @@ Item {
                         acceptedButtons: Qt.LeftButton
                         onActiveChanged: if (active)
                             root.structural = false
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: !field.readOnly
+                        acceptedButtons: Qt.RightButton
+                        onClicked: mouse => root.openStructures(mouse.x, mouse.y,
+                            field.positionAt(mouse.x, mouse.y))
                     }
                     // Moving the cursor leaves the structure.
                     onCursorPositionChanged: {

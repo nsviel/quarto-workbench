@@ -1,5 +1,7 @@
 {
   "Fragment": {
+    "structure": 4,
+    "label": "Fragment",
     "prefix": "frag",
     "body": [
       "::: {.fragment}",
@@ -27,6 +29,8 @@
     "description": "Quarto block"
   },
   "Python Block": {
+    "structure": 1,
+    "label": "Code block",
     "prefix": "python",
     "body": [
       "```{python}",
@@ -146,6 +150,8 @@
     ]
   },
   "Column": {
+    "structure": 2,
+    "label": "Columns 50/50",
     "prefix": "column",
     "body": [
       ":::: {.columns}",
@@ -154,6 +160,26 @@
       ":::",
       "",
       "::: {.column width=\"50%\"}",
+      "${0}",
+      ":::",
+      "::::"
+    ]
+  },
+  "Three equal columns": {
+    "structure": 3,
+    "label": "Three equal columns",
+    "prefix": "columns3",
+    "body": [
+      ":::: {.columns}",
+      "::: {.column width=\"33.33%\"}",
+      "${1}",
+      ":::",
+      "",
+      "::: {.column width=\"33.33%\"}",
+      "${2}",
+      ":::",
+      "",
+      "::: {.column width=\"33.33%\"}",
       "${0}",
       ":::",
       "::::"

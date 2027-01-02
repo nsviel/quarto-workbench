@@ -7,8 +7,39 @@ const word = /[A-Za-z0-9_\u00c0-\u024f]/;
 
 // Longest prefixes first, so that "->" wins over "-" and "/BLOC" over "BLOC".
 function parse(text) {
-    return Object.values(JSON.parse(text)).map(item => ({prefix: item.prefix, body: [].concat(item.body)}))
+    return Object.values(JSON.parse(text)).map(item => Object.assign(item, {body: [].concat(item.body)}))
         .sort((a, b) => b.prefix.length - a.prefix.length);
+}
+
+// Put block delimiters on their own lines. The selection goes in the first field as literal text.
+function structure(snippet, text, from, to, selected) {
+    const lineStart = from ? text.lastIndexOf("\n", from - 1) + 1 : 0;
+    const before = text.slice(lineStart, from);
+    const indent = /^[ \t]*/.exec(text.slice(lineStart))[0];
+    const previousStart = lineStart > 1 ? text.lastIndexOf("\n", lineStart - 2) + 1 : 0;
+    const previous = text.slice(previousStart, Math.max(0, lineStart - 1));
+    const prefix = before.trim() ? "\n\n" + indent
+        : previous.trim() ? "\n" + indent : indent.slice(before.length);
+    const suffix = to < text.length && text[to] !== "\n" ? "\n\n" + indent : "";
+    const marker = snippet.body[0][0];
+    // Keep an enclosing fence longer than fences of the same kind in its contents.
+    const runs = new RegExp("^[ \\t]*(" + marker + "{3,})", "gm");
+    let longest = 0;
+    let run;
+    while ((run = runs.exec(selected)))
+        longest = Math.max(longest, run[1].length);
+    const extra = Math.max(0, longest - 2);
+    const body = snippet.body.map(line => line.startsWith(marker) ? marker.repeat(extra) + line : line);
+    const result = expand(body, indent);
+    const at = result.stops[0].ranges[0][0];
+    // The template already supplies the indentation of the first line of the field.
+    if (before.length < indent.length)
+        selected = selected.slice(indent.length - before.length);
+    result.text = prefix + result.text.slice(0, at) + selected + result.text.slice(at) + suffix;
+    const shift = prefix.length + selected.length;
+    for (const stop of result.stops)
+        stop.ranges = stop.ranges.map(([start, end]) => [start + shift, end + shift]);
+    return result;
 }
 
 // The snippet whose prefix ends `before`, the line up to the cursor. A word prefix must not end a

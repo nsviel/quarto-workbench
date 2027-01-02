@@ -1098,6 +1098,22 @@ ShellRoot {
             mouse.mouseClick(field, at.x, at.y + at.height / 2);
         }
 
+        function qmdStructureMenu(): string {
+            const editor = pane("EditorPane");
+            const field = editor.textField;
+            const at = field.cursorRectangle;
+            mouse.mouseClick(field, at.x + 1, at.y + at.height / 2, Qt.RightButton);
+            const menu = Array.from(editor.data).find(item => item.objectName === "qmdStructureMenu");
+            return JSON.stringify(menu.visible ? Array.from({length: menu.count},
+                (_, index) => menu.itemAt(index).text) : []);
+        }
+
+        function pickQmdStructure(index: int): void {
+            const menu = Array.from(pane("EditorPane").data)
+                .find(item => item.objectName === "qmdStructureMenu");
+            mouse.mouseClick(menu.itemAt(index));
+        }
+
         // A slide of several parts: what is shown, and its rows of the structure.
         function parts(): string {
             const tree = pane("StructurePane");

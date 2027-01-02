@@ -10,6 +10,8 @@ Item {
 
     required property var field         // the TextEdit
     property var snippets: []
+    readonly property var structures: snippets.filter(item => item.structure)
+        .sort((a, b) => a.structure - b.structure)
     property var stops: []              // the fields still to fill, while there are several
     property int index: 0
     property string seen: ""
@@ -53,18 +55,24 @@ Item {
             return false;
         const result = Snippets.expand(snippet.body, /^[ \t]*/.exec(before)[0]);
         const from = at - snippet.prefix.length;
+        apply(result, from, at);
+        return true;
+    }
+
+    function apply(result, from, to, replace) {
         // A snippet inside a field comes before the fields that were still to fill.
         const rest = stops.slice(index + 1);
         stops = rest;
         index = -1;
         expanding();
-        field.remove(from, at);
-        field.insert(from, result.text);
+        if (!replace?.(from, result.text)) {
+            field.remove(from, to);
+            field.insert(from, result.text);
+        }
         const added = result.stops.map(stop => ({placeholder: stop.placeholder,
             ranges: stop.ranges.map(range => [from + range[0], from + range[1]])}));
         stops = added.concat(rest);
         show(0);
-        return true;
     }
 
     function next() {
