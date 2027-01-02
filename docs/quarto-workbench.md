@@ -970,14 +970,23 @@ over approximately 15 KB can be discussed without offering a replacement.
 **Extensions** uses the `_extensions/` directory of that compilation context and
 is disabled if the directory is absent or inaccessible. Hover over the context
 selector to see the logical path, the physical directory if different, and any
-Git worktree boundary. Each request includes an inventory of supported sources
-in the directory and as much UTF-8 source as fits in the request. Mention a
-relative path in the prompt to give that file priority. A proposed edit must
-name one file whose full source was included. This workflow replaces an
-existing file after review, checks its bytes and identity and the Git boundary,
-and saves a before image under the Workbench XDG state directory. Use the usual
-editor and Git workflow for creating or deleting files, repository operations,
-and work that spans several source files.
+Git worktree boundary. In **Extensions**, Codex can call Workbench tools to
+list, read and search sources and inspect local Git history and working diffs.
+The transport uses the same app-server tool protocol as Organide. The Codex
+process stays in the existing isolated provider sandbox. The Workbench tools
+check paths and keep proposed changes in memory until **Review changes** is
+applied. They can replace several existing UTF-8 sources or create files in
+existing directories, with one review and the existing guarded transaction.
+Qualification checks staged whitespace and Python syntax, and uses the installed
+Node.js or Lua compiler for supported JavaScript or Lua syntax. General shell
+execution, commits, pushes, deletions and crossing nested Git worktree
+boundaries are outside this tool profile.
+
+Claude and Codex requests with attachments use the excerpt workflow in
+Extensions. Those requests include a bounded inventory and source excerpts
+and can propose a replacement for one included file. The Claude adapter
+currently disables tools and MCP servers. The editorial scopes continue to
+use the structured-response adapters.
 
 Each conversation stays with the physical project or extensions directory where
 it started. Projects using the same physical extensions directory see the same

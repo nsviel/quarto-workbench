@@ -819,6 +819,16 @@ class Workbench:
         except (KeyError, OSError, UnicodeError, ValueError, render.RenderError) as error:
             emit("extensionSource", token=token, identity=identity, error=str(error))
 
+    def command_extension_apply_plan(self, identity, plan):
+        try:
+            directory = self.extension_contexts[identity]
+            recovery = STATE / "extension-recovery" / hashlib.sha256(os.fsencode(directory)).hexdigest()
+            contexts.apply_extension_plan(directory, plan, recovery)
+        except (KeyError, OSError, UnicodeError, ValueError, TypeError, qmd.EditError) as error:
+            emit("extensionApplied", error=str(error))
+        else:
+            emit("extensionApplied")
+
     def command_extension_apply(self, identity, name, base, text, fileIdentity, gitRoot):
         try:
             directory = self.extension_contexts[identity]

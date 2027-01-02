@@ -1,9 +1,11 @@
 """The compilation context and the one explicitly supported external resource root."""
 
+from contextlib import ExitStack
 import hashlib
 import os
 from pathlib import Path
 import stat
+import tempfile
 
 import project
 
@@ -128,3 +130,42 @@ def source_snapshot(directory, name, apply=None, recovery=None):
         return {"source": text, "fileIdentity": serialized, "gitRoot": boundary}
     finally:
         os.close(folder)
+
+
+def apply_extension_plan(directory, plan, recovery):
+    """Review publication uses the existing transaction with link-free, pinned parents."""
+    if not isinstance(plan, list) or not 1 <= len(plan) <= 12:
+        raise ValueError("Invalid extension review plan.")
+    targets, changes, creates, owners = set(), {}, {}, {}
+    with ExitStack() as stack:
+        staging = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="qwb-extension-review-")))
+        for index, entry in enumerate(plan):
+            path = source_path(directory, entry["path"])
+            text, before = entry["text"], entry["base"]
+            if path in targets or not isinstance(text, str) or len(text.encode()) > SOURCE_LIMIT or "\0" in text:
+                raise ValueError("Invalid or repeated extension source in the review.")
+            targets.add(path)
+            if (path.parent.resolve() != path.parent or git_boundary(path.parent) != entry["gitRoot"]
+                    or entry["gitRoot"] != git_boundary(directory)):
+                raise ValueError("The extension Git or directory boundary changed.")
+            descriptor = project.recovery_directory(path.parent)
+            stack.callback(os.close, descriptor)
+            target = Path(f"/proc/self/fd/{descriptor}") / path.name
+            if before is None:
+                if target.exists() or target.is_symlink():
+                    raise ValueError(f"{path.name} appeared since the proposal.")
+                source = staging / str(index)
+                source.write_text(text, encoding="utf-8")
+                creates[target] = source
+            else:
+                status = target.lstat()
+                identity = project.file_identity(status)
+                if (not stat.S_ISREG(status.st_mode) or [str(part) for part in identity] != entry["fileIdentity"]
+                        or project.read(target) != before):
+                    raise ValueError(f"{path.name} changed since the proposal.")
+                if "\r\n" in before and "\n" not in before.replace("\r\n", ""):
+                    text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+                if before.startswith("\ufeff") and not text.startswith("\ufeff"):
+                    text = "\ufeff" + text
+                changes[target], owners[target] = (before, text), identity
+        project.commit(changes, creates, course=directory, recovery=recovery, owners=owners)

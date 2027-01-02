@@ -28,6 +28,7 @@ from document_sheet import prepare_sheet
 from provider_network import Connect, ProviderProxy
 import claude_adapter
 import codex_adapter
+import extension_agent
 
 MAX_TEXT = 6000
 MAX_REQUEST = 24 * 1024
@@ -101,7 +102,7 @@ def attachment(request, directory, data=None):
     return [target], ""
 
 
-def sandbox(provider, directory, auth, proxy):
+def sandbox(provider, directory, auth, proxy, *, extension_tools=False):
     executable = provider.executable(sandboxed=True)
     if not executable.is_file():
         raise RequestError(f"{provider.LABEL} CLI is missing.")
@@ -118,7 +119,14 @@ def sandbox(provider, directory, auth, proxy):
     ]
     for key, value in provider.ENVIRONMENT.items():
         command += ["--setenv", key, value]
-    command += isolated_python([executable], (Path(__file__).resolve().with_name("providers") / "provider_network.py", "/runner.py"))
+    runtime = [executable]
+    if extension_tools:
+        tool_host = executable.resolve().with_name("codex-code-mode-host")
+        if not tool_host.is_file():
+            raise RequestError("The installed Codex package does not provide its extension tool host.")
+        runtime.append(tool_host)
+        command += ["--ro-bind", str(tool_host), "/codex-code-mode-host"]
+    command += isolated_python(runtime, (Path(__file__).resolve().with_name("providers") / "provider_network.py", "/runner.py"))
     ca = "/etc/ssl/certs/ca-certificates.crt"
     command += ["--ro-bind", ca, ca]
     return command + ["/usr/bin/python3", "-ISB", "/runner.py"]
@@ -156,8 +164,12 @@ def provider_turn(provider, request, directory, auth, *, probe=False, metadata=N
     working = directory / "work"
     working.mkdir()
     proxy_path = directory / "provider.sock"
-    command = sandbox(provider, working, auth, proxy_path)
-    if probe:
+    agent = request.get("extensionAgent") is True
+    command = (sandbox(provider, working, auth, proxy_path, extension_tools=True) if agent
+               else sandbox(provider, working, auth, proxy_path))
+    if agent:
+        command += codex_adapter.extension_command()
+    elif probe:
         (working / "schema.json").write_text(json.dumps(request["schema"]))
         command += ["--probe", provider.CREDENTIAL, request["deniedHost"], *request["hidden"]]
     elif metadata == "quota" and provider is claude_adapter:
@@ -187,13 +199,20 @@ def provider_turn(provider, request, directory, auth, *, probe=False, metadata=N
         thread = threading.Thread(target=proxy.serve_forever, daemon=True)
         thread.start()
         try:
-            with subprocess.Popen(command, stdin=subprocess.PIPE if metadata else subprocess.DEVNULL,
+            with subprocess.Popen(command, stdin=subprocess.PIPE if metadata or agent else subprocess.DEVNULL,
                                   stdout=subprocess.PIPE,
                                   stderr=None if probe else subprocess.DEVNULL, start_new_session=True,
                                   env={"PATH": "/usr/bin", "LANG": "C.UTF-8"}) as process:
                 try:
                     if probe:
                         return process.communicate(timeout=10)[0].decode().strip()
+                    if agent:
+                        sys.path.insert(0, str(HERE.parent / "workbench/backend"))
+                        sources = extension_agent.Sources(Path.cwd())
+                        text = json.dumps({"instruction": request["instruction"],
+                                           "conversation": request.get("conversation", [])}, ensure_ascii=False)
+                        return extension_agent.run(process, read_events(process, provider.LABEL, timeout=180),
+                                                   dict(request, prompt=text), sources)
                     if metadata:
                         reader = provider.read_models if metadata == "models" else provider.read_quota
                         return reader(process, read_events(process, provider.LABEL, timeout=12))
@@ -524,6 +543,13 @@ def main():
             raise RequestError(f"Invalid {provider.LABEL} reasoning selection.")
         enter_context(context)
         auth = provider.credential()
+        if request.get("extensionAgent") is True:
+            if (provider is not codex_adapter or not isinstance(context, dict) or context.get("mode") != "extensions"
+                    or request.get("file")):
+                raise RequestError("Extension agent tools require Codex and an Extensions context without attachments.")
+            with tempfile.TemporaryDirectory(prefix="quickshell-ai-", dir="/tmp") as directory:
+                emit(result=provider_turn(provider, request, Path(directory), auth))
+            return
         emit(progress=f"Preparing isolated {provider.LABEL} request…")
         with tempfile.TemporaryDirectory(prefix="quickshell-ai-", dir="/tmp") as directory:
             cache = None

@@ -38,7 +38,7 @@ def prepare(request, working, images):
     return codex_command(request.get("model"), images, request.get("effort"))
 
 
-def base_command():
+def base_command(*, extension_tools=False):
     command = [
         "/provider", "--ask-for-approval", "never", "--strict-config",
         "-c", 'forced_login_method="chatgpt"',
@@ -48,7 +48,8 @@ def base_command():
     ]
     for name in ("shell_tool", "apps", "plugins", "hooks", "multi_agent", "multi_agent_v2",
                  "remote_plugin", "skill_mcp_dependency_install", "code_mode", "code_mode_host"):
-        command += ["--disable", name]
+        if not extension_tools or name != "code_mode_host":
+            command += ["--disable", name]
     return command
 
 
@@ -63,6 +64,11 @@ def codex_command(model, images, effort=None):
     for path in images:
         command += ["--image", "/work/" + path.name]
     return command + ["-"]
+
+
+def extension_command():
+    return ["--rpc", *base_command(extension_tools=True), "-c", 'sandbox_mode="read-only"',
+            "app-server", "--listen", "stdio://"]
 
 
 def metadata_command():

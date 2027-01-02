@@ -21,7 +21,12 @@ Rectangle {
             return;
         proposal = value;
         done = callback;
-        lines = Logic.diff(value.base, value.text);
+        const reviewed = [];
+        if (value.extensionPlan) {
+            for (const entry of value.extensionPlan)
+                reviewed.push({mark: "", text: entry.path}, ...Logic.diff(entry.base ?? "", entry.text));
+        }
+        lines = value.extensionPlan ? reviewed : Logic.diff(value.base, value.text);
         visible = true;
         forceActiveFocus();
     }

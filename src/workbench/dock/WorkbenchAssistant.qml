@@ -204,6 +204,11 @@ AssistantPanel {
         root.proposal = null;
         root.target = null;
         if (root.extensions) {
+            if (root.turnSettings?.provider === "codex" && !String(file)) {
+                root.submit({version: 1, instruction, executionContext: root.execution,
+                    extensionAgent: true, context: {}, schema: {}});
+                return;
+            }
             root.extensionSnapshots = [];
             root.pendingExtension = {token: root.modeHost.nextToken(), instruction, file: String(file)};
             root.backend.send("extension_source", {identity: root.execution.identity,
@@ -266,6 +271,12 @@ AssistantPanel {
     }
 
     onReceived: result => {
+        if (root.extensions && Array.isArray(result?.changes) && typeof result.answer === "string") {
+            root.proposal = result.changes.length ? {title: "Extensions", identity: root.execution.identity,
+                extensionPlan: result.changes} : null;
+            root.complete(result.answer, false, !!root.proposal);
+            return;
+        }
         if (typeof result?.answer !== "string" || result.answer.length > 12000
                 || typeof result.replacement !== "string" || result.replacement.length > 40000) {
             root.complete("The provider returned an invalid answer.", true);

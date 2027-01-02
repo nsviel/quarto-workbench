@@ -2179,7 +2179,9 @@ FloatingWindow {
             id: reviewer
             anchors.fill: parent
             onApplied: proposal => {
-                if (proposal.extension) {
+                if (proposal.extensionPlan) {
+                    backend.send("extension_apply_plan", {identity: proposal.identity, plan: proposal.extensionPlan});
+                } else if (proposal.extension) {
                     backend.send("extension_apply", {identity: proposal.identity, name: proposal.name,
                         base: proposal.base, text: proposal.text, fileIdentity: proposal.fileIdentity,
                         gitRoot: proposal.gitRoot});

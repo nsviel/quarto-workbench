@@ -517,7 +517,7 @@ def remove_empty(folders):
             break
 
 
-def commit(changes, create_files=None, remove_files=None, *, course=None):
+def commit(changes, create_files=None, remove_files=None, *, course=None, recovery=None, owners=None):
     """Sync copies before text, then retire unused resources.
 
     Roll back in reverse order on a reported failure. Stop rollback if an
@@ -525,16 +525,17 @@ def commit(changes, create_files=None, remove_files=None, *, course=None):
     atomic across process or machine failure.
     """
     create_files, remove_files = create_files or {}, remove_files or {}
+    owners = owners or {}
     for path, (before, _) in changes.items():
         if read(path) != before:
             raise EditError("The file changed on disk; nothing was overwritten.")
     made, written, removed = {}, {}, []
     snapshots = []
-    if len(changes) > 1:
+    if len(changes) > 1 or recovery:
         for path, (before, _) in changes.items():
             path = Path(path)
             try:
-                snapshots.append(recover(path.parent / ".qwb-recovery", path, before))
+                snapshots.append(recover(recovery or path.parent / ".qwb-recovery", path, before))
             except OSError as error:
                 fallback = recovery_fallback(course or path.parent)
                 copies = [recover(fallback, Path(doc), original)
@@ -547,7 +548,7 @@ def commit(changes, create_files=None, remove_files=None, *, course=None):
         for path, (before, after) in sorted(changes.items(),
                                             key=lambda item: len(item[1][0]) - len(item[1][1])):
             receipt = written[path] = []
-            write(path, after, expected=before, publication=receipt)
+            write(path, after, expected=before, publication=receipt, owner=owners.get(path))
         for target, aside in remove_files.items():
             Path(aside).unlink()
             create(Path(aside), target)

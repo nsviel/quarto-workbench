@@ -6021,6 +6021,26 @@ esac
     session.accepted("click", "New session")
     session.accepted("pick", "Reopen last assistant")
     wait_state(lambda s: s["draft"] == "Persisted extension draft", "closed conversation reopened")
+    session.accepted("click", "Provider")
+    session.accepted("pick", "Codex")
+    wait_state(lambda s: s["provider"] == "codex", "Codex selected for extension tools")
+    agent_request = ask("Stage a coordinated change across the extension.")
+    assert agent_request["extensionAgent"] and agent_request["executionContext"]["directory"] == str(shared)
+    plan = []
+    for path, text in ((lua, shortcode("AgentReviewed")), (shared / "second/style.css", "/* Agent reviewed */\n")):
+        status = path.stat()
+        plan.append({"path": path.relative_to(shared).as_posix(), "base": path.read_text(), "text": text,
+                     "fileIdentity": [str(status.st_dev), str(status.st_ino), str(status.st_ctime_ns)],
+                     "gitRoot": str(shared)})
+    plan.append({"path": "second/notes.md", "base": None, "text": "Reviewed together.\n", "gitRoot": str(shared)})
+    release.write_text(json.dumps({"answer": "Three sources ready.", "changes": plan}))
+    wait_state(lambda s: s["proposal"], "one review for multiple agent edits")
+    assert lua.read_text() == shortcode("Reviewed") and not (shared / "second/notes.md").exists()
+    session.accepted("click", "Review changes")
+    session.accepted("click", "Apply")
+    session.until(lambda: all((shared / row["path"]).read_text() == row["text"]
+                              for row in plan if (shared / row["path"]).exists())
+                  and (shared / "second/notes.md").is_file(), "approved agent changes published")
     assert all(path.read_bytes() == text for path, text in originals.items())
     assert (shared / ".git/HEAD").read_bytes() == git_head and outside.read_text() == "external file"
 
