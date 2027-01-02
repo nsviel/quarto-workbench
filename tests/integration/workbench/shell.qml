@@ -415,9 +415,46 @@ ShellRoot {
             for (let index = 0; index < count; index++)
                 mouse.mouseWheel(frame, frame.width / 2, frame.height / 2, x, y, Qt.NoButton, modifiers);
         }
-        function previewTouch(delta: int, phase: string): void {
+        function wheelSequence(surface: string, deltas: string, spacing: int): string {
+            const preview = pane("PreviewPane");
+            const timeline = surface === "timeline";
+            const view = timeline ? named(window.contentItem, "timeline") : named(preview, "slideFrame");
+            const x = timeline ? view.headerWidth + 100 : view.width / 2;
+            const y = timeline ? view.rulerHeight + 30 : view.height / 2;
+            return JSON.stringify(JSON.parse(deltas).map((delta, index) => {
+                if (index && spacing)
+                    mouse.wait(spacing);
+                mouse.mouseWheel(view, x, y, 0, delta);
+                return [window.previewNode()?.title ?? "", preview.fragment];
+            }));
+        }
+        function wheelPacket(surface: string, x: int, y: int, angle: int, modifiers: int): string {
+            // QtTest's mouseWheel takes angle deltas only. Exercise the same handlers with pixels.
+            const event = {modifiers, phase: Qt.NoScrollPhase,
+                pixelDelta: Qt.point(x, y), angleDelta: Qt.point(0, angle), device: {type: PointerDevice.Mouse}};
+            const line = named(window.contentItem, "timeline");
+            const preview = pane("PreviewPane");
+            if (surface === "preview") {
+                preview.browseWheel(event);
+                return JSON.stringify([window.previewNode()?.title ?? "", preview.fragment]);
+            }
+            if (surface === "timeline") {
+                event.x = line.headerWidth + 100;
+                line.wheel(event);
+                return JSON.stringify({unit: line.unit, x: line.scrollX, y: line.scrollY});
+            }
+            const structure = surface === "tree" ? pane("StructurePane") : named(window.contentItem, "overview");
+            const view = surface === "tree" ? structure.views()[0]
+                : structure.views().find(column => structure.rows[column.head]?.title === surface);
+            const before = view.position();
+            const boardBefore = structure.board.contentX;
+            view.wheel(event);
+            return JSON.stringify({before, after: view.position(),
+                across: structure.board.contentX - boardBefore});
+        }
+        function previewTouch(delta: int, angle: int, phase: string): void {
             pane("PreviewPane").browseWheel({modifiers: Qt.NoModifier, phase: Qt["Scroll" + phase],
-                pixelDelta: Qt.point(0, delta), angleDelta: Qt.point(0, 0)});
+                pixelDelta: Qt.point(0, delta), angleDelta: Qt.point(0, angle), device: {type: PointerDevice.TouchPad}});
         }
         function previewState(): string {
             const preview = pane("PreviewPane");

@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
+import "../Wheel.js" as Wheel
 
 // Lectures, sections, blocks and slides: in Edit mode one tree of the active presentation, with
 // thumbnails; in Overview the presentations shown, as the tracks of a Timeline or in the columns of
@@ -161,8 +162,10 @@ Item {
 
     // A sideways wheel, or Shift and the wheel, moves across the columns.
     function scrollColumns(wheel) {
-        const shifted = wheel.modifiers & Qt.ShiftModifier;
-        const delta = wheel.angleDelta.x || (shifted ? wheel.angleDelta.y : 0);
+        const input = Wheel.input(wheel);
+        const scroll = Wheel.distance(input, 1);
+        const shifted = input.modifiers & Qt.ShiftModifier;
+        const delta = scroll.x || (shifted ? scroll.y : 0);
         if (!sheeted || !delta)
             return false;
         board.contentX = Math.max(0, Math.min(board.contentWidth - board.width, board.contentX - delta));

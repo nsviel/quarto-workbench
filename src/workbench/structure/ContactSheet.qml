@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
+import "../Wheel.js" as Wheel
 
 // The Contact Sheet of a StructurePane, one presentation under its header: its slides in as many
 // columns as the width holds, each block starting a grid under its own. It offers the pane what a
@@ -183,7 +184,7 @@ Item {
     // As in a Timeline: a sideways wheel moves across the columns.
     function wheel(event) {
         if (!pane.scrollColumns(event))
-            scrollBy(-(event.pixelDelta.y || event.angleDelta.y * 0.65));
+            scrollBy(-Wheel.distance(Wheel.input(event)).y);
     }
 
     property int pendingAnchor: -1

@@ -5,6 +5,7 @@ import Quickshell
 import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
+import "../Wheel.js" as Wheel
 
 // The Timeline of a StructurePane: one horizontal track per presentation, every slide at its place
 // in the source on one scale and one scroll, the blocks as segments over their slides. It offers the
@@ -238,14 +239,18 @@ Item {
     }
     readonly property real contentHeight: layout.length
         ? layout[layout.length - 1].y + layout[layout.length - 1].height + 1 : 0
+    // Fit and track layout use real arithmetic. Ignore sub-pixel rounding at the bounds.
+    readonly property bool overflowsX: contentWidth - laneWidth > 1e-6
+    readonly property bool overflowsY: contentHeight - bodyHeight > 1e-6
+    readonly property bool traceWheel: Quickshell.env("QWB_WHEEL_TRACE") === "1"
     property real scrollX: 0
     property real scrollY: 0
 
     function clampX(x) {
-        return Math.max(0, Math.min(x, contentWidth - laneWidth));
+        return overflowsX ? Math.max(0, Math.min(x, contentWidth - laneWidth)) : 0;
     }
     function clampY(y) {
-        return Math.max(0, Math.min(y, contentHeight - bodyHeight));
+        return overflowsY ? Math.max(0, Math.min(y, contentHeight - bodyHeight)) : 0;
     }
     function bound() {
         scrollX = clampX(scrollX);
@@ -627,13 +632,20 @@ Item {
     }
 
     function wheel(event) {
-        const delta = event.angleDelta.y || event.angleDelta.x;
-        if (event.modifiers & Qt.ControlModifier) {
+        const input = Wheel.input(event);
+        const scroll = Wheel.distance(input);
+        if (input.modifiers & Qt.ControlModifier) {
+            // With pixel-only input, use the same distance as a scroll notch (120 × 0.65 px).
+            const notches = input.angles.y || input.angles.x
+                ? (input.angles.y || input.angles.x) / Wheel.notch
+                : (scroll.y || scroll.x) / (Wheel.notch * Wheel.scrollGain);
+            if (traceWheel)
+                Wheel.trace("timeline", input, {mode: "zoom", notches});
             const started = traceThumbnails ? Date.now() : 0;
             if (traceThumbnails) {
-                console.info("qwb-thumb wheel-enter", started, delta, unit, scrollX);
+                console.info("qwb-thumb wheel-enter", started, notches * Wheel.notch, unit, scrollX);
             }
-            const next = Math.max(minimumUnit, Math.min(maximumUnit, unit * Math.pow(1.2, delta / 120)));
+            const next = Math.max(minimumUnit, Math.min(maximumUnit, unit * Math.pow(1.2, notches)));
             if (next === unit) {
                 if (zoomSettle.running)
                     zoomSettle.restart();
@@ -656,14 +668,14 @@ Item {
                     unit, scrollX, contentWidth, contentHeight);
             return;
         }
-        const across = event.pixelDelta.x || event.angleDelta.x * 0.65;
-        const down = event.pixelDelta.y || event.angleDelta.y * 0.65;
+        if (traceWheel)
+            Wheel.trace("timeline", input, {mode: "scroll"});
         // Without tracks to scroll down to, the wheel goes along them.
-        if (event.modifiers & Qt.ShiftModifier || contentHeight <= bodyHeight)
-            scrollX = clampX(scrollX - (across || down));
+        if (input.modifiers & Qt.ShiftModifier || !overflowsY)
+            scrollX = clampX(scrollX - (scroll.x || scroll.y));
         else {
-            scrollX = clampX(scrollX - across);
-            scrollY = clampY(scrollY - down);
+            scrollX = clampX(scrollX - scroll.x);
+            scrollY = clampY(scrollY - scroll.y);
         }
     }
 
@@ -1259,7 +1271,7 @@ Item {
         x: root.headerWidth
         y: parent.height - height
         width: root.laneWidth
-        policy: root.contentWidth > root.laneWidth ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        policy: root.overflowsX ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
         size: Math.min(1, root.laneWidth / root.contentWidth)
         onPositionChanged: if (pressed) root.scrollX = root.clampX(position * root.contentWidth)
         Binding on position {
@@ -1273,7 +1285,7 @@ Item {
         x: parent.width - width
         y: root.rulerHeight
         height: root.bodyHeight
-        policy: root.contentHeight > root.bodyHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        policy: root.overflowsY ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
         size: Math.min(1, root.bodyHeight / Math.max(1, root.contentHeight))
         onPositionChanged: if (pressed) root.scrollY = root.clampY(position * root.contentHeight)
         Binding on position {
@@ -1292,7 +1304,7 @@ Item {
             if (wheel.modifiers & Qt.ControlModifier) {
                 wheel.accepted = true;
                 root.wheel(wheel);
-            } else if (root.contentWidth <= root.laneWidth && root.contentHeight <= root.bodyHeight
+            } else if (!root.overflowsX && !root.overflowsY
                     && !root.pane.dragging && !durationHandle.pressed
                     && root.tracks.some(track => track.doc === root.app.previewTarget?.doc)) {
                 root.app.browsePreviewWheel(wheel);

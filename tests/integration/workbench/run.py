@@ -120,6 +120,7 @@ class Session:
         # Nor the provider folders of the account, which would bring its logins back.
         for name in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
             self.env.pop(name, None)
+        self.env.pop("QWB_WHEEL_DETENT_ANGLE", None)
         if plugins:
             self.env["QML_IMPORT_PATH"] = plugins
         self.path = str(config / "shell.qml")
@@ -898,7 +899,7 @@ def arrows_scenario(session):
         assert shown["fragments"] == 2, shown
 
     session.call("select", "Beta", "single")
-    wheel(-40)
+    wheel(-40, 3)
     on("Gamma")
     fragment(0)
     wheel(-120)
@@ -912,7 +913,7 @@ def arrows_scenario(session):
     assert json.loads(session.call("previewState"))["fragment"] == -1
     wheel(120, 2)
     fragment(0)
-    wheel(40)
+    wheel(40, 3)
     on("Beta")
 
 
@@ -1107,13 +1108,13 @@ def quiz_scenario(session, shots=None):
     session.call("previewWheel", 0, -120, 1, 0x04000000)
     assert parts()["step"] == 1, parts()
 
-    session.call("previewTouch", 0, "Begin")
-    session.call("previewTouch", -24, "Update")
+    session.call("previewTouch", 0, 0, "Begin")
+    session.call("previewTouch", -24, 0, "Update")
     assert parts()["step"] == 1, parts()
-    session.call("previewTouch", -24, "Update")
-    session.call("previewTouch", -96, "Update")
-    session.call("previewTouch", -96, "Momentum")
-    session.call("previewTouch", 0, "End")
+    session.call("previewTouch", 0, -60, "Update")
+    session.call("previewTouch", -96, 0, "Update")
+    session.call("previewTouch", -96, 0, "Momentum")
+    session.call("previewTouch", 0, 0, "End")
     shown(2, "Answer 2", "one page per touchpad gesture, including momentum")
 
     def overview_selection(title):
@@ -2471,6 +2472,11 @@ def columns_scenario(session):
     session.call("wheel", second, -240, 0)
     until(lambda s, c: c["board"] > 0, "sideways wheel")
     assert column(third)["y"] == scrolled, columns()
+    pixels = json.loads(session.call("wheelPacket", third, 0, -48, 0, 0))
+    assert pixels["after"] - pixels["before"] == 48, pixels
+    scrolled = column(third)["y"]
+    pixels = json.loads(session.call("wheelPacket", second, -60, 0, 0, 0))
+    assert pixels["across"] == 60 and pixels["before"] == pixels["after"], pixels
 
     # Selection, header, context menu and keyboard.
     session.call("pressRow", first, "Alpha", "false")
@@ -4262,6 +4268,85 @@ def measure_modes(session, label):
     print(f"{label}: mode switch ms (rebuild/laid out): {', '.join(times)}", flush=True)
 
 
+def wheel_navigation_scenario(session):
+    """Count every wheel step on plain slides, fragments and a fitted Timeline."""
+    plain = [f"Slide {number:02}" for number in range(21)]
+    session.first.write_text("---\nformat: revealjs\n---\n" +
+                             "".join(f"\n## {title}\n\nText\n" for title in plain) +
+                             "\n## Fragments\n\n[First]{.fragment}\n\n[Second]{.fragment}\n\n## Last\n")
+    session.second.write_text("---\nformat: revealjs\n---\n\n## Other A\n\n## Other B\n")
+    session.wait(lambda s: True, "window")
+    session.call("openFolder", session.course)
+    session.wait(lambda s: s["render"] == "ok" and s["editor"].startswith("## Slide 00"), "deck ready")
+
+    def sequence(surface, deltas, expected, spacing=0):
+        actual = json.loads(session.call("wheelSequence", surface, json.dumps(deltas), spacing))
+        wanted = [[item, -1] if isinstance(item, str) else list(item) for item in expected]
+        assert len(actual) == len(wanted), (surface, actual)
+        for index, (seen, goal) in enumerate(zip(actual, wanted)):
+            assert seen == goal, (surface, index, deltas[index], seen, goal)
+
+    sequence("preview", [-120] * 20, plain[1:])
+    sequence("preview", [120] * 20, plain[-2::-1], spacing=110)
+    sequence("preview", [-120, 120] * 10, [plain[1], plain[0]] * 10)
+    session.call("previewWheel", 120, -120, 1, 0)
+    sequence("preview", [0, 120], [plain[1], plain[0]])
+    sequence("preview", [-40, 0, -40, 0, -40], [plain[0]] * 4 + [plain[1]], spacing=110)
+    sequence("preview", [-80, 120, -120], [plain[1], plain[0], plain[1]])
+    sequence("preview", [-120, -40, 0, -40, -40], [plain[2]] * 4 + [plain[3]], spacing=110)
+
+    # A mouse that supplies both channels keeps counting angle packets within one burst.
+    for index, title in enumerate([plain[3], plain[3], plain[4], plain[4], plain[4], plain[5]]):
+        state = json.loads(session.call("wheelPacket", "preview", 30, -16, -40, 0))
+        assert state == [title, -1], (index, state)
+
+    # A partial packet cannot fire later or complete on the next presentation.
+    sequence("preview", [-80], [plain[5]])
+    choose(session, "CM2")
+    session.wait(lambda s: s["render"] == "ok" and s["editor"].startswith("## Other A"), "other deck ready")
+    sequence("preview", [0, 0, -40, -80], ["Other A"] * 3 + ["Other B"], spacing=110)
+
+    choose(session, "CM1")
+    session.wait(lambda s: s["editor"].startswith("## Slide 05"), "return to the first deck")
+    session.call("select", plain[0], "single")
+    session.call("set", "overview", "true")
+    session.call("mode", "timeline")
+    session.until(lambda: json.loads(session.call("timelineState")), "Timeline visible")
+    session.accepted("click", "Fit planned timeline")
+    fit = json.loads(session.call("timelineState"))
+    lane = fit["width"] - fit["headerWidth"]
+    assert abs(fit["content"] - lane) < 1e-6 and fit["contentHeight"] - fit["bodyHeight"] < 1e-6, "Fit"
+    # Add a positive round-off sized overflow. It must keep the navigation route.
+    session.call("set", "timelineZoom", repr(fit["unit"] * (1 + 1e-12)))
+    rounded = json.loads(session.call("timelineState"))
+    assert 0 < rounded["content"] - lane < 1e-6, "round-off-sized overflow"
+    sequence("timeline", [-120] * 20, plain[1:])
+    sequence("timeline", [-120] * 4 + [120] * 4,
+             [("Fragments", 0), ("Fragments", 1), ("Fragments", 2), "Last",
+              "Fragments", ("Fragments", 1), ("Fragments", 0), plain[20]])
+    sequence("timeline", [120] * 20, plain[-2::-1])
+    sequence("timeline", [-120, 120] * 10, [plain[1], plain[0]] * 10)
+
+    session.call("set", "timelineZoom", "100")
+    scrolled = json.loads(session.call("wheelPacket", "timeline", -40, 0, 0, 0))
+    assert scrolled["x"] == 40, scrolled
+    zoomed = json.loads(session.call("wheelPacket", "timeline", 0, 78, 0, CTRL))
+    assert abs(zoomed["unit"] - 120) < 1e-6 and zoomed["x"] > scrolled["x"], zoomed
+
+    session.call("set", "overview", "false")
+    session.call("treeScroll", -10000)
+    pixels = json.loads(session.call("wheelPacket", "tree", 0, -48, 0, 0))
+    assert pixels["after"] - pixels["before"] == 48, pixels
+
+    # A device measured at 40 units per detent can use a fixed, immediate calibration.
+    session.persisted()
+    session.env["QWB_WHEEL_DETENT_ANGLE"] = "40"
+    session.restart()
+    session.wait(lambda s: s["render"] == "ok" and s["editor"].startswith("## Slide 00"), "calibrated deck")
+    sequence("preview", [-40] * 20, plain[1:])
+    sequence("preview", [40] * 20, plain[-2::-1])
+
+
 def timeline_wheel_scenario(session):
     """Clicks pass through Timeline tooltips and wheel input reaches content and scrollbars."""
     session.second.write_text(session.second.read_text() +
@@ -5543,8 +5628,8 @@ SCENARIOS = {function.__name__.removesuffix("_scenario"): function for function 
     columns_scenario, picker_scenario, arrows_scenario, quiz_scenario, hide_scenario, titles_scenario,
     room_scenario, selection_scenario, margin_scenario, sheet_scenario, numbering_scenario, snippets_scenario, presentations_scenario, central_scenario, discovery_scenario,
     interrupted_presentations_scenario, execution_scenario, shutdown_scenario, syntax_scenario, colors_scenario, folding_scenario, signin_scenario,
-    structure_scenario, timeline_wheel_scenario, modes_scenario, indicators_scenario, time_scenario, scale_scenario)}
-NEED_PLUGINS = ("syntax", "colors", "folding", "signin", "timeline_wheel")
+    structure_scenario, timeline_wheel_scenario, wheel_navigation_scenario, modes_scenario, indicators_scenario, time_scenario, scale_scenario)}
+NEED_PLUGINS = ("syntax", "colors", "folding", "signin", "timeline_wheel", "wheel_navigation")
 # `full` leaves `smoke` out: the main scenario opens with the same assertions.
 PROFILES = {"smoke": ["smoke"], "full": [name for name in SCENARIOS if name != "smoke"]}
 # Started first when several run at once: the slowest, so that none is left running alone at the end.

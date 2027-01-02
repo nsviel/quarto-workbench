@@ -574,7 +574,7 @@ FloatingWindow {
     }
 
     function browsePreviewWheel(event) {
-        preview.browseWheel(event);
+        preview.browseWheel(event, "timeline");
     }
 
     function showPart(index) {

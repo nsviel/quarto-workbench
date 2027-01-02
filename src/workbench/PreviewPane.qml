@@ -2,8 +2,10 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
 import "../ui" as Shared
 import "Logic.js" as Logic
+import "Wheel.js" as Wheel
 
 // Enlarged rendering of the current slide, with its quiz states and fragments.
 ColumnLayout {
@@ -24,6 +26,7 @@ ColumnLayout {
     property bool toLastState: false    // set when stepping back into the previous slide
 
     onSlideChanged: {
+        resetWheel();
         const back = toLastState && slide;
         const pages = slide ? app.renderNumbering(slide.doc)?.numbers[slide.id] : null;
         step = back ? Math.max(0, (pages?.length ?? 1) - 1)
@@ -33,9 +36,12 @@ ColumnLayout {
         if (back)
             app.showPart(step);
     }
-    onPartChanged: if (step !== Math.max(0, part)) {
-        step = Math.max(0, part);
-        resetFragments();
+    onPartChanged: {
+        resetWheel();
+        if (step !== Math.max(0, part)) {
+            step = Math.max(0, part);
+            resetFragments();
+        }
     }
     onNumberingChanged: if (numbering) resetFragments()
 
@@ -70,91 +76,88 @@ ColumnLayout {
             request(step, 0);
     }
 
-    function browseWheel(event) {
-        event.accepted = false;
-        if (event.modifiers !== Qt.NoModifier)
-            return;
-        if (event.phase === Qt.ScrollEnd) {
-            wheelBurst.reset();
-            return;
-        }
-        if (event.phase === Qt.ScrollBegin)
-            wheelBurst.reset();
-        if (event.phase === Qt.ScrollMomentum) {
-            event.accepted = true;
-            return;
-        }
+    readonly property bool traceWheel: Quickshell.env("QWB_WHEEL_TRACE") === "1"
+    readonly property real wheelDetentAngle: {
+        const value = Number(Quickshell.env("QWB_WHEEL_DETENT_ANGLE"));
+        return Number.isInteger(value) && value > 0 ? value : Wheel.notch;
+    }
+    property real wheelRemainder: 0
+    property string wheelMode: ""
+    property string wheelSurface: ""
+    property bool wheelTurned: false
+    property bool applyingWheel: false
 
-        const pixels = event.pixelDelta;
-        const angles = event.angleDelta;
-        const delta = pixels.x || pixels.y ? pixels : angles;
-        if (Math.abs(delta.y) <= Math.abs(delta.x))
+    function resetWheel() {
+        if (applyingWheel)
             return;
+        wheelIdle.stop();
+        wheelRemainder = 0;
+        wheelTurned = false;
+        wheelMode = "";
+    }
 
-        event.accepted = true;
-        const phased = event.phase !== Qt.NoScrollPhase;
-        const device = event.device?.type;
-        const mouseDetent = !phased && device === PointerDevice.Mouse && Math.abs(angles.y) >= 120;
-        if (device !== PointerDevice.TouchPad && (!pixels.y || mouseDetent)) {
-            detent.add(angles.y);
-            return;
-        }
+    Connections {
+        target: root.app
+        function onSelectionChanged() { root.resetWheel(); }
+    }
 
-        // A touchpad gesture advances once. Without phases, silence ends the gesture.
-        if (!phased)
-            wheelBurst.restart();
-        if (!wheelBurst.turned) {
-            wheelBurst.travel += delta.y / (pixels.y ? 48 : 120);
-            if (Math.abs(wheelBurst.travel) >= 1 - 1e-6) {
-                wheelBurst.turned = true;
-                wheelStep(wheelBurst.travel < 0 ? 1 : -1);
+    function browseWheel(event, surface = "preview") {
+        const input = Wheel.input(event);
+        const before = traceWheel ? [slide, step, fragment] : null;
+        const result = wheelSteps(input, surface);
+        event.accepted = result.accepted;
+        if (traceWheel)
+            Wheel.trace(surface, input, {mode: wheelMode, steps: -result.steps,
+                moved: before[0] !== slide || before[1] !== step || before[2] !== fragment,
+                remainder: wheelRemainder, accepted: result.accepted, detentAngle: wheelDetentAngle});
+    }
+
+    function wheelSteps(input, surface) {
+        const mouse = input.device === PointerDevice.Mouse;
+        const angular = input.device !== PointerDevice.TouchPad
+            && (mouse || !input.phased && !input.hasPixels)
+            && !!(input.angles.x || input.angles.y);
+        const mode = angular ? "angle" : "gesture";
+        // Store gesture travel in angle units, including half-units from integer pixel deltas.
+        const delta = angular ? input.angles.y : input.hasPixels
+            ? Wheel.vertical(input.pixels) * (Wheel.notch / 48) : Wheel.vertical(input.angles);
+        if (wheelSurface !== surface || input.begins || input.ends || input.modifiers !== Qt.NoModifier)
+            resetWheel();
+        wheelSurface = surface;
+        if (input.ends || input.modifiers !== Qt.NoModifier)
+            return {accepted: false, steps: 0};
+        if (input.momentum || !delta)
+            return {accepted: input.momentum, steps: 0};
+        if (wheelMode !== mode)
+            resetWheel();
+        wheelMode = mode;
+        if (!angular && !input.phased)
+            wheelIdle.restart();
+        if (wheelTurned)
+            return {accepted: true, steps: 0};
+
+        const threshold = angular ? wheelDetentAngle : Wheel.notch;
+        const result = Wheel.accumulate(wheelRemainder, delta, threshold);
+        wheelRemainder = result.remainder;
+        const steps = angular ? result.steps : Math.sign(result.steps);
+        if (steps && !angular)
+            wheelTurned = true;
+        if (steps) {
+            applyingWheel = true;
+            try {
+                for (let count = 0; count < Math.abs(steps); count++)
+                    wheelStep(-Math.sign(steps));
+            } finally {
+                applyingWheel = false;
             }
         }
+        return {accepted: true, steps};
     }
 
     Timer {
-        id: detent
-        interval: 90
-        property int remainder: 0
-        property bool stepped: false
-
-        function add(delta) {
-            if (delta * remainder < 0) {
-                remainder = 0;
-                stepped = false;
-            }
-            remainder += delta;
-            const clicks = Math.trunc(remainder / 120);
-            remainder -= clicks * 120;
-            if (clicks)
-                stepped = true;
-            restart();
-            for (let count = 0; count < Math.abs(clicks); count++)
-                root.wheelStep(clicks < 0 ? 1 : -1);
-        }
-
-        // Some wheels report less than 120 for a complete detent. Give split packets a chance
-        // to add up, then count a short burst once if it has not already produced a step.
-        onTriggered: {
-            const delta = stepped ? 0 : remainder;
-            remainder = 0;
-            stepped = false;
-            if (delta)
-                root.wheelStep(delta < 0 ? 1 : -1);
-        }
-    }
-
-    Timer {
-        id: wheelBurst
+        id: wheelIdle
         interval: 180
-        property real travel: 0
-        property bool turned: false
-        function reset() {
-            stop();
-            travel = 0;
-            turned = false;
-        }
-        onTriggered: reset()
+        onTriggered: root.resetWheel()
     }
 
     readonly property string renderState: backend.crash || backend.renderStatus.state === "error" ? "Error"

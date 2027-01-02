@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import "../../ui" as Shared
 import "../Logic.js" as Logic
+import "../Wheel.js" as Wheel
 
 // The tree of Editor mode: the rows of a StructurePane in one scrolling run. The pane keeps the
 // model, the selection, the drag and the rename.
@@ -99,7 +100,7 @@ Item {
 
     // The list is not interactive, a drag moves rows: the wheel is applied here.
     function wheel(event) {
-        scrollBy(-(event.pixelDelta.y || event.angleDelta.y * 0.65));
+        scrollBy(-Wheel.distance(Wheel.input(event)).y);
     }
 
     ListView {
