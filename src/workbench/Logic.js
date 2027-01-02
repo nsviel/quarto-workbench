@@ -400,123 +400,45 @@ function diff(before, after) {
 function tracks(rows) {
     const result = [];
     let track = null;
-    let waiting = [];       // blocks still without a slide: they stand where the next one is
-    const settle = at => {
-        for (const block of waiting)
-            block.from = block.to = at;
-        waiting = [];
-    };
     rows.forEach((row, index) => {
         if (row.column) {
-            if (track)
-                settle(track.cells.length);
-            track = {doc: row.doc, head: index, cells: [], blocks: [], loose: [], levels: 0};
+            track = {doc: row.doc, head: index, cells: [], blocks: [], levels: 0};
             result.push(track);
         } else if (row.group) {
-            const block = {index, level: row.blocks.length, from: -1, to: -1};
-            track.blocks.push(block);
-            track.levels = Math.max(track.levels, block.level + 1);
-            waiting.push(block);
+            const level = row.blocks.length;
+            track.blocks.push({index, level});
+            track.levels = Math.max(track.levels, level + 1);
         } else {
-            const at = row.number - 1;
-            track.cells[at] = index;
-            const around = row.blocks;
-            for (const block of track.blocks) {
-                if (!around.includes(rows[block.index].key))
-                    continue;
-                if (block.from < 0)
-                    block.from = at;
-                block.to = at + 1;
-            }
-            waiting = waiting.filter(block => block.from < 0);
-            // A block that was passed without a slide is placed before this one.
-            for (const block of waiting.filter(block => !around.includes(rows[block.index].key)))
-                block.from = block.to = at;
-            waiting = waiting.filter(block => block.from < 0);
-            const run = track.loose[track.loose.length - 1];
-            if (around.length)
-                return;
-            if (run && run.to === at && track.cells[at - 1] === index - 1)
-                run.to++;
-            else
-                track.loose.push({from: at, to: at + 1});
+            track.cells[row.number - 1] = index;
         }
     });
-    if (track)
-        settle(track.cells.length);
     return result;
 }
 
-// Resolve budgets from the innermost block out. Each scope passes its unassigned slides up
-// unless it has its own budget. Hidden slides and rendered quiz parts never enter the pool.
+// Blocks own the clock. A nested block fits inside its parent's budget; an
+// overrun extends the enclosing block. Slides never contribute to the plan.
 function timePlan(tree, draft) {
-    const slides = {};
     const blocks = {};
     const issues = [];
     function allocate(node) {
-        const label = node.kind === "document" ? "Presentation" : durationLabel(node);
+        if (node.kind === "slide")
+            return 0;
+        const label = node.kind === "document" ? "Presentation" : node.title || "Block " + node.id.slice(1);
         if (node.durationProblem)
             issues.push(label + " · " + node.durationProblem);
-        if (node.kind === "slide") {
-            const explicit = draft?.id === node.id ? draft.seconds : node.duration;
-            const entry = {seconds: node.hidden ? 0 : explicit ?? 0,
-                status: node.hidden ? "hidden" : explicit != null ? "explicit" : "unresolved"};
-            slides[node.id] = entry;
-            return {total: entry.seconds, pending: entry.status === "unresolved" ? [entry] : []};
-        }
-
-        let total = 0;
-        let pending = [];
-        for (const child of node.children) {
-            const part = allocate(child);
-            total += part.total;
-            for (const slide of part.pending)
-                pending.push(slide);
-        }
-        const duration = draft?.id === node.id ? draft.seconds : node.duration;
-        if (node.kind === "block")
-            blocks[node.id] = {slack: 0};
-        if (node.kind === "block" && duration != null) {
-            const remaining = duration - total;
-            if (remaining < 0)
-                issues.push(label + " · over by " + clock(-remaining));
-            if (pending.length && remaining > 0) {
-                const share = remaining / pending.length;
-                for (const slide of pending) {
-                    slide.seconds = share;
-                    slide.status = "estimated";
-                }
-                total = duration;
-                pending = [];
-            } else {
-                if (pending.length)
-                    issues.push(label + " · " + pending.length + " slides without a duration");
-                else if (remaining > 0) {
-                    issues.push(label + " · " + clock(remaining) + " unallocated");
-                    blocks[node.id].slack = remaining;
-                    total = duration;
-                }
-                // An ancestor cannot assign time inside a block with its own exhausted budget.
-                pending = [];
-            }
-        }
-        return {total, pending};
+        const children = node.children.reduce((sum, child) => sum + allocate(child), 0);
+        const duration = draft?.id === node.id ? draft.seconds
+            : node.duration ?? (node.kind === "block" ? 60 : null);
+        if (duration != null && children > duration && (node.duration != null || draft?.id === node.id))
+            issues.push(label + " · over by " + clock(children - duration));
+        if (node.kind !== "block")
+            return children;
+        const total = Math.max(duration, children);
+        blocks[node.id] = {duration, total, room: total - children};
+        return total;
     }
-    function durationLabel(node) {
-        return node.title || (node.kind === "slide" ? "Slide " : "Block ") + node.id.slice(1);
-    }
-    if (!tree)
-        return {slides, blocks, total: 0, target: null, issues, unresolved: 0};
-    const plan = allocate(tree);
-    for (const slide of plan.pending) {
-        slide.seconds = 60;
-        slide.status = "default";
-        plan.total += slide.seconds;
-    }
-    if (tree.duration != null && plan.total > tree.duration)
-        issues.push("Presentation · over by " + clock(plan.total - tree.duration));
-    const unresolved = Object.values(slides).filter(slide => slide.status === "unresolved").length;
-    return {slides, blocks, total: plan.total, target: tree.duration, issues, unresolved};
+    const total = tree ? allocate(tree) : 0;
+    return {blocks, total, target: tree?.duration ?? null, issues};
 }
 
 function clock(seconds) {

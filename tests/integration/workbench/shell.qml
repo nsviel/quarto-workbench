@@ -271,7 +271,7 @@ ShellRoot {
                                 ready: image.status === Image.Ready,
                                 image: [image.paintedWidth, image.paintedHeight,
                                     image.implicitWidth, image.implicitHeight],
-                                time: line.slideInfo(child.at)});
+                                untimed: child.untimed});
                         }
                         if (child.objectName === "timelineBlock" && child.row)
                             blocks.push({title: child.title, x: x(child), width: child.width,
@@ -282,9 +282,9 @@ ShellRoot {
                     inside(item);
                     tracks.push({title: item.header.title, count: item.header.count, active: item.active,
                         header: x(item.header), y: Math.round(item.y), height: item.height,
-                        total: item.plan.total, target: item.plan.target, unresolved: item.plan.unresolved,
+                        total: item.plan.total, target: item.plan.target,
                         issues: item.plan.issues, summary: named(item, "trackBudget").text,
-                        selectedTime: named(item, "selectedSlideTime").text, insertions,
+                        insertions,
                         cells: cells.sort((a, b) => a.x - b.x), blocks: blocks.sort((a, b) => a.x - b.x)});
                 }
                 item.children.forEach(visit);
@@ -292,7 +292,7 @@ ShellRoot {
             visit(line);
             return JSON.stringify({unit: line.unit, scrollX: line.scrollX, scrollY: line.scrollY,
                 headerWidth: line.headerWidth, width: line.width, content: line.contentWidth,
-                bodyHeight: line.bodyHeight, contentHeight: line.contentHeight,
+                bodyHeight: line.bodyHeight, contentHeight: line.contentHeight, longest: line.longest,
                 draft: line.resizeDraft?.seconds ?? null, dragging: board.dragging,
                 tracks: tracks.sort((a, b) => a.y - b.y), marks: marks.sort((a, b) => a[1] - b[1])});
         }
@@ -358,28 +358,13 @@ ShellRoot {
             const at = header.mapToItem(window.contentItem, header.width, header.height / 2);
             mouse.mouseMove(window.contentItem, at.x, at.y);
             const handle = named(line, "durationHandle");
-            const target = handle.visible && handle.block ? line.pane.rows[handle.at].title : "";
+            const target = handle.visible ? line.pane.rows[handle.at].title : "";
             if (target !== title)
                 return target;
             mouse.mousePress(window.contentItem, at.x, at.y);
             shell.held = Qt.point(at.x + dx, at.y);
             mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
             return target;
-        }
-
-        function resizeSlideHold(document: string, title: string, dx: real): bool {
-            const cell = rowItem(document, title).item;
-            if (!cell)
-                return false;
-            const at = cell.mapToItem(window.contentItem, cell.width - 1, cell.height / 2);
-            mouse.mouseMove(window.contentItem, at.x, at.y);
-            const handle = named(window.contentItem, "durationHandle");
-            if (!handle.visible || handle.block || handle.at !== cell.at)
-                return false;
-            mouse.mousePress(window.contentItem, at.x, at.y);
-            shell.held = Qt.point(at.x + dx, at.y);
-            mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
-            return true;
         }
 
         // A wheel notch over the lane of the timeline.

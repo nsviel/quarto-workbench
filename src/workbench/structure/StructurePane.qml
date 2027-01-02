@@ -424,8 +424,6 @@ Item {
         const data = backend.trees[app.doc];
         const nodes = data ? Logic.outermost(data.tree, app.selection) : [];
         const one = app.selection.length === 1 && nodes.length === 1 ? nodes[0] : null;
-        const timedNode = one?.kind === "section" ? one.children[0]
-            : ["block", "slide"].includes(one?.kind) ? one : null;
         const many = nodes.length > 0;
         const held = app.clipboard !== null;
         const groups = [
@@ -445,12 +443,12 @@ Item {
             ] : [], many ? [
                 {text: "Group into a block", glyph: "󰉗", shortcut: "Ctrl+G", run: () => app.group()},
                 renamable(one) && {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.editName()},
-                root.timelined && timedNode
+                root.timelined && one?.kind === "block"
                     && {text: "Edit planned duration…", glyph: "󰔛",
-                        run: () => app.editDuration(app.doc, timedNode.id)},
-                timedNode && (timedNode.duration != null || timedNode.durationProblem)
+                        run: () => app.editDuration(app.doc, one.id)},
+                one?.kind === "block" && (one.duration != null || one.durationProblem)
                     && {text: "Reset duration", run: () => app.operate("duration",
-                        {target: timedNode.id, value: "", rev: data.rev})},
+                        {target: one.id, value: "", rev: data.rev})},
                 one?.kind === "block"
                     && {text: "Edit description…", glyph: "󰦨", run: () => app.describeBlock(app.doc, one.id)},
                 one?.kind === "block"
@@ -799,7 +797,7 @@ Item {
                         compact: true
                         quiet: true
                         glyph: "󰡏"
-                        tooltip: "Show the longest presentation whole"
+                        tooltip: "Fit planned blocks"
                         onClicked: timeline.item?.fit()
                     }
                 },

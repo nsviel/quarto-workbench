@@ -1010,22 +1010,13 @@ Text
         self.assertEqual([slide.duration for slide in doc.slides()], [None, 15, None, None])
         self.assertIn("Invalid duration", doc.slides()[2].duration_problem)
         self.assertIn("Multiple duration", doc.slides()[3].duration_problem)
-        fixed, _ = qmd.set_duration(doc, "s4", "0:12")
-        self.assertEqual(qmd.parse(fixed).slides()[-1].duration, 12)
-        removed, _ = qmd.set_duration(qmd.parse(fixed), "s4", "")
-        self.assertNotIn("duration: 0:12", removed)
-        self.assertIn("duration: soon", removed)
+        with self.assertRaisesRegex(qmd.EditError, "Select a block"):
+            qmd.set_duration(doc, "s4", "0:12")
         with self.assertRaisesRegex(qmd.EditError, "non-negative duration"):
-            qmd.set_duration(doc, "s2", "-1min")
+            qmd.set_duration(doc, "b1", "-1min")
 
-    def test_serialization_preserves_content_and_line_endings(self):
-        text = "## First\r\n\r\nOne\r\n\r\n## Last"
-        written, _ = qmd.set_duration(qmd.parse(text), "s2", "2min")
-        self.assertEqual(written, text + "\r\n<!-- duration: 2:00 -->")
-        self.assertEqual(qmd.set_duration(qmd.parse(written), "s2", "")[0], text)
-        implicit = qmd.parse("Opening paragraph\n\n## Next\n")
-        timed, _ = qmd.set_duration(implicit, "s1", "10s")
-        parsed = qmd.parse(timed)
+    def test_legacy_duration_before_an_implicit_slide(self):
+        parsed = qmd.parse("<!-- duration: 0:10 -->\nOpening paragraph\n\n## Next\n")
         self.assertFalse(qmd.leading_comment(parsed))
         self.assertEqual([slide.duration for slide in parsed.slides()], [10, None])
 
@@ -1038,10 +1029,8 @@ Text
         parsed = qmd.parse(hidden)
         self.assertTrue(parsed.slides()[1].hidden)
         self.assertEqual(parsed.slides()[1].duration, 20)
-        edited, _ = qmd.set_duration(parsed, "s2", "25s")
-        self.assertIn("<!~~ duration: 0:25 ~~>", edited)
-        shown, _ = qmd.toggle_hidden(qmd.parse(edited), ["s2"])
-        self.assertEqual(qmd.parse(shown).slides()[1].duration, 25)
+        shown, _ = qmd.toggle_hidden(parsed, ["s2"])
+        self.assertEqual(shown, text)
         self.assertTrue(doc.slides()[2].quiz)
         self.assertEqual(doc.slides()[2].duration, 60)
         self.assertEqual(len(doc.slides()[2].parts), 2)

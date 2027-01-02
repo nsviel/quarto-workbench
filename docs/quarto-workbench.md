@@ -190,7 +190,7 @@ editor on it.
 
 - All tracks share a ruler in elapsed planned minutes and seconds and scroll
   together. The displayed tracks share the available height below the ruler.
-  Deep block stacks and rows of zero-time markers can require vertical
+  Deep block stacks and untimed slide strips can require vertical
   scrolling. Pictures fit their cells in their native proportions.
 - The header of a track stays in place: it gives the presentation, its slides,
   hidden slides and quizzes, marks the active one with an accented bar, and stands
@@ -198,12 +198,12 @@ editor on it.
 - Each block has a coloured header above its slides, which sit on neutral dark surfaces. Its width represents
   its allocated duration. It
   shows the title, slide count and, where there is room, its description.
-  Slides in no block are under a neutral band. A block without slides keeps a thin
-  mark.
+  Slides outside blocks appear in a separate band. A block keeps its budget
+  even when empty.
 - The horizontal **Zoom** ranges from 3 to 240 pixels per planned minute.
   The graduation adapts to the scale. `Ctrl`+wheel zooms around the pointer.
   The slider zooms around the visible selection or the middle of the viewport.
-  The fit button starts at the beginning and fits the longest presentation
+  The fit button starts at the beginning and fits the longest sequence of planned blocks
   within the zoom range. Cells under 48 pixels wide use muted block colors.
   At 48 pixels and above they show pictures after interactive zoom settles.
 - A section is told by its title slide, marked at its left, which selects and
@@ -217,72 +217,41 @@ editor on it.
 #### Planned duration
 
 Set a presentation target with the top-level `duration` key in the QMD front
-matter, for example `duration: 50min`. Set a block budget in the consecutive
-metadata comments immediately after its opening marker, beside its title and
-description. Put a slide duration after its heading or horizontal rule, among
-blank lines and comments before its first content. For a slide without a
-heading or rule, put it before the first content, separated by a blank line
-from any preceding block metadata.
+matter, for example `duration: 50min`. Set a block budget in the metadata
+comments immediately after its opening marker, beside its title and description.
 
 ```markdown
 <!-- BLOC -->
 <!-- title: Application pratique -->
-<!-- description: Mobiliser les notions en autonomie. -->
 <!-- duration: 20min -->
 
 ## Travail en groupe
-
-<!-- duration: 15min -->
 
 ## Correction collective
 
 <!-- /BLOC -->
 ```
 
-Durations accept non-negative whole seconds (`90s` or `90sec`), minutes (`20min`),
-hours (`1h`), or a minutes and seconds clock (`1:30`). A number alone is in
-minutes. Each scope takes one
-duration. Invalid or repeated values are flagged in the track header tooltip.
-The example allocates 15 minutes explicitly and estimates 5 minutes for the
-correction.
+A block without a valid explicit duration uses one minute. Durations accept
+seconds (`90s`), minutes (`20min`), hours (`1h`), or a clock value (`1:30`).
+A number alone is in minutes. The track header shows the sum of the top-level
+blocks, the presentation target and the remaining time or overrun. Nested
+blocks use space within their parent; they extend the parent if their total
+exceeds its budget. Invalid or repeated block durations appear in the track
+header tooltip.
 
-1. Reserve the duration of each visible source slide with an explicit value.
-   A quiz is one source slide even when it renders several pages. Hidden
-   slides contribute zero and retain their metadata when hidden or shown.
-   The generated Quarto title page contributes zero.
-2. Resolve block budgets from the innermost block out. Subtract the time
-   already assigned inside each block and divide any positive remainder
-   equally among eligible slides without an explicit duration. An explicit
-   inner budget settles its own allocation. A block without a budget passes
-   unassigned slides to its enclosing block and takes the sum of its contents.
-3. Give each remaining unassigned slide one minute. The presentation target
-   is used to report the remaining time or overrun. Start times accumulate in
-   source order. The geometry uses the full allocation and the displayed
-   clock rounds to the nearest second.
+The slides inside a block share its available display space. Their count,
+visibility and rendered page count leave the block budget unchanged. Slides
+outside a block, and slides without display space in a block, appear in a
+separate selectable strip. The strip can scroll beyond the last ruler mark.
+Existing slide duration comments stay in the QMD and have no effect on the plan.
 
-Explicit durations retain their full value when a budget is exceeded.
-Unallocated time within an explicit block budget remains reserved at the end
-of the block. The track header shows planned time, target, remaining time or
-overrun, and the number of unplanned slides. Hover over the header for
-warnings, including invalid metadata. Invalid durations use automatic
-allocation until corrected. An exhausted block budget leaves its unassigned
-slides at zero. Each zero-time slide has its own selectable marker below the
-timed cells, including slides at the same instant.
-
-Drag the right edge of a block header or slide to adjust its duration in
-whole seconds, at either thumbnail density. The boundary highlights under the
-pointer and a tooltip shows the draft duration. Release to write the duration
-comment or press Escape to cancel. The body of a slide or block header remains
-available for structural dragging. Double-click the duration in a block header
-or choose **Edit planned duration…** for precise input. **Reset duration**
-removes the explicit duration from a block or slide and restores automatic
-allocation.
-
-The selected slide’s track header shows its start and duration, with `≈` for
-a budget estimate. Duration edits use the same undo and redo history as
-structural edits. Implicit durations are calculated from the QMD and never
-written automatically. Moving or copying a slide or block carries its authored
-metadata.
+Drag a block header’s right boundary to adjust its duration in whole seconds.
+The tooltip shows the draft. Release to write the comment or press Escape to
+cancel. Double-click the displayed duration or choose **Edit planned
+duration…** for precise input. **Reset duration** removes the block comment and
+restores the one-minute default. Undo and redo use the existing history.
+Implicit block durations are calculated without editing the QMD.
 
 #### Contact Sheet
 
@@ -1272,7 +1241,7 @@ slide and back. `execution` records what `q2` is asked: code cells run for
 Render with execution alone. `modes` covers the Timeline and the Contact Sheet:
 alignment and scale, the shared selection and preview, block descriptions,
 operations across tracks, the presentations shown, the splitter. `time` covers
-adaptive track heights, native thumbnail proportions, zero-time markers, budget
+adaptive track heights, native thumbnail proportions, untimed slide strips, block budget
 allocation and live duration editing with undo and redo. `sheet` covers the
 blocks of the Contact Sheet and the rendered and source numbers in the tree;
 `numbering` covers a 92-page deck with a three-page quiz and a failed render;

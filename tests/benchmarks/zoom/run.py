@@ -51,7 +51,7 @@ def patch(code):
         }
 """ + s[close:]
         for name, signature, event in (("zoomTo", "value, x", "geometry"), ("wheel", "event", "handler"),
-                                       ("windowOf", "axis", "range")):
+                                       ("windowOf", "geometry", "range")):
             marker = f"    function {name}({signature}) {{"
             if marker not in s and name == "windowOf":
                 continue

@@ -3505,18 +3505,14 @@ def qualify_timeline(session, paths):
     session.until(lambda: len(line()["tracks"]) == len(paths), "a track each", 30)
     shown = session.stable(line)
     for track in shown["tracks"]:
-        for cell in track["cells"]:
-            assert abs(cell["x"] - (shown["headerWidth"] - shown["scrollX"]
-                                    + cell["time"]["start"] / 60 * shown["unit"])) <= 1, cell
-            if cell["time"]["seconds"]:
-                assert abs(cell["width"] - cell["time"]["seconds"] / 60 * shown["unit"]) < 0.01, cell
+        assert all(cell["width"] > 0 for cell in track["cells"])
     session.call("watchGaps")
     for step in (0.25, 0.5, 0.75):
         session.call("scrollBoard", 0, step)
     pictured(session, "pictures of the tracks", 180)
     session.call("set", "timelineZoom", "6")
     low = session.stable(line)
-    assert not any(cell["pictured"] for track in low["tracks"] for cell in track["cells"]), "blocks alone"
+    assert not any(cell["pictured"] and not cell["untimed"] for track in low["tracks"] for cell in track["cells"]), "blocks alone"
     session.call("set", "timelineZoom", "64")
     session.call("scrollBoard", 0, 0)
     print(f"project: timeline of {len(paths)} tracks, {[track['count'] for track in shown['tracks']]}; longest "
@@ -4204,26 +4200,21 @@ def modes_scenario(session):
         "5 slides", "1 slide", "6 slides · 1 hidden · 1 quiz", "40 slides"], shown
     assert [track["active"] for track in shown["tracks"]] == [False, True, False, False], shown
     assert len({track["cells"][0]["x"] for track in shown["tracks"]}) == 1, shown
-    for track in shown["tracks"]:
-        cells = track["cells"]
-        assert [cell["number"] for cell in cells] == list(range(1, len(cells) + 1)), track
-        for cell in cells:
-            assert abs(cell["x"] - (shown["headerWidth"] + cell["time"]["start"] / 60 * shown["unit"])) <= 1
-            if cell["time"]["seconds"]:
-                assert cell["width"] == shown["unit"], cell
     assert shown["marks"][0] == ["0:00", shown["headerWidth"]], shown["marks"]
-    # Blocks are contiguous segments over their slides, as wide as these are many.
     intro, second = shown["tracks"][0]["blocks"]
-    assert (intro["title"], second["title"]) == ("Intro", "Second"), shown["tracks"][0]
-    assert intro["x"] == shown["tracks"][0]["cells"][1]["x"] and second["x"] == intro["x"] + 2 * shown["unit"], intro
-    assert intro["width"] == second["width"] == 2 * shown["unit"], (intro, second)
+    assert (intro["title"], second["title"]) == ("Intro", "Second")
+    assert intro["x"] == shown["headerWidth"] and second["x"] == intro["x"] + shown["unit"]
+    assert intro["width"] == second["width"] == shown["unit"]
+    welcome = next(cell for cell in shown["tracks"][0]["cells"] if cell["title"] == "Welcome")
+    assert welcome["untimed"] and welcome["pictured"]
+    assert shown["tracks"][0]["total"] == 120 and shown["tracks"][3]["total"] == 0
     hidden = [cell["title"] for cell in shown["tracks"][2]["cells"] if cell["hidden"]]
     assert hidden == ["Two b"] and [cell["quiz"] for cell in shown["tracks"][2]["cells"]][-1], shown["tracks"][2]
     # Only the slides in sight exist.
     assert len(shown["tracks"][3]["cells"]) < 40, len(shown["tracks"][3]["cells"])
     # A hidden slide is not in the deck: it has no picture.
     until(line, lambda t: all(cell["ready"] for track in t["tracks"] for cell in track["cells"]
-                              if cell["x"] < t["width"] and not cell["hidden"]), "pictures of the slides in sight")
+                              if cell["pictured"] and cell["x"] < t["width"] and not cell["hidden"]), "pictures of the slides in sight")
 
     # One selection for the editor, the preview and both modes.
     session.call("pressRow", "CM/CM1/index.qmd", "Gamma", "false")
@@ -4266,12 +4257,12 @@ def modes_scenario(session):
     session.call("set", "timelineZoom", "8")
     low = until(line, lambda t: t["unit"] == 8, "zoomed out")
     low = session.stable(line)
-    assert not any(cell["pictured"] for track in low["tracks"] for cell in track["cells"]), low
-    assert len(low["tracks"][3]["cells"]) == 40 and low["tracks"][0]["blocks"], low
-    assert [cell["selected"] for cell in low["tracks"][3]["cells"]].index(True) == 8, low
-    session.call("click", "Show the longest presentation whole")
-    fit = until(line, lambda t: t["scrollX"] == 0 and t["content"] <= t["width"] - t["headerWidth"] + 1, "fitted")
-    assert len(fit["tracks"][3]["cells"]) == 40, fit
+    assert not any(cell["pictured"] and not cell["untimed"] for track in low["tracks"] for cell in track["cells"]), low
+    assert 8 < len(low["tracks"][3]["cells"]) < 40 and low["tracks"][0]["blocks"], low
+    assert [cell["title"] for cell in low["tracks"][3]["cells"] if cell["selected"]] == ["L9"], low
+    session.call("click", "Fit planned blocks")
+    until(line, lambda t: t["scrollX"] == 0 and t["longest"] * t["unit"] <= t["width"] - t["headerWidth"],
+          "planned blocks fit")
     # A sideways scroll moves every track and the ruler, the headers staying.
     session.call("set", "timelineZoom", "64")
     session.call("scrollBoard", 0, 0)
@@ -4295,6 +4286,8 @@ def modes_scenario(session):
     assert zoomed["retained"] and not zoomed["requested"], zoomed
     session.until(drawable_thumbnails, "visible Timeline pictures after zoom", 30)
 
+    session.call("set", "timelineZoom", "128")
+    session.call("scrollBoard", 0, 0)
     # A description, from the button of its segment: written under the opening comment.
     session.call("describe", "CM/CM1/index.qmd", "Intro")
     session.until(lambda: session.call("writeDescription", "Aim: the words.\nThen an example.").strip() == "true",
@@ -4438,7 +4431,7 @@ def modes_scenario(session):
     until(line, lambda t: abs(t["unit"] - 28.8) < 0.001, "zoom in button")
     assert session.call("click", "Zoom out").strip() == "true"
     until(line, lambda t: abs(t["unit"] - 24) < 0.001, "zoom out button")
-    assert session.call("click", "Show the longest presentation whole").strip() == "true"
+    assert session.call("click", "Fit planned blocks").strip() == "true"
     until(line, lambda t: t["scrollX"] == 0 and t["unit"] != 24, "fit button")
     session.call("toggleDisplayed", "CM2")
     displayed(3, "second left out")
@@ -4936,7 +4929,8 @@ def time_scenario(session):
         '<!-- BLOC -->\n<!-- title: Activity -->\n<!-- duration: 30 -->\n\n'
         '## Exercise\n\nWork\n\n<!-- /BLOC -->\n\n'
         '<!-- BLOC: Reserve -->\n<!-- duration: 2min -->\n\n'
-        '## Briefing\n<!-- duration: 30s -->\n\nRead\n\n<!-- /BLOC -->\n')
+        '## Briefing\n<!-- duration: 30s -->\n\nRead\n'
+        '<!-- BLOC: Detail -->\n\n## Detail slide\n\n<!-- /BLOC -->\n\n<!-- /BLOC -->\n')
     session.wait(lambda s: True, "window")
     session.call("set", "toolsOpen", "false")
     session.call("set", "overview", "true")
@@ -4954,14 +4948,17 @@ def time_scenario(session):
             and all(abs(track["height"] - (line["bodyHeight"] / count - 1)) < 1 for track in line["tracks"])
 
     session.call("resizeHeight", 1100)
-    four = wait(lambda line: fills(line, 4) and len(line["tracks"][3]["blocks"]) == 2,
+    four = wait(lambda line: fills(line, 4) and len(line["tracks"][3]["blocks"]) == 3,
                 "four tracks fill the body")
     activity = four["tracks"][3]
     assert activity["total"] == 32 * 60 and activity["target"] is None
-    assert [block["width"] for block in activity["blocks"]] == [30 * four["unit"], 2 * four["unit"]]
+    assert [block["width"] for block in activity["blocks"]] == [30 * four["unit"], 2 * four["unit"], four["unit"]]
     exercise = next(cell for cell in activity["cells"] if cell["title"] == "Exercise")
-    assert exercise["time"] == {"start": 0, "seconds": 1800, "status": "estimated"}
-    assert activity["issues"] == ["Reserve · 1:30 unallocated"]
+    assert exercise["width"] == 30 * four["unit"] and not exercise["untimed"]
+    reserve, detail = activity["blocks"][1:]
+    briefing = next(cell for cell in activity["cells"] if cell["title"] == "Briefing")
+    assert detail["x"] == reserve["x"] and briefing["x"] == detail["x"] + four["unit"]
+    assert not activity["issues"]
 
     session.call("resizeHeight", 650)
     compact = wait(lambda line: line["contentHeight"] > line["bodyHeight"] + 1, "tracks overflow at their minimum")
@@ -4992,173 +4989,90 @@ def time_scenario(session):
     session.call("pressRow", "CM/CM1/index.qmd", "Alpha", "false")
     timed = wait(lambda line: cell(line, 0, "Beta").get("ready"), "time axis")
     one, two = timed["tracks"]
-    assert cell(timed, 0, "Alpha")["width"] == timed["unit"]
-    assert cell(timed, 0, "Beta")["width"] == timed["unit"] * 2
-    assert cell(timed, 1, "Delta")["width"] == timed["unit"] * 0.75
-    assert abs(one["blocks"][0]["width"] - timed["unit"] * 3) < 0.01
-    assert one["selectedTime"] == "1:00 · 1:00" and one["total"] == one["target"] == 360
-    assert two["summary"].startswith("0:15 over") and two["issues"] == ["Presentation · over by 0:15"]
-    assert cell(timed, 0, "Beta")["time"] == {"start": 120, "seconds": 120, "status": "estimated"}
+    unit = timed["unit"]
+    path = "CM/CM1/index.qmd"
+    assert one["total"] == 240 and one["target"] == 360 and one["summary"] == "2:00 left"
+    assert [block["width"] for block in one["blocks"]] == [3 * unit, unit]
+    assert cell(timed, 0, "Alpha")["width"] == cell(timed, 0, "Beta")["width"] == 1.5 * unit
+    assert cell(timed, 0, "Welcome")["untimed"] and cell(timed, 1, "Delta")["untimed"]
+    assert two["total"] == 0 and two["summary"] == "0:30 left"
     assert "0:00" in [mark[0] for mark in timed["marks"]]
+    assert one["blocks"][0]["boundary"] == 2
     check_ratio(timed)
 
-    alpha, beta = cell(timed, 0, "Alpha"), cell(timed, 0, "Beta")
-    header = one["blocks"][0]
-    assert header["height"] == 30 and header["boundary"] == 2
-    assert alpha["ground"] == beta["ground"] != header["fill"] and beta["separator"] == 1
-
-    session.call("timelineWheel", 400, 120, CTRL)
-    horizontal = wait(lambda line: line["unit"] > timed["unit"] and fills(line, 2), "horizontal Time zoom")
-    assert cell(horizontal, 0, "Alpha")["height"] == alpha["height"]
-    assert cell(horizontal, 0, "Beta")["time"] == beta["time"]
-    assert cell(horizontal, 0, "Beta")["width"] == horizontal["unit"] * 2
-    session.call("set", "timelineZoom", str(timed["unit"]))
-    wait(lambda line: line["unit"] == timed["unit"] and fills(line, 2), "zoom restored")
-
-    path = "CM/CM1/index.qmd"
-    session.call("set", "timelineZoom", "23")
-    wait(lambda line: not cell(line, 0, "Beta").get("pictured", True), "cell just below the density threshold")
-    density = json.loads(session.call("timelineDensityWheel", path, "Beta"))
-    assert density["unit"] > 24 and not density["before"] and not density["after"], density
-    wait(lambda line: cell(line, 0, "Beta").get("pictured"), "density updates after zoom settles")
-
     session.call("set", "timelineZoom", "20")
-    compact = wait(lambda line: not cell(line, 0, "Beta").get("pictured", True), "compact block cells")
-    compact_alpha = cell(compact, 0, "Alpha")
-    assert compact_alpha["ground"] == cell(compact, 0, "Beta")["ground"] != alpha["ground"]
-    assert compact_alpha["width"] == compact["unit"] and compact_alpha["selected"]
-    assert compact["tracks"][0]["blocks"][0]["fill"] == "#6d94bb"
-    assert session.call("resizeBlockHold", path, "Intro", compact["unit"]).strip() == "Intro"
-    block_draft = wait(lambda line: line["draft"] == 240, "live compact block resize")
-    assert not block_draft["dragging"] and session.first.read_text() == first
-    assert cell(block_draft, 0, "Alpha")["time"]["seconds"] == 60
-    assert cell(block_draft, 0, "Beta")["time"]["seconds"] == 180
-    assert block_draft["tracks"][0]["blocks"][1]["x"] > compact["tracks"][0]["blocks"][1]["x"]
-    session.call("release", 0)
-    resized_block = first.replace("<!-- duration: 3min -->", "<!-- duration: 4:00 -->")
-    session.wait(lambda s: session.first.read_text() == resized_block, "block metadata committed")
-    session.call("undo", "false")
-    session.wait(lambda s: session.first.read_text() == first, "block duration undone")
-    session.call("undo", "true")
-    session.wait(lambda s: session.first.read_text() == resized_block, "block duration redone")
-    session.call("undo", "false")
-    session.wait(lambda s: session.first.read_text() == first, "original block duration restored")
-    session.call("set", "timelineZoom", str(timed["unit"]))
-    session.call("pressRow", path, "Alpha", "false")
-    wait(lambda line: cell(line, 0, "Alpha").get("pictured"), "detailed mode restored")
-
-    assert session.call("resizeSlideHold", path, "Alpha", timed["unit"]).strip() == "true"
-    draft = wait(lambda line: line["draft"] == 120, "live duration from the handle")
+    compact = wait(lambda line: line["unit"] == 20 and not cell(line, 0, "Alpha").get("pictured", True),
+                   "compact block cells")
+    assert cell(compact, 0, "Alpha")["ground"] == cell(compact, 0, "Beta")["ground"]
+    assert cell(compact, 0, "Welcome")["width"] == cell(timed, 0, "Welcome")["width"]
+    assert session.call("resizeBlockHold", path, "Intro", 20).strip() == "Intro"
+    draft = wait(lambda line: line["draft"] == 240, "live compact block resize")
     assert not draft["dragging"] and session.first.read_text() == first
-    assert cell(draft, 0, "Beta")["time"] == {"start": 180, "seconds": 60, "status": "estimated"}
+    assert cell(draft, 0, "Alpha")["width"] == cell(draft, 0, "Beta")["width"] == 40
+    assert draft["tracks"][0]["blocks"][1]["x"] == compact["tracks"][0]["blocks"][1]["x"] + 20
+    assert draft["tracks"][0]["blocks"][1]["width"] == 20
     session.call("release", 0)
-    resized = first.replace("<!-- duration: 1min -->", "<!-- duration: 2:00 -->")
-    session.wait(lambda s: session.first.read_text() == resized, "resize committed")
+    resized = first.replace("<!-- duration: 3min -->", "<!-- duration: 4:00 -->")
+    session.wait(lambda s: session.first.read_text() == resized, "only the block duration changed")
     session.call("undo", "false")
-    session.wait(lambda s: session.first.read_text() == first, "resize undone")
+    session.wait(lambda s: session.first.read_text() == first, "original QMD restored exactly")
     session.call("undo", "true")
-    session.wait(lambda s: session.first.read_text() == resized, "resize redone")
-
-    session.call("pressRow", "CM/CM1/index.qmd", "Alpha", "true")
-    assert session.call("pick", "Edit planned duration…").strip() == "true"
-    assert session.call("accept_field", "7:05").strip() == "true"
-    session.wait(lambda s: session.first.read_text() == resized.replace(
-        "<!-- duration: 2:00 -->", "<!-- duration: 7:05 -->"), "precise duration committed")
-    over = wait(lambda line: line["tracks"][0]["total"] == 605, "over-budget allocation")
-    assert over["tracks"][0]["unresolved"] == 1 and len(over["tracks"][0]["issues"]) == 3, over["tracks"][0]
-    assert over["tracks"][0]["summary"].startswith("4:05 over")
+    session.wait(lambda s: session.first.read_text() == resized, "block duration redone")
 
     session.call("toggleDisplayed", "CM3")
-    quiz = wait(lambda line: len(line["tracks"]) == 3 and cell(line, 2, "Quiz · Check"), "quiz planned once")
-    assert quiz["tracks"][2]["total"] == 120
-    assert cell(quiz, 2, "Start")["time"] == {"start": 0, "seconds": 60, "status": "default"}
-    assert quiz["tracks"][2]["issues"] == ["Start · Invalid duration: soon"]
-    marker_titles = ["Hidden", "Hidden again", "Zero"]
-    markers = [cell(quiz, 2, title) for title in marker_titles]
-    assert all(item["time"]["start"] == 60 and item["time"]["seconds"] == 0 for item in markers)
-    assert len({item["x"] for item in markers}) == 1 and len({item["y"] for item in markers}) == 3
-    assert cell(quiz, 2, "Quiz · Check")["time"] == {"start": 60, "seconds": 60, "status": "explicit"}
+    quiz = wait(lambda line: len(line["tracks"]) == 3 and cell(line, 2, "Quiz · Check"), "untimed quiz")
+    assert quiz["tracks"][2]["total"] == 0 and not quiz["tracks"][2]["issues"]
+    assert all(item["untimed"] for item in quiz["tracks"][2]["cells"])
     quiz_path = "CM/CM3/index.qmd"
     previews = set()
-    for title in marker_titles:
+    for title in ("Hidden", "Hidden again", "Zero"):
         session.call("pressRow", quiz_path, title, "false")
         wait(lambda line: cell(line, 2, title).get("selected"), f"clicked {title}")
         preview = json.loads(session.call("previewState"))
-        assert preview["visible"] and preview["slide"], preview
+        assert preview["visible"] and preview["slide"]
         previews.add(preview["slide"])
-    assert len(previews) == len(marker_titles)
+    assert len(previews) == 3
     session.call("key", LEFT)
-    wait(lambda line: cell(line, 2, "Hidden again").get("selected"), "keyboard reaches the preceding marker")
-
-    session.call("undo", "false")
-    session.wait(lambda s: session.first.read_text() == resized, "precise slide edit undone")
+    wait(lambda line: cell(line, 2, "Hidden again").get("selected"), "keyboard in the untimed strip")
     quiz_file = session.course / quiz_path
     original_quiz = quiz_file.read_text()
     session.call("pointerDrag", quiz_path, "Zero", quiz_path, "Start", "0.25")
     session.until(lambda: quiz_file.read_text().index("## Zero") < quiz_file.read_text().index("## Start"),
-                  "zero-time slide moved structurally")
+                  "untimed slide moved structurally")
     session.call("undo", "false")
-    session.until(lambda: quiz_file.read_text() == original_quiz, "zero-time slide drag undone byte for byte")
-    ready = wait(lambda line: line["tracks"][0]["total"] == 360, "planned total restored")
-    unit = ready["unit"]
-    second = ready["tracks"][0]["blocks"][1]
+    session.until(lambda: quiz_file.read_text() == original_quiz, "untimed slide drag undone byte for byte")
+    session.call("pressRow", path, "Alpha", "true")
+    assert session.call("pick", "Edit planned duration…").strip() == "false"
+    session.call("key", ESCAPE)
+
+    session.call("set", "timelineZoom", str(unit))
     assert session.call("resizeBlockHold", path, "Second", unit).strip() == "Second"
-    wait(lambda line: line["draft"] == round(second["width"] / unit * 60) + 60,
-         "draft of final block with no authored duration")
-    assert session.first.read_text() == resized
+    wait(lambda line: line["draft"] == 120, "draft for the final block")
     session.call("key", ESCAPE)
     session.call("release", 0)
-    wait(lambda line: line["draft"] is None and line["tracks"][0]["total"] == 360, "cancelled with Escape")
+    wait(lambda line: line["draft"] is None and line["tracks"][0]["total"] == 300, "Escape cancels")
     assert session.first.read_text() == resized
-
     assert session.call("resizeBlockHold", path, "Second", unit).strip() == "Second"
     session.call("release", 0)
-    inserted = resized.replace("<!-- BLOC: Second -->", "<!-- BLOC: Second -->\n<!-- duration: 3:00 -->")
-    session.wait(lambda s: session.first.read_text() == inserted, "new comment inserted at release")
+    inserted = resized.replace("<!-- BLOC: Second -->", "<!-- BLOC: Second -->\n<!-- duration: 2:00 -->")
+    session.wait(lambda s: session.first.read_text() == inserted, "new block comment inserted at release")
     session.call("undo", "false")
     session.wait(lambda s: session.first.read_text() == resized, "Undo removes inserted comment byte for byte")
     session.call("undo", "true")
     session.wait(lambda s: session.first.read_text() == inserted, "Redo reinserts the comment")
-
-    assert session.call("doubleDuration", path, "Second").strip() == "true"
-    assert session.call("accept_field", "4").strip() == "true"
-    precise = inserted.replace("<!-- BLOC: Second -->\n<!-- duration: 3:00 -->",
-                               "<!-- BLOC: Second -->\n<!-- duration: 4:00 -->")
-    session.wait(lambda s: session.first.read_text() == precise, "precise block duration")
-    wait(lambda line: line["tracks"][0]["blocks"][1]["width"] == 4 * unit, "precise block width")
     session.call("pressRow", path, "Second", "true")
     assert session.call("pick", "Reset duration").strip() == "true"
-    session.wait(lambda s: session.first.read_text() == resized, "Reset removes only the duration")
-    wait(lambda line: line["tracks"][0]["total"] == 360, "automatic allocation restored")
-
-    session.call("set", "timelineZoom", "20")
-    final = wait(lambda line: line["unit"] == 20 and len(line["tracks"][0]["cells"]) == 5,
-                 "last slide available at compact zoom")
-    last = max(final["tracks"][0]["cells"], key=lambda item: item["number"])
-    assert not last["pictured"] and last["time"]["seconds"] == 60
-    assert session.call("resizeSlideHold", path, last["title"], 20).strip() == "true"
-    wait(lambda line: line["draft"] == 120, "compact final slide resized")
-    assert session.first.read_text() == resized
-    session.call("release", 0)
-    slide_inserted = resized.replace("## {.center}\n", "## {.center}\n<!-- duration: 2:00 -->\n")
-    session.wait(lambda s: session.first.read_text() == slide_inserted, "final slide comment inserted")
-    session.call("undo", "false")
-    session.wait(lambda s: session.first.read_text() == resized, "slide insertion undone byte for byte")
-    session.call("undo", "true")
-    session.wait(lambda s: session.first.read_text() == slide_inserted, "slide insertion redone")
-    session.call("pressRow", path, last["title"], "true")
-    assert session.call("pick", "Reset duration").strip() == "true"
-    session.wait(lambda s: session.first.read_text() == resized, "slide duration reset byte for byte")
-    session.call("set", "timelineZoom", str(unit))
+    session.wait(lambda s: session.first.read_text() == resized, "Reset removes only the block duration")
+    wait(lambda line: line["tracks"][0]["total"] == 300, "one minute restored for the block")
 
     session.call("set", "overview", "false")
     session.call("select", "Intro", "single")
     session.wait(lambda s: s["editor"].startswith("<!-- BLOC: Intro -->"), "block source in Editor")
-    session.call("edit", 1, 1, json.dumps("<!-- duration: 4 -->\n"))
-    edited = resized.replace("<!-- duration: 3min -->", "<!-- duration: 4 -->")
+    session.call("edit", 1, 1, json.dumps("<!-- duration: 5 -->\n"))
+    edited = resized.replace("<!-- duration: 4:00 -->", "<!-- duration: 5 -->")
     session.wait(lambda s: session.first.read_text() == edited, "Editor duration saved exactly")
     session.call("set", "overview", "true")
-    wait(lambda line: line["tracks"][0]["blocks"][0]["width"] == 4 * unit, "Editor budget appears on Timeline")
+    wait(lambda line: line["tracks"][0]["blocks"][0]["width"] == 5 * unit, "Editor budget appears on Timeline")
 
 
 
@@ -5202,7 +5116,7 @@ def scale_scenario(session):
     assert 0 < pool["before"] < pool["after"] and pool["retained"] == pool["before"], pool
     session.call("scrollBoard", 0, 0.6)
     timed = json.loads(session.call("timelineState"))
-    assert timed["scrollX"] > 0 and timed["tracks"][0]["total"] == 24000, timed
+    assert timed["scrollX"] > 0 and timed["tracks"][0]["total"] == (session.course / "CM1/index.qmd").read_text().count("<!-- BLOC:") * 60, timed
     assert sum(len(track["cells"]) for track in timed["tracks"]) < 200
     session.call("scrollBoard", 0, 0)
     start = time.monotonic()
