@@ -1295,20 +1295,21 @@ Item {
     }
 
     // Route zoom and fitted-timeline navigation across the ruler, tracks and handles.
+    function routeWheel(event) {
+        event.accepted = false;
+        if (event.modifiers & Qt.ControlModifier) {
+            event.accepted = true;
+            wheel(event);
+        } else if (!overflowsX && !overflowsY && !pane.dragging && !durationHandle.pressed
+                && tracks.some(track => track.doc === app.previewTarget?.doc)) {
+            app.browsePreviewWheel(event);
+        }
+    }
+
     MouseArea {
         anchors.fill: parent
         z: 3
         acceptedButtons: Qt.NoButton
-        onWheel: wheel => {
-            wheel.accepted = false;
-            if (wheel.modifiers & Qt.ControlModifier) {
-                wheel.accepted = true;
-                root.wheel(wheel);
-            } else if (!root.overflowsX && !root.overflowsY
-                    && !root.pane.dragging && !durationHandle.pressed
-                    && root.tracks.some(track => track.doc === root.app.previewTarget?.doc)) {
-                root.app.browsePreviewWheel(wheel);
-            }
-        }
+        onWheel: wheel => root.routeWheel(wheel)
     }
 }

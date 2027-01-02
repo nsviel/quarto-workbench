@@ -77,10 +77,6 @@ ColumnLayout {
     }
 
     readonly property bool traceWheel: Quickshell.env("QWB_WHEEL_TRACE") === "1"
-    readonly property real wheelDetentAngle: {
-        const value = Number(Quickshell.env("QWB_WHEEL_DETENT_ANGLE"));
-        return Number.isInteger(value) && value > 0 ? value : Wheel.notch;
-    }
     property real wheelRemainder: 0
     property string wheelMode: ""
     property string wheelSurface: ""
@@ -109,18 +105,12 @@ ColumnLayout {
         if (traceWheel)
             Wheel.trace(surface, input, {mode: wheelMode, steps: -result.steps,
                 moved: before[0] !== slide || before[1] !== step || before[2] !== fragment,
-                remainder: wheelRemainder, accepted: result.accepted, detentAngle: wheelDetentAngle});
+                remainder: wheelRemainder, accepted: result.accepted});
     }
 
     function wheelSteps(input, surface) {
-        const mouse = input.device === PointerDevice.Mouse;
-        const angular = input.device !== PointerDevice.TouchPad
-            && (mouse || !input.phased && !input.hasPixels)
-            && !!(input.angles.x || input.angles.y);
-        const mode = angular ? "angle" : "gesture";
-        // Store gesture travel in angle units, including half-units from integer pixel deltas.
-        const delta = angular ? input.angles.y : input.hasPixels
-            ? Wheel.vertical(input.pixels) * (Wheel.notch / 48) : Wheel.vertical(input.angles);
+        const mode = input.angular ? "angle" : "gesture";
+        const delta = Wheel.navigationDelta(input);
         if (wheelSurface !== surface || input.begins || input.ends || input.modifiers !== Qt.NoModifier)
             resetWheel();
         wheelSurface = surface;
@@ -131,16 +121,15 @@ ColumnLayout {
         if (wheelMode !== mode)
             resetWheel();
         wheelMode = mode;
-        if (!angular && !input.phased)
+        if (!input.angular && !input.phased)
             wheelIdle.restart();
         if (wheelTurned)
             return {accepted: true, steps: 0};
 
-        const threshold = angular ? wheelDetentAngle : Wheel.notch;
-        const result = Wheel.accumulate(wheelRemainder, delta, threshold);
+        const result = Wheel.accumulate(wheelRemainder, delta);
         wheelRemainder = result.remainder;
-        const steps = angular ? result.steps : Math.sign(result.steps);
-        if (steps && !angular)
+        const steps = input.angular ? result.steps : Math.sign(result.steps);
+        if (steps && !input.angular)
             wheelTurned = true;
         if (steps) {
             applyingWheel = true;

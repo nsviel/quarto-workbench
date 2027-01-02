@@ -428,19 +428,24 @@ ShellRoot {
                 return [window.previewNode()?.title ?? "", preview.fragment];
             }));
         }
-        function wheelPacket(surface: string, x: int, y: int, angle: int, modifiers: int): string {
+        function wheelPacket(surface: string, x: int, y: int, angle: int, modifiers: int, device: string): string {
             // QtTest's mouseWheel takes angle deltas only. Exercise the same handlers with pixels.
             const event = {modifiers, phase: Qt.NoScrollPhase,
-                pixelDelta: Qt.point(x, y), angleDelta: Qt.point(0, angle), device: {type: PointerDevice.Mouse}};
+                pixelDelta: Qt.point(x, y), angleDelta: Qt.point(0, angle),
+                device: device ? {type: PointerDevice[device]} : undefined};
             const line = named(window.contentItem, "timeline");
             const preview = pane("PreviewPane");
             if (surface === "preview") {
                 preview.browseWheel(event);
-                return JSON.stringify([window.previewNode()?.title ?? "", preview.fragment]);
+                return JSON.stringify([window.previewNode()?.title ?? "", preview.wheelRemainder]);
             }
-            if (surface === "timeline") {
+            if (surface === "timeline" || surface === "fitted") {
                 event.x = line.headerWidth + 100;
-                line.wheel(event);
+                line.routeWheel(event);
+                if (surface === "fitted")
+                    return JSON.stringify([window.previewNode()?.title ?? "", preview.wheelRemainder]);
+                if (!event.accepted)
+                    line.wheel(event);
                 return JSON.stringify({unit: line.unit, x: line.scrollX, y: line.scrollY});
             }
             const structure = surface === "tree" ? pane("StructurePane") : named(window.contentItem, "overview");

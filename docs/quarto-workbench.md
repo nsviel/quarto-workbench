@@ -187,12 +187,10 @@ For a physical mouse check, close Workbench and launch it with
 Over the slide image or a fitted Timeline, turn individual detents with a pause
 between them, then turn several quickly and alternate directions. Each trace
 line gives the Qt device, phase, both angle and pixel axes, and the number of
-navigation steps and the remainder. For a device that reports fewer than 120
-angle units per physical detent, the packet stream alone can look identical to
-a high-resolution wheel splitting a detent. The isolated turns make that
-distinction observable. If they consistently total 40 per physical detent,
-launch with `QWB_WHEEL_DETENT_ANGLE=40 quarto-workbench` to calibrate mouse
-navigation for that device. This setting applies to angular navigation input.
+navigation steps and the remainder. A mouse packet with both channels uses
+its angles. With a high-resolution wheel, individual physical detents may
+total slightly more or less than 120 units. The remainder carries forward to
+the next packet in the same direction.
 
 A click on the Slide header folds the preview. In Overview, Assistant can stay
 open beside the folded preview. In Editor, until their splitters have been

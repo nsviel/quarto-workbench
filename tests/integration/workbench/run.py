@@ -120,7 +120,6 @@ class Session:
         # Nor the provider folders of the account, which would bring its logins back.
         for name in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
             self.env.pop(name, None)
-        self.env.pop("QWB_WHEEL_DETENT_ANGLE", None)
         if plugins:
             self.env["QML_IMPORT_PATH"] = plugins
         self.path = str(config / "shell.qml")
@@ -1109,7 +1108,7 @@ def quiz_scenario(session, shots=None):
     assert parts()["step"] == 1, parts()
 
     session.call("previewTouch", 0, 0, "Begin")
-    session.call("previewTouch", -24, 0, "Update")
+    session.call("previewTouch", -24, -120, "Update")
     assert parts()["step"] == 1, parts()
     session.call("previewTouch", 0, -60, "Update")
     session.call("previewTouch", -96, 0, "Update")
@@ -2472,10 +2471,12 @@ def columns_scenario(session):
     session.call("wheel", second, -240, 0)
     until(lambda s, c: c["board"] > 0, "sideways wheel")
     assert column(third)["y"] == scrolled, columns()
-    pixels = json.loads(session.call("wheelPacket", third, 0, -48, 0, 0))
+    pixels = json.loads(session.call("wheelPacket", third, 0, -48, 0, 0, "Mouse"))
     assert pixels["after"] - pixels["before"] == 48, pixels
+    mixed = json.loads(session.call("wheelPacket", third, 0, -15, -64, 0, "Unknown"))
+    assert abs(mixed["after"] - mixed["before"] - 41.6) < 1e-6, mixed
     scrolled = column(third)["y"]
-    pixels = json.loads(session.call("wheelPacket", second, -60, 0, 0, 0))
+    pixels = json.loads(session.call("wheelPacket", second, -60, 0, 0, 0, "Mouse"))
     assert pixels["across"] == 60 and pixels["before"] == pixels["after"], pixels
 
     # Selection, header, context menu and keyboard.
@@ -4295,10 +4296,25 @@ def wheel_navigation_scenario(session):
     sequence("preview", [-80, 120, -120], [plain[1], plain[0], plain[1]])
     sequence("preview", [-120, -40, 0, -40, -40], [plain[2]] * 4 + [plain[3]], spacing=110)
 
-    # A mouse that supplies both channels keeps counting angle packets within one burst.
-    for index, title in enumerate([plain[3], plain[3], plain[4], plain[4], plain[4], plain[5]]):
-        state = json.loads(session.call("wheelPacket", "preview", 30, -16, -40, 0))
-        assert state == [title, -1], (index, state)
+    def packets(surface, start, packets, device):
+        for angle, pixel, offset, remainder in packets:
+            state = json.loads(session.call("wheelPacket", surface, 0, pixel, angle, 0, device))
+            assert state == [plain[start + offset], remainder], (surface, angle, pixel, state)
+
+    def high_resolution(surface, start, device):
+        # The recorded Qt sequence completes one notch and leaves no residue.
+        packets(surface, start, [(-64, -15, 0, -64), (-24, 0, 0, -88),
+                                 (-16, 0, 0, -104), (-16, 0, 1, 0)], device)
+        # Packets carry excess across several uneven thresholds. Reversal clears the residue.
+        packets(surface, start + 1, [(-80, -20, 0, -80), (-39, 0, 0, -119),
+                                     (-6, 0, 1, -5), (-110, -15, 1, -115),
+                                     (-60, 0, 2, -55), (-64, -5, 2, -119),
+                                     (-2, 0, 3, -1), (64, 15, 3, 64),
+                                     (56, 0, 2, 0), (360, 0, -1, 0)], device)
+
+    high_resolution("preview", 3, "")
+    high_resolution("preview", 3, "Mouse")
+    sequence("preview", [-120, -120], [plain[4], plain[5]])
 
     # A partial packet cannot fire later or complete on the next presentation.
     sequence("preview", [-80], [plain[5]])
@@ -4327,24 +4343,23 @@ def wheel_navigation_scenario(session):
     sequence("timeline", [120] * 20, plain[-2::-1])
     sequence("timeline", [-120, 120] * 10, [plain[1], plain[0]] * 10)
 
+    high_resolution("fitted", 0, "Unknown")
     session.call("set", "timelineZoom", "100")
-    scrolled = json.loads(session.call("wheelPacket", "timeline", -40, 0, 0, 0))
+    scrolled = json.loads(session.call("wheelPacket", "timeline", -40, 0, 0, 0, "Mouse"))
     assert scrolled["x"] == 40, scrolled
-    zoomed = json.loads(session.call("wheelPacket", "timeline", 0, 78, 0, CTRL))
-    assert abs(zoomed["unit"] - 120) < 1e-6 and zoomed["x"] > scrolled["x"], zoomed
+    mixed = json.loads(session.call("wheelPacket", "timeline", 0, -15, -64, 0, "Unknown"))
+    assert abs(mixed["x"] - scrolled["x"] - 41.6) < 1e-6, mixed
+    zoomed = json.loads(session.call("wheelPacket", "timeline", 0, 78, 0, CTRL, "Mouse"))
+    assert abs(zoomed["unit"] - 120) < 1e-6 and zoomed["x"] > mixed["x"], zoomed
+    zoomed = json.loads(session.call("wheelPacket", "timeline", 0, 10, 120, CTRL, "Unknown"))
+    assert abs(zoomed["unit"] - 144) < 1e-6, zoomed
 
     session.call("set", "overview", "false")
     session.call("treeScroll", -10000)
-    pixels = json.loads(session.call("wheelPacket", "tree", 0, -48, 0, 0))
+    pixels = json.loads(session.call("wheelPacket", "tree", 0, -48, 0, 0, "Mouse"))
     assert pixels["after"] - pixels["before"] == 48, pixels
-
-    # A device measured at 40 units per detent can use a fixed, immediate calibration.
-    session.persisted()
-    session.env["QWB_WHEEL_DETENT_ANGLE"] = "40"
-    session.restart()
-    session.wait(lambda s: s["render"] == "ok" and s["editor"].startswith("## Slide 00"), "calibrated deck")
-    sequence("preview", [-40] * 20, plain[1:])
-    sequence("preview", [40] * 20, plain[-2::-1])
+    mixed = json.loads(session.call("wheelPacket", "tree", 0, -15, -64, 0, "Unknown"))
+    assert abs(mixed["after"] - mixed["before"] - 41.6) < 1e-6, mixed
 
 
 def timeline_wheel_scenario(session):
