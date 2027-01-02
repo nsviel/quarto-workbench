@@ -195,32 +195,6 @@ function stats(presentation, trees) {
     return data.stats;
 }
 
-// Keep rendered pages and source-only slides separate when some decks have yet to render.
-function totals(presentations, trees, renderNumbering) {
-    const result = {presentations: presentations.length, rendered: 0, source: 0, hidden: 0};
-    for (const presentation of presentations) {
-        const found = stats(presentation, trees);
-        if (!found)
-            continue;
-        const render = renderNumbering(presentation.path);
-        if (render)
-            result.rendered += render.slides;
-        else
-            result.source += found.visible;
-        result.hidden += found.hidden;
-    }
-    return result;
-}
-
-function totalsText(totals) {
-    const parts = [];
-    if (totals.rendered || !totals.source)
-        parts.push(plural(totals.rendered, "rendered slide"));
-    if (totals.source)
-        parts.push(plural(totals.source, "source slide"));
-    return parts.join(" · ");
-}
-
 function plural(number, one, many) {
     return number + " " + (number === 1 ? one : many ?? one + "s");
 }

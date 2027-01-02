@@ -454,12 +454,10 @@ ShellRoot {
         }
         function shownState(): string {
             openFilter();
-            const content = named(window.contentItem, "presentationFilter").popup.contentItem;
+            const filter = named(window.contentItem, "presentationFilter");
             const result = JSON.stringify({entries: filterEntries().map(item =>
                     [item.entry.name, item.entry.shown, item.current]),
-                text: named(content, "projectShown").text,
-                total: named(content, "projectTotal").text,
-                hidden: named(content, "projectHidden").visible ? named(content, "projectHidden").text : "",
+                count: named(filter.popup.contentItem, "filterHeader").summary,
                 nothing: named(named(window.contentItem, "overview"), "nothingShown").visible});
             closeFilter();
             return result;
@@ -477,6 +475,7 @@ ShellRoot {
         function overviewHeader(): string {
             const x = name => Math.round(named(window.contentItem, name).mapToItem(window.contentItem, 0, 0).x);
             return JSON.stringify({segments: ["modeTimeline", "modeContactSheet"].map(x),
+                toolbar: ["presentationFilter", "timelineZoomOut", "timelineZoom", "timelineZoomIn", "timelineFit"].map(x),
                 title: Math.round(named(named(window.contentItem, "overview"), "structureHeader")
                     .mapToItem(window.contentItem, 0, 0).x),
                 resources: named(named(window.contentItem, "resourcesHeader"), "headerDetail").text});
@@ -1293,8 +1292,7 @@ ShellRoot {
         }
         function project(): string {
             openFilter();
-            const result = JSON.stringify(filterEntries().map(item => [item.entry.label, item.entry.slides,
-                item.current]));
+            const result = JSON.stringify(filterEntries().map(item => [item.entry.label, item.current]));
             closeFilter();
             return result;
         }

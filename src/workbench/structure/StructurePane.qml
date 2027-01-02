@@ -711,9 +711,31 @@ Item {
             mode: root.mode
             onModeChosen: mode => root.app.setMode(mode)
         }
+        Rectangle {
+            visible: root.overview
+            anchors.left: modeControl.right
+            anchors.leftMargin: Shared.Config.compactSpacing
+            anchors.verticalCenter: parent.verticalCenter
+            width: 1
+            height: Shared.Config.controlHeight - 8
+            color: Shared.Config.splitter
+        }
+        Loader {
+            id: overviewFilter
+            active: root.overview
+            visible: active
+            anchors.left: modeControl.right
+            anchors.leftMargin: Shared.Config.controlSpacing + Shared.Config.compactSpacing
+            anchors.verticalCenter: parent.verticalCenter
+            sourceComponent: PresentationFilter {
+                objectName: "presentationFilter"
+                backend: root.backend
+                app: root.app
+            }
+        }
         Shared.PanelHeader {
             objectName: "structureHeader"
-            anchors.left: root.overview ? modeControl.right : parent.left
+            anchors.left: root.overview ? overviewFilter.right : parent.left
             anchors.right: parent.right
             anchors.margins: Shared.Config.compactSpacing
             anchors.leftMargin: root.overview ? Shared.Config.controlSpacing : 0
@@ -724,37 +746,62 @@ Item {
             title: root.timelined ? "" : root.overview ? "Overview" : "Structure"
             glyph: ""
             actions: [
-                Shared.Caption {
+                Row {
+                    id: zoomControls
                     visible: root.timelined
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Zoom"
-                },
-                // The scale of the timeline, also with Ctrl and the wheel.
-                Shared.ThinSlider {
-                    objectName: "timelineZoom"
-                    visible: root.timelined
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 80
-                    accent: Shared.Config.accent
-                    handleShown: true
-                    from: Math.log(3)
-                    to: Math.log(240)
-                    stepSize: 0
-                    value: Math.log(root.app.timelineZoom)
-                    Accessible.name: "Horizontal zoom"
-                    onMoved: {
+                    spacing: Shared.Config.compactSpacing
+
+                    function zoomTo(unit) {
                         timeline.item?.deferZoom();
-                        timeline.item?.zoomTo(Math.exp(value));
+                        timeline.item?.zoomTo(unit);
                     }
-                },
-                Shared.PopupActionButton {
-                    objectName: "timelineFit"
-                    visible: root.timelined
-                    compact: true
-                    quiet: true
-                    glyph: "󰡏"
-                    tooltip: "Show the longest presentation whole"
-                    onClicked: timeline.item?.fit()
+
+                    Shared.PopupActionButton {
+                        objectName: "timelineZoomOut"
+                        compact: true
+                        quiet: true
+                        text: "−"
+                        tooltip: "Zoom out"
+                        enabled: zoomSlider.value > zoomSlider.from
+                        onClicked: zoomControls.zoomTo(timeline.item.unit / 1.2)
+                    }
+                    Shared.ThinSlider {
+                        id: zoomSlider
+                        objectName: "timelineZoom"
+                        width: 84
+                        accent: Shared.Config.accent
+                        handleShown: true
+                        from: Math.log(timeline.item?.minimumUnit ?? 3)
+                        to: Math.log(timeline.item?.maximumUnit ?? 240)
+                        stepSize: 0
+                        value: Math.log(timeline.item?.unit ?? 3)
+                        Accessible.name: "Horizontal zoom"
+                        onMoved: zoomControls.zoomTo(Math.exp(value))
+                    }
+                    Shared.PopupActionButton {
+                        objectName: "timelineZoomIn"
+                        compact: true
+                        quiet: true
+                        text: "+"
+                        tooltip: "Zoom in"
+                        enabled: zoomSlider.value < zoomSlider.to
+                        onClicked: zoomControls.zoomTo(timeline.item.unit * 1.2)
+                    }
+                    Rectangle {
+                        width: 1
+                        height: Shared.Config.controlHeight - 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: Shared.Config.splitter
+                    }
+                    Shared.PopupActionButton {
+                        objectName: "timelineFit"
+                        compact: true
+                        quiet: true
+                        glyph: "󰡏"
+                        tooltip: "Show the longest presentation whole"
+                        onClicked: timeline.item?.fit()
+                    }
                 },
                 Shared.PopupActionButton {
                     objectName: "foldAll"
@@ -766,15 +813,6 @@ Item {
                     enabled: root.sheeted ? root.blockKeys.length > 0 : root.branches.length > 0
                     onClicked: root.sheeted ? root.app.closeGroups(root.blockKeys, !root.folded)
                         : root.app.foldAll(root.branches, !root.folded)
-                },
-                Loader {
-                    active: root.overview
-                    visible: active
-                    sourceComponent: PresentationFilter {
-                        objectName: "presentationFilter"
-                        backend: root.backend
-                        app: root.app
-                    }
                 }
             ]
         }
