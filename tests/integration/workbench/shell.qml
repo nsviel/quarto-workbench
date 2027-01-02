@@ -488,7 +488,7 @@ ShellRoot {
                     const highlight = named(item, "rowHighlight");
                     const ground = named(board.pane, "structureGround");
                     found.push({title: item.row.title, kind: item.row.kind, height: item.height,
-                        label: label.text,
+                        label: label.text, indent: highlight.x, depth: item.depth,
                         number: number.visible ? number.text : "",
                         beside: number.visible && item.height < 40 && number.x >= label.x + label.width,
                         below: !number.visible || item.height < 40 || number.y >= label.y + (label.height + label.contentHeight) / 2 - 1
@@ -1185,17 +1185,23 @@ ShellRoot {
             shell.held = rowPoint(to, target, ratio);
             mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
         }
-        function editorDragHold(title: string, target: string): void {
+        function editorRowPoint(title: string, ratio: real): var {
             const tree = named(window.contentItem, "tree");
-            const point = (name, ratio) => {
-                const index = tree.pane.rows.findIndex(row => row.title === name);
-                const item = tree.itemAt(index);
-                return item.mapToItem(window.contentItem, item.width / 2, item.height * ratio);
-            };
-            const from = point(title, 0.5);
+            if (!title)
+                return tree.mapToItem(window.contentItem, tree.width / 2, tree.height - 2);
+            const index = tree.pane.rows.findIndex(row => row.title === title);
+            const item = tree.itemAt(index);
+            return item.mapToItem(window.contentItem, item.width / 2, item.height * ratio);
+        }
+        function editorRowMenu(title: string): void {
+            const at = editorRowPoint(title, 0.5);
+            mouse.mouseClick(window.contentItem, at.x, at.y, Qt.RightButton);
+        }
+        function editorDragHold(title: string, target: string): void {
+            const from = editorRowPoint(title, 0.5);
             mouse.mousePress(window.contentItem, from.x, from.y);
             mouse.mouseMove(window.contentItem, from.x + 20, from.y + 4, -1, Qt.LeftButton);
-            shell.held = point(target, 0.2);
+            shell.held = editorRowPoint(target, 0.2);
             mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
         }
         function dragAppearance(document: string, title: string): string {

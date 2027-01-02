@@ -219,10 +219,15 @@ Item {
         }
         scrolls[shownDoc] = single.position();
         shownDoc = app.doc;
-        // Without an active presentation, everything that could be read is offered.
-        const documents = shownDoc ? app.presentations.filter(item => item.path === shownDoc)
-            : app.presentations;
-        rows = Logic.flatten(course, documents, trees, app.expanded);
+        const documents = app.presentations.filter(item => item.path === shownDoc);
+        const open = Object.assign({}, app.expanded, {[shownDoc]: true});
+        // The course and document rows are supplied by the top bar in Editor.
+        const items = Logic.flatten(course, documents, trees, open).slice(2);
+        for (const row of items) {
+            row.depth -= 2;
+            row.guides = row.guides.slice(1);
+        }
+        rows = items;
         branches = Logic.branches(course, documents, trees);
         single.restore(scrolls[shownDoc] ?? 0);
         app.prioritize();
@@ -330,7 +335,7 @@ Item {
     function moveCursor(step, extend) {
         let index = indexOfSelection() + step;
         // A range stays among the slides, sections and blocks.
-        const skipped = extend || overview ? ["course", "cover", "document"] : ["course", "cover"];
+        const skipped = ["cover", "document"];
         while (index >= 0 && index < rows.length && skipped.includes(rows[index].kind))
             index += step;
         if (index < 0 || index >= rows.length)
@@ -423,7 +428,9 @@ Item {
         const held = app.clipboard !== null;
         const groups = [
             [
-                {text: "New slide here", glyph: "󰐕", shortcut: "Ctrl+N", run: () => app.newSlide()}
+                {text: "New slide here", glyph: "󰐕", shortcut: "Ctrl+N", run: () => app.newSlide()},
+                !overview && {text: "Edit entire presentation",
+                    run: () => app.setSelection(app.doc, ["doc"], "doc")}
             ], [
                 many && {text: "Cut", glyph: "󰆐", shortcut: "Ctrl+X", run: () => app.copy(true)},
                 many && {text: "Copy", glyph: "󰆏", shortcut: "Ctrl+C", run: () => app.copy(false)},
@@ -546,12 +553,13 @@ Item {
         let index = aimed.index;
         const ratio = aimed.ratio;
         // A part is its slide, and a drop on it goes after the whole.
-        const part = rows[index]?.kind === "part";
-        while (rows[index]?.kind === "part")
+        const part = !aimed.documentEnd && rows[index]?.kind === "part";
+        while (!aimed.documentEnd && rows[index]?.kind === "part")
             index--;
         const row = rows[index];
-        if (!row || ["course", "cover", "title"].includes(row.kind))
+        if (!row || !aimed.documentEnd && ["cover", "title"].includes(row.kind))
             return;
+        const document = aimed.documentEnd || row.kind === "document";
         const data = backend.trees[row.doc];
         const source = backend.trees[dragDoc];
         if (!data || !source)
@@ -561,19 +569,19 @@ Item {
         if (!dragged.length)
             return;
         let aim = row.id;
-        let node = row.kind === "document" ? data.tree : row.node;
+        let node = document ? data.tree : row.node;
         let where;
         // Among thumbnails a section is its title slide: a drop goes before the section, or after
         // that slide.
-        if (overview && row.kind === "section") {
+        if (document)
+            where = "inside";
+        else if (overview && row.kind === "section") {
             where = ratio < 0.5 ? "before" : "after";
             if (where === "after") {
                 node = node.children[0];
                 aim = node.id;
             }
-        } else if (row.kind === "document")
-            where = "inside";
-        else if (row.kind === "slide")
+        } else if (row.kind === "slide")
             where = !part && ratio < 0.5 ? "before" : "after";
         else if (row.kind === "block")
             where = ratio < 0.3 ? "before" : ratio > 0.75 ? "after" : "inside";
@@ -586,23 +594,23 @@ Item {
         const position = Logic.insertLine(data.tree, node, where);
         let problem = Logic.dropProblem(data.tree, dragged, same, position, dragCopy);
         // Onto what is being moved: a single branch stays where it is, anything else would go into itself.
-        if (same && !dragCopy && row.kind !== "document" && dragged.some(item => Logic.find(item, row.id)))
+        if (same && !dragCopy && !document && dragged.some(item => Logic.find(item, row.id)))
             problem = dragged.length === 1 && dragged[0].id === row.id && where !== "inside" ? null
                 : "A branch cannot go into itself";
         if (problem === null)
             return;
         dropIndex = index;
-        dropTarget = row.kind === "document" ? "doc" : aim;
+        dropTarget = document ? "doc" : aim;
         dropDoc = same ? "" : row.doc;
         dropWhere = where;
         dropProblem = problem;
-        if (row.kind === "document") {
+        if (document) {
             // The line is under the last row of the presentation.
             let last = index;
             while (rows[last + 1]?.doc === row.doc)
                 last++;
             lineIndex = last;
-            lineDepth = row.depth + 1;
+            lineDepth = aimed.documentEnd ? 0 : row.depth + 1;
             lineBelow = true;
         } else {
             // A thumbnail takes the line on its side; a block, after it, under its last slide.
@@ -630,7 +638,7 @@ Item {
         app.operate(copy ? "copy" : "move", {doc: source, ids,
             dstDoc: row.doc === source ? "" : row.doc,
             target,
-            where: row.kind === "document" ? "after" : where});
+            where: target === "doc" ? "after" : where});
     }
 
     // Ids are positions: a presentation read again during a drag may have renumbered what is held.

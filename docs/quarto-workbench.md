@@ -131,11 +131,11 @@ vertical splitter within that row sets the width of Assistant, and the
 their sizes and visibility independently. Assistant sessions are shared across
 both modes.
 
-- **Structure**: under its header, the tree of the active presentation with
-  thumbnails, over the whole height, single or multiple selection, structural
-  operations. The button on the right of the header folds at once the covers,
-  sections and blocks of the documents shown, then unfolds them; documents keep
-  their state. Each presentation keeps its scroll position.
+- **Structure**: the active presentation's cover, sections, blocks and slides,
+  with thumbnails, single or multiple selection and structural operations.
+  The header button folds or unfolds the cover, sections and blocks. Each
+  presentation keeps its scroll position and fold state. The context menu opens
+  the full source with **Edit entire presentation**.
 - **Editor**: the QMD source of the selection only, with the line numbers of the
   file. Its header carries undo, redo, render again, [render with execution](#code-execution), search, maximise and fold.
 - **Slide**: the image in the native format of the slide, in the largest possible

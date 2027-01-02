@@ -27,7 +27,7 @@ Item {
 
     // Whether a row shows its slide.
     function illustrates(row) {
-        return thumbWidth > 0 && !!row?.slide && row.kind !== "document";
+        return thumbWidth > 0 && !!row?.slide;
     }
 
     // What a row writes as its title. The structure shows authored titles alone; the label made up
@@ -45,12 +45,12 @@ Item {
 
     // What a drop at this point aims at: a row and how far down it, or null. The room under the
     // last row is the end of the presentation.
-    function aim(x, y, dragDoc) {
+    function aim(x, y) {
         const index = indexAt(y);
         if (index < 0) {
             if (y < 0 || y > height)
                 return null;
-            return {index: pane.rows.findIndex(row => row.kind === "document" && row.doc === dragDoc), ratio: 0.5};
+            return {index: count - 1, documentEnd: true};
         }
         const item = itemAt(index);
         return item ? {index, ratio: mapToItem(item, 0, y).y / item.height} : null;
@@ -211,7 +211,7 @@ Item {
                 text: root.shownTitle(line.row)
                 color: ["block", "cover"].includes(line.row?.kind) ? Shared.Config.structureBlock
                     : line.row?.untitled || line.row?.kind === "part" ? Shared.Config.textSecondary : Shared.Config.textPrimary
-                font.bold: ["course", "document", "block", "cover", "section"].includes(line.row?.kind)
+                font.bold: ["block", "cover", "section"].includes(line.row?.kind)
                 font.italic: line.row?.untitled === true || line.row?.kind === "title"
                     || line.row?.node?.hidden === true
                 opacity: line.cut ? 0.45 : 1
@@ -371,7 +371,7 @@ Item {
             onName = false;
             const row = rowAt(mouse.y);
             pressedRow = row;
-            if (!row || row.kind === "course")
+            if (!row)
                 return;
             const selected = root.pane.isSelected(row);
             if (mouse.button === Qt.RightButton) {
@@ -403,7 +403,7 @@ Item {
                 return;
             if (!root.pane.dragging) {
                 if (Math.abs(mouse.x - origin.x) + Math.abs(mouse.y - origin.y) < 10
-                        || ["course", "document", "cover", "title"].includes(pressedRow.kind)
+                        || ["cover", "title"].includes(pressedRow.kind)
                         || !root.pane.isSelected(pressedRow))
                     return;
                 const item = root.itemAt(indexAt(origin.y));

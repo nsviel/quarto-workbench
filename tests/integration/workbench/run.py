@@ -358,7 +358,7 @@ def main_scenario(session, shots=None):
     # The header names the folder by its two last levels and opens the picker.
     label = json.loads(session.call("nameState", "folderLabel"))["text"]
     assert label == f"{session.course.parent.name} / {session.course.name}", label
-    assert session.call("click", f"{session.course}\nCtrl+O").strip() == "true", "folder button"
+    assert session.call("click", "folderButton").strip() == "true", "folder button"
     end = time.monotonic() + 10
     while session.call("picker").strip() == "null":
         assert time.monotonic() < end, "picker from the header"
@@ -454,7 +454,8 @@ def main_scenario(session, shots=None):
 
     # A change made elsewhere is picked up, and a compile error opens the log.
     session.first.write_text(original.replace("third", "changed outside"))
-    session.call("select", "CM1", "single")
+    session.call("editorRowMenu", "Welcome")
+    session.accepted("pick", "Edit entire presentation")
     session.wait(lambda s: s["doc"] == str(session.first) and "changed outside" in s["editor"], "external change")
     # A compile error is counted where it is, and leaves the layout alone.
     session.call("showAssistant", "1")
@@ -1230,7 +1231,8 @@ def room_scenario(session, shots=None):
     written(source, "emptied again")
 
     # Several slides: each has its room, and what is added stays apart from the next one.
-    session.call("select", "CM1", "single")
+    session.call("editorRowMenu", "Alpha")
+    session.accepted("pick", "Edit entire presentation")
     session.wait(lambda s: s["editor"] == source, "document source")
     now = state()
     assert now["raw"].count("first text\n\n\n\n## Beta") == 1 and now["text"] == source[:-1], now
@@ -1768,8 +1770,14 @@ def picker_scenario(session):
         session.call("key", "16777216")     # Escape cancels too.
         until(picker, lambda s: s is None, "escape")
 
+        session.accepted("click", "folderButton")
+        until(picker, lambda s: s["directory"] == str(course), "picker from the toolbar")
+        session.accepted("click", "folderButton")
+        until(picker, lambda s: s is None, "outside click dismisses the picker")
+        assert session.state()["course"] == str(course)
+
         session.call("pickFolder")
-        until(picker, lambda s: s["directory"] == str(course), "third picker")
+        until(picker, lambda s: s["directory"] == str(course), "picker for accepting a folder")
         session.call("pickerDo", "open", course / "CM")
         until(picker, lambda s: s["directory"] == str(course / "CM"), "picker in CM")
         assert session.call("click", "Open").strip() == "true"
@@ -2423,7 +2431,7 @@ def columns_scenario(session):
     kept, selected = columns(), session.state()["selection"]
     assert session.call("click", "Editor").strip() == "true"
     state = session.wait(lambda s: s["editor"].startswith("## Upsilon"), "tree again")
-    assert [row[1] for row in state["rows"] if row[0] == "document"] == ["CM6 · b"], state["rows"]
+    assert state["doc"] == str(several / "b.qmd") and not {"course", "document"} & {row[0] for row in state["rows"]}, state["rows"]
     assert "Welcome" not in titles(state) and "Upsilon" in titles(state), state["rows"]
     assert session.call("click", "Overview (Ctrl+Shift+O)").strip() == "true"
     session.settle()
@@ -4708,6 +4716,10 @@ def sheet_scenario(session):
     session.until(lambda: any(row["title"] == "Lead" and row["number"] == "2" for row in read()),
                   "rendered numbering", 30, read)
     found = {row["title"]: row for row in session.stable(read)}
+    assert not {"course", "document"} & {row["kind"] for row in found.values()}, found
+    assert found["First"]["depth"] == found["Between"]["depth"] == found["Part"]["depth"] == 0, found
+    assert found["A1"]["depth"] == 1 and found["Last"]["depth"] == 0, found
+    assert found["Between"]["indent"] < found["A1"]["indent"], found
     for title in ("Lead", "A1", "A2", "Between", "B1", "Last"):
         assert found[title]["height"] > 40, (title, found[title])
     for title in ("First", "Second"):
@@ -4858,6 +4870,14 @@ secret
     session.call("release", 0)
     assert json.loads(session.call("dragAppearance", "", "")) is None
     assert deck.read_text() == GROUPED
+
+    # The space below the tree still targets the end of the presentation, outside any block.
+    session.call("editorDragHold", "First", "")
+    session.call("release", 0)
+    session.wait(lambda s: deck.read_text().index("<!-- title: First -->") > deck.read_text().index("## Last"),
+                 "root block moved to the end of the presentation")
+    session.call("undo", "false")
+    session.wait(lambda s: deck.read_text() == GROUPED, "undo restores the exact source")
 
 
 def numbering_scenario(session):
