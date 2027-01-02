@@ -5,6 +5,7 @@ import "AssistantContext.js" as Context
 import "../../ui" as Shared
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Templates as Templates
 import ".."
 
 Item {
@@ -700,6 +701,7 @@ Item {
 
                 TextArea {
                     id: instruction
+                    Templates.ContextMenu.menu: null
                     Accessible.name: "Message"
                     placeholderText: root.contextual ? "Ask or describe a change…" : "Ask anything…"
                     color: Shared.Config.text
