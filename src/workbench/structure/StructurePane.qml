@@ -419,6 +419,10 @@ Item {
             event.accepted = false;
     }
 
+    function editEntirePresentation() {
+        app.setSelection(app.doc, ["doc"], "doc");
+    }
+
     // The entries that make sense for what is selected.
     function menuEntries() {
         const data = backend.trees[app.doc];
@@ -429,8 +433,7 @@ Item {
         const groups = [
             [
                 {text: "New slide here", glyph: "󰐕", shortcut: "Ctrl+N", run: () => app.newSlide()},
-                !overview && {text: "Edit entire presentation",
-                    run: () => app.setSelection(app.doc, ["doc"], "doc")}
+                !overview && {text: "Edit entire presentation", run: () => editEntirePresentation()}
             ], [
                 many && {text: "Cut", glyph: "󰆐", shortcut: "Ctrl+X", run: () => app.copy(true)},
                 many && {text: "Copy", glyph: "󰆏", shortcut: "Ctrl+C", run: () => app.copy(false)},
@@ -802,6 +805,16 @@ Item {
                         tooltip: "Fit planned timeline"
                         onClicked: timeline.item?.fit()
                     }
+                },
+                Shared.PopupActionButton {
+                    objectName: "editEntirePresentation"
+                    compact: true
+                    quiet: true
+                    glyph: "󰈙"
+                    tooltip: "Edit entire presentation"
+                    visible: !root.overview
+                    enabled: !!root.backend.trees[root.app.doc]
+                    onClicked: root.editEntirePresentation()
                 },
                 Shared.PopupActionButton {
                     objectName: "foldAll"

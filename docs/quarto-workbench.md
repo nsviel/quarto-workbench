@@ -134,8 +134,9 @@ both modes.
 - **Structure**: the active presentation's cover, sections, blocks and slides,
   with thumbnails, single or multiple selection and structural operations.
   The header button folds or unfolds the cover, sections and blocks. Each
-  presentation keeps its scroll position and fold state. The context menu opens
-  the full source with **Edit entire presentation**.
+  presentation keeps its scroll position and fold state. **Edit entire
+  presentation**, immediately to the left of the folding button and in the
+  context menu, opens the full QMD source.
 - **Editor**: the QMD source of the selection only, with the line numbers of the
   file. Its header carries undo, redo, render again, [render with execution](#code-execution), search, maximise and fold.
 - **Slide**: the image in the native format of the slide, in the largest possible

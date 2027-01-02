@@ -1279,9 +1279,9 @@ def room_scenario(session, shots=None):
     written(source, "emptied again")
 
     # Several slides: each has its room, and what is added stays apart from the next one.
-    session.call("editorRowMenu", "Alpha")
-    session.accepted("pick", "Edit entire presentation")
-    session.wait(lambda s: s["editor"] == source, "document source")
+    session.accepted("click", "Edit entire presentation")
+    session.wait(lambda s: s["editor"] == source and s["selection"] == ["doc"], "document source")
+    assert session.first.read_text() == source
     now = state()
     assert now["raw"].count("first text\n\n\n\n## Beta") == 1 and now["text"] == source[:-1], now
     grab("room-document")
