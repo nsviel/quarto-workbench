@@ -38,7 +38,6 @@ Item {
     readonly property real densityUnit: zoomSettle.running ? zoomDensityUnit : unit
     readonly property int boundaryWidth: 4
     readonly property int boundaryHit: 6
-    readonly property var selectionCoverage: Logic.covered(pane.backend.trees[app.doc]?.tree, app.selection, "block")
 
     function boundaryInsets(width) {
         return {left: Math.min(boundaryHit, width * 0.35), right: Math.min(boundaryWidth, width * 0.35)};
@@ -837,7 +836,8 @@ Item {
                                 }
                                 Rectangle {
                                     objectName: "blockSelectionOutline"
-                                    anchors.fill: parent
+                                    width: parent.width
+                                    height: Math.max(parent.height, track.place.markerTop - segment.y)
                                     visible: segment.selected
                                     z: 2
                                     color: "transparent"
@@ -952,7 +952,7 @@ Item {
                                 ground: untimed ? Shared.Config.surfaceControl : !pictured && row?.within
                                     ? Qt.tint(Shared.Config.surfaceTimeline, Qt.alpha(root.blockColor(row), 0.22))
                                     : Shared.Config.surfaceTimeline
-                                highlightCovered: covered && root.selectionCoverage[row?.id] === true
+                                highlightCovered: covered && root.pane.selectionCoverage[row?.id] === true
                                 border.color: selected ? Shared.Config.accent : highlightCovered ? Shared.Config.accentHover
                                     : Shared.Config.textMuted
                                 x: geometry?.from ?? 0

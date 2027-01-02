@@ -183,8 +183,9 @@ Two areas, one over the other, without a left column:
 The switch at the left of its header chooses the mode, remembered for each
 project. Both are views of one structural model: selection, menu, keys, drag and
 drop, undo and transfers between presentations are the same in both and in
-Editor. A click on a slide shows it above; a double click, or `Enter`, opens the
-editor on it.
+Structure. Selecting a block opens its source and keeps the slide already in
+the preview, even across presentations. Selecting a slide updates the preview.
+A double click on a slide, or `Enter`, opens it in Editor.
 
 | Mode | Shows |
 |---|---|

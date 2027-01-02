@@ -58,12 +58,12 @@ ColumnLayout {
         if (!id)
             return;
         toLastState = direction < 0;
-        app.showSlide(id);
+        app.showSlide(id, slide.doc);
     }
 
     readonly property string renderState: backend.crash || backend.renderStatus.state === "error" ? "Error"
         : backend.renderStatus.state === "running" ? "Rendering"
-        : !app.renderNumbering(backend.current) ? "Outdated" : "Up to date"
+        : !app.renderNumbering(slide?.doc ?? backend.current) ? "Outdated" : "Up to date"
     readonly property var numbering: slide ? app.renderNumbering(slide.doc) : null
     readonly property var pages: numbering?.numbers[slide.id] ?? []
     readonly property string navigationNumber: {

@@ -155,7 +155,7 @@ Item {
                 radius: Shared.Config.secondaryTabRadius
                 color: line.selected ? Shared.Config.accentSurface
                     : line.target && root.pane.dropWhere === "inside" ? Shared.Config.dropTargetSurface
-                    : line.covered ? Shared.Config.surfaceHover
+                    : line.covered && root.pane.selectionCoverage[line.row.id] ? Shared.Config.surfaceHover
                     : root.pane.hoverIndex === line.at ? Shared.Config.treeHover : "transparent"
             }
 

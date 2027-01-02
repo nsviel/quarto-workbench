@@ -373,6 +373,7 @@ Item {
                     objectName: "sheetCell"
                     pane: root.pane
                     at: line.entry.cells?.[index] ?? -1
+                    highlightCovered: covered && root.pane.selectionCoverage[row?.id] === true
                     onScreen: root.onScreen
                     x: root.margin + index * (root.cellWidth + root.gap)
                     y: line.lead + root.gap / 2

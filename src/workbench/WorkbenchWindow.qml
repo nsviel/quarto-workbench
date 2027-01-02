@@ -92,9 +92,12 @@ FloatingWindow {
 
     // Content of the selected slide, to find it again when lines move under it.
     property string followed: ""
-    // The part of the selected slide that is shown, -1 for the slide as a whole.
+    // The preview has its own target. Selecting a block only changes the structure and editor.
+    property var previewTarget: null
     property int part: -1
-    readonly property int currentPart: part < (slideOf(primary)?.parts?.length ?? 0) ? part : -1
+    readonly property int previewPart: part < (previewNode()?.parts?.length ?? 0) ? part : -1
+    readonly property int currentPart: previewTarget?.doc === doc
+        && previewTarget.id === selectionSlide(primary)?.id ? previewPart : -1
     property var saved: ({})
     property string statusNotice: ""
     // What could not be done, newest first, for the Errors tab.
@@ -125,12 +128,12 @@ FloatingWindow {
         course: backend.course?.path ?? saved.course ?? "",
         doc: backend.course ? doc : saved.doc ?? "",
         primary: backend.course ? primary : saved.primary ?? "",
-        hash: backend.course ? slideOf(primary)?.hash ?? "" : saved.hash ?? "",
+        hash: backend.course ? anchorSlide(primary)?.hash ?? "" : saved.hash ?? "",
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
         workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
         resourceSplit, dockKind, diagnosticsKind, diagnosticsShare, modes, leftOut,
         overviewPreviewOpen, overviewMaximized, overviewShare, timelineZoom,
-        visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: slideOf(primary)?.hash ?? ""}})
+        visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: anchorSlide(primary)?.hash ?? ""}})
             : visits
     })
     property bool restored: false
@@ -241,10 +244,18 @@ FloatingWindow {
         if (!chosen) {
             const slides = Logic.slidesOf(data.tree);
             const byHash = hash ? slides.find(node => node.hash === hash) : null;
-            // A block or section is remembered with its first slide: still there, it is kept whole.
             const same = Logic.find(data.tree, id);
-            const whole = same && same.kind !== "slide" && byHash && Logic.slidesOf(same)[0]?.id === byHash.id;
-            chosen = (whole ? same : byHash ?? same ?? slides[0])?.id ?? "doc";
+            if (id?.startsWith("b")) {
+                // A block's first slide can identify it after renumbering.
+                const blocks = byHash ? Logic.ancestors(data.tree, byHash.id)
+                    .map(key => Logic.find(data.tree, key))
+                    .filter(node => node?.kind === "block" && Logic.slidesOf(node)[0]?.id === byHash.id) : [];
+                chosen = (blocks.find(node => node.id === id) ?? blocks[blocks.length - 1]
+                    ?? (same?.kind === "block" ? same : null))?.id ?? "doc";
+            } else {
+                const whole = same && same.kind !== "slide" && byHash && Logic.slidesOf(same)[0]?.id === byHash.id;
+                chosen = (whole ? same : byHash ?? same ?? slides[0])?.id ?? "doc";
+            }
         }
         setSelection(path, [chosen], chosen);
         revealSelection();
@@ -277,6 +288,10 @@ FloatingWindow {
             forget("render:" + old);
         if (pendingSelect && renamed[pendingSelect.doc])
             pendingSelect = Object.assign({}, pendingSelect, {doc: renamed[pendingSelect.doc]});
+        if (previewTarget && renamed[previewTarget.doc])
+            previewTarget = Object.assign({}, previewTarget, {doc: renamed[previewTarget.doc]});
+        else if (previewTarget && !listed(previewTarget.doc))
+            previewTarget = null;
         if (doc && renamed[doc]) {
             const old = doc;
             editor.retarget(old, renamed[old]);
@@ -377,6 +392,8 @@ FloatingWindow {
             window.doc = "";
             window.selection = [];
             window.primary = "";
+            window.previewTarget = null;
+            window.part = -1;
             window.clipboard = null;
             previewRequest.stop();
             window.refreshPreviews = false;
@@ -418,7 +435,7 @@ FloatingWindow {
         onMessage: event => window.handle(event)
     }
 
-    function slideOf(id) {
+    function anchorSlide(id) {
         const data = backend.trees[doc];
         if (!data)
             return null;
@@ -436,9 +453,40 @@ FloatingWindow {
             && render.rev === backend.trees[path]?.rev ? render : null;
     }
 
-    readonly property var currentSlide: {
-        const node = slideOf(primary);
-        return node ? {doc, id: node.id, hash: node.hash} : null;
+    function selectionSlide(id) {
+        const node = Logic.find(backend.trees[doc]?.tree, id);
+        return node?.kind === "block" ? null : anchorSlide(id);
+    }
+
+    function previewNode() {
+        const target = previewTarget;
+        return target ? Logic.find(backend.trees[target.doc]?.tree, target.id) : null;
+    }
+
+    function setPreview(path, node, shownPart) {
+        const previous = previewTarget;
+        part = shownPart ?? -1;
+        if (node?.id !== previous?.id || node?.hash !== previous?.hash || path !== previous?.doc)
+            previewTarget = node ? {doc: path, id: node.id, hash: node.hash} : null;
+    }
+
+    function followPreview(path) {
+        const target = previewTarget;
+        const data = backend.trees[path];
+        if (path !== target?.doc || !data)
+            return;
+        if (target.id === "title") {
+            if (!data.hasTitle)
+                setPreview(path, null);
+            return;
+        }
+        const current = Logic.find(data.tree, target.id);
+        if (current?.hash === target.hash)
+            return;
+        const matching = Logic.slidesOf(data.tree).find(node => node.hash === target.hash);
+        const before = backend.before[path];
+        const sameRow = current?.kind === "slide" && before && Logic.shape(before) === Logic.shape(data.tree);
+        setPreview(path, matching ?? (sameRow ? current : null), part);
     }
 
     // Typing not yet written: what is rendered is behind it.
@@ -446,16 +494,16 @@ FloatingWindow {
 
     // The slide before (-1) or after (1) the one shown, in the order of the document; "" at an end.
     function neighbourSlide(direction) {
-        const data = backend.trees[doc];
+        const data = backend.trees[previewTarget?.doc];
         if (!data)
             return "";
         const ids = (data.hasTitle ? ["title"] : []).concat(Logic.slidesOf(data.tree).map(node => node.id));
-        const at = ids.indexOf(primary === "title" ? "title" : slideOf(primary)?.id);
+        const at = ids.indexOf(previewTarget.id);
         return at < 0 ? "" : ids[at + direction] ?? "";
     }
 
-    function showSlide(id) {
-        setSelection(doc, [id], id);
+    function showSlide(id, path = doc) {
+        setSelection(path, [id], id);
         revealSelection();
     }
 
@@ -468,17 +516,17 @@ FloatingWindow {
         }
         const id = neighbourSlide(direction);
         if (id)
-            showSlide(id);
+            showSlide(id, previewTarget.doc);
     }
 
     function showPart(index) {
-        if (slideOf(primary)?.parts?.length)
+        if (previewNode()?.parts?.length)
             part = index;
     }
 
     // The preview follows the caret among the parts of the slide shown.
     function caretAt(line) {
-        const node = primary === "title" || selection.length > 1 ? null : slideOf(primary);
+        const node = primary === "title" || selection.length > 1 ? null : selectionSlide(primary);
         const index = node?.parts ? Logic.partAt(node, line) : -1;
         if (index >= 0)
             part = index;
@@ -552,19 +600,21 @@ FloatingWindow {
             // The tree shows this presentation alone: it comes unfolded.
             expanded = Object.assign({}, expanded, {[path]: true});
         }
-        part = shownPart ?? -1;
         doc = path;
         selection = ids;
         primary = main;
         lead = main;
-        followed = slideOf(main)?.hash ?? "";
+        const slide = selectionSlide(main);
+        followed = slide?.hash ?? "";
+        if (slide || Logic.find(backend.trees[path]?.tree, main)?.kind !== "block")
+            setPreview(path, slide, shownPart);
         // Selection is painted by the views. Only a document switch changes the tree rows.
         if (changedDocument)
             tree.rebuild();
         if (showSource !== false)
             // The caret goes to the part asked for, after the line that opens it.
             showSelection(currentPart < 0 ? undefined
-                : slideOf(main).parts[currentPart].start + (currentPart ? 1 : 0));
+                : slide.parts[currentPart].start + (currentPart ? 1 : 0));
         if (changedDocument) {
             render();
             resources.refresh();
@@ -769,6 +819,7 @@ FloatingWindow {
     }
 
     function treeChanged(path) {
+        followPreview(path);
         followSelection(path);
         rebuildStructure();
         const data = backend.trees[path];
@@ -781,6 +832,17 @@ FloatingWindow {
         } else if (path === doc && primary !== "doc" && primary !== "title" && editor.doc === path) {
             // Node ids are positions. While typing, follow the edited lines; after a change made
             // elsewhere, follow the slide itself.
+            const before = backend.before[path];
+            if (selection.length === 1 && Logic.find(before, primary)?.kind === "block") {
+                const found = Logic.remap(before, data.tree, [primary])[0] ?? primary;
+                if (Logic.find(data.tree, found)?.kind === "block" && found !== primary) {
+                    selection = [found];
+                    primary = found;
+                    lead = found;
+                    rebuildStructure();
+                }
+                return;
+            }
             const same = !editor.inFlight && followed
                 ? Logic.slidesOf(data.tree).find(item => item.hash === followed) : null;
             const current = Logic.find(data.tree, primary);
@@ -791,7 +853,10 @@ FloatingWindow {
             if (node && selection.length < 2) {
                 selection = [node.id];
                 primary = node.id;
-                followed = slideOf(node.id)?.hash ?? "";
+                const slide = selectionSlide(node.id);
+                followed = slide?.hash ?? "";
+                if (slide && previewTarget?.doc === path)
+                    setPreview(path, slide, part);
                 rebuildStructure();
             }
         }
@@ -926,11 +991,17 @@ FloatingWindow {
             const started = trace ? Date.now() : 0;
             const wanted = window.structure.previewed();
             // The slide shown and its neighbours come first, whatever the structure shows.
-            const shown = [window.primary, window.neighbourSlide(1), window.neighbourSlide(-1)]
-                .map(id => window.slideOf(id)?.hash).filter(hash => hash);
-            if (window.doc && shown.length)
-                wanted[window.doc] = [...new Set(shown.concat(wanted[window.doc] ?? []))];
-            const paths = Object.keys(wanted).sort((a, b) => (b === window.doc) - (a === window.doc));
+            const target = window.previewTarget;
+            if (target) {
+                const data = backend.trees[target.doc];
+                const shown = [target.hash, ...[1, -1].map(direction => {
+                    const id = window.neighbourSlide(direction);
+                    return id === "title" ? "title" : Logic.find(data?.tree, id)?.hash;
+                })].filter(Boolean);
+                wanted[target.doc] = [...new Set(shown.concat(wanted[target.doc] ?? []))];
+            }
+            const first = target?.doc ?? window.doc;
+            const paths = Object.keys(wanted).sort((a, b) => (b === first) - (a === first));
             backend.send("previews", {refresh: window.refreshPreviews, wanted: paths.map(path =>
                 ({doc: path, hashes: wanted[path]}))});
             window.refreshPreviews = false;
@@ -1164,8 +1235,8 @@ FloatingWindow {
     }
 
     function openLive() {
-        if (currentSlide)
-            backend.send("live", {doc, hash: currentSlide.hash, step: preview.step});
+        if (previewTarget)
+            backend.send("live", {doc: previewTarget.doc, hash: previewTarget.hash, step: preview.step});
     }
 
     // --- Resources and assistant ----------------------------------------------------------------
@@ -1327,7 +1398,9 @@ FloatingWindow {
             }
             const data = backend.trees[doc];
             if (data) {
-                const node = primary === "doc" ? null : Logic.atLine(data.tree, editor.startLine);
+                const selected = Logic.find(data.tree, primary);
+                const node = selected?.kind === "block" ? selected
+                    : primary === "doc" ? null : Logic.atLine(data.tree, editor.startLine);
                 setSelection(doc, [node?.id ?? "doc"], node?.id ?? "doc", false);
                 showSelection();
             }
@@ -1736,11 +1809,11 @@ FloatingWindow {
                         onToggled: window.foldPane("preview")
                         maximized: (window.overview ? window.overviewMaximized : window.workMaximized) === "upper"
                         onMaximizeRequested: window.maximizePane("preview")
-                        detail: window.doc ? window.shortNames[window.doc] ?? window.documentTitle(window.doc) : ""
+                        detail: slide ? window.shortNames[slide.doc] ?? window.documentTitle(slide.doc) : ""
                         backend: backend
                         app: window
-                        slide: window.currentSlide
-                        part: window.currentPart
+                        slide: window.previewTarget
+                        part: window.previewPart
                     }
                 }
 

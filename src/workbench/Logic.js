@@ -7,6 +7,8 @@ function walk(node, visit) {
 }
 
 function find(tree, id) {
+    if (!tree)
+        return null;
     let found = null;
     walk(tree, node => { if (node.id === id) found = node; });
     return found;

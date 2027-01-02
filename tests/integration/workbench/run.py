@@ -4344,9 +4344,45 @@ def modes_scenario(session):
                   "the same dialog from a double click on the segment", 10)
     assert session.first.read_text() == described
 
-    # It goes with its block: moved, and across tracks; undone and redone.
-    session.call("pressRow", "CM/CM1/index.qmd", "Intro", "false")
-    session.wait(lambda s: s["editor"].startswith("<!-- BLOC -->"), "block selected")
+    # A block is selected in its own right in every view, even when the preview belongs to another deck.
+    session.call("pressRow", "CM2", "Delta", "false")
+    session.wait(lambda s: s["doc"] == str(session.second), "preview another presentation")
+    retained = preview()["slide"]
+    assert retained and preview()["detail"] == "CM2"
+    for mode in ("timeline", "sheet"):
+        session.call("mode", mode)
+        session.call("pressRow", "CM1", "Intro", "false")
+        session.wait(lambda s: s["selection"] == ["b1"] and s["editor"].startswith("<!-- BLOC -->"),
+                     f"only the block selected in {mode}")
+        assert preview()["slide"] == retained and preview()["detail"] == "CM2"
+    session.call("set", "overview", "false")
+    session.call("select", "Beta", "single")
+    session.wait(lambda s: s["editor"].startswith("## Beta"), "a slide selected in Structure")
+    beta_preview = preview()["slide"]
+    assert beta_preview and beta_preview != retained
+    session.call("select", "Intro", "single")
+    session.wait(lambda s: s["selection"] == ["b1"], "only the block selected in Structure")
+    assert preview()["slide"] == beta_preview
+    session.call("set", "overview", "true")
+    session.call("mode", "timeline")
+    chosen = until(line, lambda t: next((b for b in t["tracks"][0]["blocks"] if b["selected"]), None),
+                   "block outline shown")
+    assert not any(c["selected"] for c in chosen["tracks"][0]["cells"])
+    # Selecting a different slide updates the preview; deleting the block removes both its slides.
+    session.call("pressRow", "CM1", "Welcome", "false")
+    session.wait(lambda s: s["editor"].startswith("## Welcome"), "another slide selected")
+    welcome_preview = preview()["slide"]
+    assert welcome_preview and welcome_preview != beta_preview
+    session.call("pressRow", "CM1", "Intro", "false")
+    assert preview()["slide"] == welcome_preview
+    session.call("key", DELETE)
+    session.wait(lambda s: all(title not in session.first.read_text() for title in ("## Alpha", "## Beta", "title: Intro"))
+                 and "## Gamma" in session.first.read_text(), "deletion targets the whole selected block")
+    session.call("undo", "false")
+    session.wait(lambda s: session.first.read_text() == described, "block deletion undone byte for byte")
+    # The description goes with its block: moved, and across tracks; undone and redone.
+    session.call("pressRow", "CM1", "Intro", "false")
+    session.wait(lambda s: s["selection"] == ["b1"], "block selected before moving")
     session.call("shift", "1")
     session.wait(lambda s: session.first.read_text().index("BLOC: Second")
                  < session.first.read_text().index("title: Intro"), "moved down")
@@ -5032,6 +5068,9 @@ def time_scenario(session):
                    "compact block cells")
     assert cell(compact, 0, "Alpha")["ground"] == cell(compact, 0, "Beta")["ground"]
     assert cell(compact, 0, "Welcome")["width"] == compact["unit"]
+    session.call("pressRow", path, "Beta", "false")
+    preview_hash = json.loads(session.call("previewState"))["slide"]
+    assert preview_hash
     session.call("pressRow", path, "Intro", "false")
     selected = wait(lambda line: line["tracks"][0]["blocks"][0]["selected"], "block selected")
     assert selected["tracks"][0]["blocks"][0]["border"] == 2
@@ -5047,7 +5086,9 @@ def time_scenario(session):
     assert draft["tracks"][0]["blocks"][1]["width"] == 40
     session.call("release", 0)
     resized = first.replace("<!-- duration: 3min -->", "<!-- duration: 4:00 -->")
-    session.wait(lambda s: session.first.read_text() == resized, "only the block duration changed")
+    session.wait(lambda s: session.first.read_text() == resized and s["selection"] == ["b1"],
+                 "only the selected block duration changed")
+    assert json.loads(session.call("previewState"))["slide"] == preview_hash
     session.call("undo", "false")
     session.wait(lambda s: session.first.read_text() == first, "original QMD restored exactly")
     session.call("undo", "true")

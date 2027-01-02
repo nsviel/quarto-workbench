@@ -45,6 +45,7 @@ Item {
     signal dragCancelled()
     // What the selected sections and blocks carry along, and the rows a paste would move.
     readonly property var covered: Logic.covered(backend.trees[app.doc]?.tree, app.selection)
+    readonly property var selectionCoverage: Logic.covered(backend.trees[app.doc]?.tree, app.selection, "block")
 
     property bool overview: false
     // In Overview, where each presentation starts among the rows and how many follow its header.
