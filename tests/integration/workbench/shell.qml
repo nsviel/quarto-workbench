@@ -615,11 +615,13 @@ ShellRoot {
             const pane_ = pane("ResourcePane");
             const viewer = named(pane_, "resourceViewer");
             const header = named(pane_, "resourcesHeader");
+            const tree = named(pane_, "resourceTree");
             return JSON.stringify({current: pane_.current, selected: pane_.selected, details: viewer.details,
                 header: [header.title, header.detail, header.summary, header.actions.length],
                 rows: pane_.rows.map(row => row.path),
                 shown: viewer.shown, textual: viewer.textual, width: viewer.width, height: viewer.height,
-                tree: named(pane_, "resourceTree").width, split: window.resourceSplit});
+                tree: tree.width, treeHeight: tree.height, viewerTop: viewer.y, columns: pane_.columns,
+                bands: pane_.bands.map(band => band.map(item => item.name)), split: window.resourceSplit});
         }
         // A wheel notch over the tree and over the text shown, then where each of them is.
         function resourceWheel(name: string): real {
@@ -633,9 +635,13 @@ ShellRoot {
         function resourceDrop(row: string, file: string): string {
             const pane_ = pane("ResourcePane");
             const tree = named(pane_, "resourceTree");
-            const index = pane_.rows.findIndex(item => item.name === row);
-            tree.positionViewAtIndex(index, ListView.Contain);      // the wheel may have left it
-            const at = tree.mapToItem(tree.parent, 8, 22 * index + 11 - tree.contentY + tree.originY);
+            const index = pane_.bands.findIndex(band => band.some(item => item.name === row));
+            const column = pane_.bands[index].findIndex(item => item.name === row);
+            tree.positionViewAtIndex(index, ListView.Contain);
+            const band = tree.itemAtIndex(index);
+            const x = pane_.bands[index][column].kind === "directory"
+                ? tree.width - 12 : column * tree.cellWidth + 8;
+            const at = band.mapToItem(tree.parent, x, band.height / 2);
             const folder = pane_.folderAt(at.x, at.y);
             pane_.take(["file://" + encodeURI(file)], folder);
             return folder;

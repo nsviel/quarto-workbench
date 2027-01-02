@@ -7,7 +7,7 @@ import "../files"
 import "../ui" as Shared
 import "layout"
 
-// content/ folder of the current document: a compact tree and a viewer of what it points at.
+// content/ folder of the current document: a compact browser and a viewer of what it points at.
 // Drag a file from either onto the editor to insert it. File operations are those of Files.
 ColumnLayout {
     id: root
@@ -17,9 +17,13 @@ ColumnLayout {
     property var expanded: ({})
     property var selected: []
     property string current: ""
-    property real split: 0.45      // Share of the width taken by the tree.
+    property real split: 0.45      // Share of the available height taken by the browser.
     signal splitMoved(real share)
     readonly property var rows: flatten(backend.resources.items, 0, expanded)
+    readonly property int rowHeight: 22
+    readonly property int minimumCellWidth: 128
+    readonly property int columns: Math.max(1, Math.floor(list.width / minimumCellWidth))
+    readonly property var bands: packRows(rows, columns)
     readonly property var entry: find(backend.resources.items, current)
     spacing: Shared.Config.compactSpacing
 
@@ -32,6 +36,32 @@ ColumnLayout {
                 result = result.concat(flatten(item.children, depth + 1, open));
         }
         return result;
+    }
+
+    // A folder starts a full-width band. Only consecutive files at the same depth share a band.
+    function packRows(items, columnCount) {
+        const packed = [];
+        let files = [];
+        for (const item of items) {
+            const folder = item.kind === "directory";
+            if (files.length && (folder || files.length === columnCount || item.depth !== files[0].depth)) {
+                packed.push(files);
+                files = [];
+            }
+            if (folder)
+                packed.push([item]);
+            else
+                files.push(item);
+        }
+        if (files.length)
+            packed.push(files);
+        return packed;
+    }
+
+    function revealEntry(path) {
+        const index = bands.findIndex(band => band.some(item => item.path === path));
+        if (index >= 0)
+            list.positionViewAtIndex(index, ListView.Contain);
     }
 
     function find(items, path) {
@@ -53,7 +83,9 @@ ColumnLayout {
         const at = body.mapToItem(list, x, y);
         if (at.x < 0 || at.x >= list.width || at.y < 0 || at.y >= list.height)
             return "";
-        const item = rows[list.indexAt(at.x, at.y + list.contentY)];
+        const band = bands[list.indexAt(at.x, at.y + list.contentY)];
+        const item = band?.[band[0].kind === "directory" ? 0
+            : Math.floor(at.x / list.cellWidth)];
         if (!item)
             return "";
         return item.kind === "directory" ? item.path : item.path.slice(0, item.path.lastIndexOf("/"));
@@ -75,11 +107,7 @@ ColumnLayout {
         selected = paths;
         current = paths[paths.length - 1] ?? "";
         // After the list has put itself back where it was.
-        Qt.callLater(() => Qt.callLater(() => {
-            const index = rows.findIndex(row => row.path === current);
-            if (index >= 0)
-                list.positionViewAtIndex(index, ListView.Contain);
-        }));
+        Qt.callLater(() => Qt.callLater(() => root.revealEntry(root.current)));
     }
 
     function refresh() {
@@ -130,7 +158,7 @@ ColumnLayout {
         else return false;
         if (next >= 0 && rows[next]) {
             choose(rows[next].path, Qt.NoModifier);
-            list.positionViewAtIndex(next, ListView.Contain);
+            revealEntry(current);
         }
         return true;
     }
@@ -271,12 +299,14 @@ ColumnLayout {
         Layout.fillHeight: true
         clip: true
 
-        readonly property real treeWidth: Math.round(Math.max(90, Math.min(width - 90 - divider.width,
-            width * root.split)))
+        readonly property real availableHeight: Math.max(0, height - divider.height)
+        readonly property real minimumHeight: Math.min(availableHeight / 2, 2 * root.rowHeight)
+        function browserHeight(wanted) {
+            return Math.round(Math.max(minimumHeight, Math.min(availableHeight - minimumHeight, wanted)));
+        }
 
         MouseArea {
-            width: body.treeWidth
-            height: parent.height
+            anchors.fill: list
             acceptedButtons: Qt.RightButton
             onClicked: mouse => root.openMenu(this, mouse.x, mouse.y, null)
         }
@@ -284,10 +314,11 @@ ColumnLayout {
         ListView {
             id: list
             objectName: "resourceTree"
-            width: body.treeWidth
-            height: parent.height
+            width: parent.width
+            height: body.browserHeight(body.availableHeight * root.split)
+            readonly property real cellWidth: width / root.columns
             clip: true
-            model: root.rows
+            model: root.bands
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             interactive: false
@@ -299,49 +330,58 @@ ColumnLayout {
             onModelChanged: Qt.callLater(() => contentY = originY
                 + Math.max(0, Math.min(kept, contentHeight - height)))
 
-            delegate: Item {
-                id: row
+            delegate: Row {
+                id: band
                 required property var modelData
-                required property int index
-                readonly property bool folder: modelData.kind === "directory"
                 width: ListView.view.width
-                height: 22
+                height: root.rowHeight
 
-                Shared.RowBackground {
-                    anchors.fill: parent
-                    treeRow: true
-                    selected: root.selected.includes(row.modelData.path)
-                    highlighted: handle.containsMouse || root.dropFolder === row.modelData.path
-                    border.width: root.dropFolder === row.modelData.path
-                        || list.activeFocus && root.current === row.modelData.path ? Shared.Config.borderWidth : 0
-                    border.color: Shared.Config.focusRing
-                }
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 2 + row.modelData.depth * 12
-                    anchors.rightMargin: 4
-                    spacing: 4
-                    FileIcon {
-                        iconSize: 15
-                        name: row.modelData.name
-                        kind: row.folder ? (row.modelData.open ? "folderOpen" : "folder") : "file"
-                    }
-                    Shared.Caption {
-                        Layout.fillWidth: true
-                        text: row.modelData.name
-                        elide: Text.ElideMiddle
-                    }
-                }
-                Handle {
-                    id: handle
-                    anchors.fill: parent
-                    pane: root
-                    item: row.modelData
-                    onPicked: modifiers => {
-                        list.forceActiveFocus();
-                        root.choose(row.modelData.path, modifiers);
-                        if (row.folder && !(modifiers & Qt.ControlModifier))
-                            root.fold(row.modelData, !row.modelData.open);
+                Repeater {
+                    model: band.modelData
+                    delegate: Item {
+                        id: cell
+                        required property var modelData
+                        readonly property bool folder: modelData.kind === "directory"
+                        width: folder ? band.width : list.cellWidth
+                        height: band.height
+
+                        Shared.RowBackground {
+                            anchors.fill: parent
+                            treeRow: true
+                            selected: root.selected.includes(cell.modelData.path)
+                            highlighted: handle.containsMouse || root.dropFolder === cell.modelData.path
+                            border.width: root.dropFolder === cell.modelData.path
+                                || list.activeFocus && root.current === cell.modelData.path ? Shared.Config.borderWidth : 0
+                            border.color: Shared.Config.focusRing
+                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 2 + cell.modelData.depth * 12
+                            anchors.rightMargin: 4
+                            spacing: 4
+                            FileIcon {
+                                iconSize: 15
+                                name: cell.modelData.name
+                                kind: cell.folder ? (cell.modelData.open ? "folderOpen" : "folder") : "file"
+                            }
+                            Shared.Caption {
+                                Layout.fillWidth: true
+                                text: cell.modelData.name
+                                elide: Text.ElideMiddle
+                            }
+                        }
+                        Handle {
+                            id: handle
+                            anchors.fill: parent
+                            pane: root
+                            item: cell.modelData
+                            onPicked: modifiers => {
+                                list.forceActiveFocus();
+                                root.choose(cell.modelData.path, modifiers);
+                                if (cell.folder && !(modifiers & Qt.ControlModifier))
+                                    root.fold(cell.modelData, !cell.modelData.open);
+                            }
+                        }
                     }
                 }
             }
@@ -360,19 +400,22 @@ ColumnLayout {
         Splitter {
             id: divider
             objectName: "resourceDivider"
-            x: body.treeWidth
-            width: implicitWidth
-            height: parent.height
-            onMoved: delta => root.splitMoved(Math.max(0.15, Math.min(0.85,
-                (body.treeWidth + delta) / body.width)))
+            horizontal: true
+            y: list.height
+            width: parent.width
+            height: implicitHeight
+            onMoved: delta => {
+                if (body.availableHeight > 0)
+                    root.splitMoved(body.browserHeight(list.height + delta) / body.availableHeight);
+            }
         }
 
         FileViewer {
             id: viewer
             objectName: "resourceViewer"
-            x: divider.x + divider.width + Shared.Config.compactSpacing
-            width: body.width - x
-            height: parent.height
+            y: divider.y + divider.height
+            width: parent.width
+            height: parent.height - y
             path: root.entry?.path ?? ""
             name: root.entry?.name ?? ""
             directory: root.entry?.kind === "directory"

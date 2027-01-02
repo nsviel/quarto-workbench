@@ -652,8 +652,10 @@ def pointer(session, shot):
         return look()
 
     before = look()
-    session.call("dragSplitter", "resourceDivider", "30", "0")
-    seen(lambda r: abs(r["tree"] - before["tree"] - 30) <= 6 and r["split"] > before["split"], "divider")
+    session.call("dragSplitter", "resourceDivider", "0", "30")
+    moved = seen(lambda r: abs(r["treeHeight"] - before["treeHeight"] - 30) <= 6
+                 and r["split"] > before["split"], "divider")
+    assert moved["width"] == moved["tree"] and moved["viewerTop"] > moved["treeHeight"], moved
     click("pixel.png")
     seen(lambda r: r["shown"] and r["details"].startswith("64 × 36 · PNG · "), "image and its metadata")
     shot("11-resource")
@@ -1892,6 +1894,14 @@ def resources_scenario(session):
     session.call("openFolder", session.course)
     session.wait(lambda s: s["render"] == "ok", "course open")
     assert resources()["header"] == ["Resources", "CM1", "", 0], resources()["header"]
+    session.until(lambda: any(len(band) > 1 for band in resources()["bands"]),
+                  "files share rows", 10, resources)
+    session.call("set", "toolsShare", "0.15")
+    session.until(lambda: resources()["columns"] == 1, "one column at narrow width", 10, resources)
+    assert all(len(band) == 1 for band in resources()["bands"])
+    session.call("set", "toolsShare", "0.28")
+    session.until(lambda: resources()["columns"] > 1, "columns restored at normal width", 10, resources)
+
     session.accepted("rightClick", "resourcesHeader")
     session.accepted("pick", "Open in File Manager")
     session.until(lambda: opened_folder.is_file() and opened_folder.read_text().strip() == str(content),
