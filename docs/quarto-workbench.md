@@ -506,16 +506,17 @@ colour, which folds it: teaching block, section, slide, div, fragment, code bloc
 comment, front matter. It points down when open, to the right when folded. The
 triangle is only used to fold and reopen; the line below selects, and the brackets
 of the enclosing structures keep their click area. Folded, only the first line
-remains, followed by `⋯ N lines`, and the triangle without a line. The label then
-replaces the bracket: hover, click that selects the structure, second click that
-deselects it, right click for the menu. Numbers remain those of the file. The
+remains, followed by an ellipsis and the closing delimiter when present. The
+triangle stays in the margin. Hover over the ellipsis to see the hidden line count,
+click to select or deselect the structure, or right-click for the menu. Numbers
+remain those of the file. The
 button on the right of the pane header folds all structures shown, nested ones
 included, then reopens them all, like that of the tree.
 
 Folding only changes the display: neither the text, nor the file, nor the render,
 nor the history. A folded structure remains whole:
 
-- the `⋯ N lines` label selects it entirely, and copy, duplication, deletion and
+- the ellipsis selects it entirely, and copy, duplication, deletion and
   the assistant apply to all its lines;
 - on its first line, without a selection, `Ctrl+C`, `Ctrl+X` and `Ctrl+D` act on
   the whole structure;
@@ -525,7 +526,7 @@ nor the history. A folded structure remains whole:
 A structure reopens by itself when the cursor, a selection or a search result
 enters it, and when its content changes. If Q2 finds a syntax error in the hidden
 lines after the fold, it reopens too; an error already known at folding time
-colours the label red. Folds are found again on returning to a slide and after
+colours the ellipsis red. Folds are found again on returning to a slide and after
 **Undo**, as long as the text of the structure is the same and has no error. They
 are not saved from one opening of the window to the next.
 

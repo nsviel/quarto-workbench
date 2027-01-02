@@ -1196,47 +1196,58 @@ Item {
                 }
                 onHeightChanged: Qt.callLater(root.updateGutter)
 
-                // What stands for the lines of a folded structure; it is pointed at and clicked as its
-                // guide would be.
+                // Draw the fold suffix over the view without adding characters to the editor.
                 Item {
                     z: 1
                     Repeater {
                         model: folds.chips.length
-                        delegate: Rectangle {
-                            id: chip
+                        delegate: Item {
+                            id: suffix
                             required property int index
                             readonly property var modelData: folds.chips[index]
-                                ?? ({x: 0, y: 0, height: 0, at: -1, first: -1, last: -1, line: 0, count: 0,
-                                    error: false})
-                            readonly property bool current: root.structureBox?.first === modelData.first
-                                && root.structureBox?.last === modelData.last
-                                || structureMargin.hovered !== null
-                                    && structureMargin.hovered === structureMargin.foldedAt(modelData.at)
+                                ?? ({x: 0, y: 0, height: 0, at: -1, line: 0, count: 0, error: false, closing: ""})
+                            readonly property var box: structureMargin.foldedAt(modelData.at)
                             objectName: "fold:" + modelData.line
-                            x: Math.min(modelData.x, view.width - width - 4)
-                            y: modelData.y + 1
-                            width: hiddenCount.implicitWidth + 10
-                            height: modelData.height - 2
-                            radius: Shared.Config.controlRadius
-                            color: Shared.Config.surfaceRaised
-                            border.color: current
-                                ? structureMargin.colour(structureMargin.foldedAt(modelData.at)?.kind) : "transparent"
-                            Shared.Caption {
-                                id: hiddenCount
-                                anchors.centerIn: parent
-                                text: "⋯ " + chip.modelData.count + (chip.modelData.count > 1 ? " lines" : " line")
-                                color: chip.modelData.error ? Shared.Config.danger : Shared.Config.textMuted
-                                font.pixelSize: Shared.Config.popupFontMini
+                            x: modelData.x
+                            y: modelData.y
+                            height: modelData.height
+                            width: content.implicitWidth
+
+                            Row {
+                                id: content
+                                spacing: 4
+
+                                Text {
+                                    objectName: "foldEllipsis"
+                                    height: suffix.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: "…"
+                                    font: field.font
+                                    color: suffix.modelData.error ? Shared.Config.danger : Shared.Config.textMuted
+                                }
+
+                                Text {
+                                    objectName: "foldClosing"
+                                    visible: text !== ""
+                                    height: suffix.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: suffix.modelData.closing
+                                    font: field.font
+                                    color: structureMargin.colour(suffix.box?.kind)
+                                }
                             }
+
                             MouseArea {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
-                                onEntered: structureMargin.point(structureMargin.foldedAt(chip.modelData.at))
+                                ToolTip.visible: containsMouse
+                                ToolTip.delay: 700
+                                ToolTip.text: suffix.modelData.count + (suffix.modelData.count === 1 ? " line" : " lines")
+                                onEntered: structureMargin.point(suffix.box)
                                 onExited: structureMargin.release()
-                                onClicked: mouse => structureMargin.act(structureMargin.foldedAt(chip.modelData.at),
-                                    mouse.button, this, mouse.x, mouse.y)
+                                onClicked: mouse => structureMargin.act(suffix.box, mouse.button, this, mouse.x, mouse.y)
                             }
                         }
                     }

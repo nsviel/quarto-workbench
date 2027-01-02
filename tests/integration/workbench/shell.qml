@@ -621,7 +621,7 @@ ShellRoot {
                 rows: pane_.rows.map(row => row.path),
                 shown: viewer.shown, textual: viewer.textual, width: viewer.width, height: viewer.height,
                 tree: tree.width, treeHeight: tree.height, viewerTop: viewer.y, columns: pane_.columns,
-                bands: pane_.bands.map(band => band.map(item => item.name)), split: window.resourceSplit});
+                bands: pane_.bands.map(band => band.map(item => item.name)), split: window.resourceBrowserShare, rowHeight: pane_.rowHeight});
         }
         // A wheel notch over the tree and over the text shown, then where each of them is.
         function resourceWheel(name: string): real {
@@ -980,6 +980,16 @@ ShellRoot {
                     error: chip.error})),
                 numbers: editor.visibleLines.map(line => line.number), height: editor.textField.implicitHeight,
                 squares: editor.colorSquares.map(square => square.value)});
+        }
+        function foldSuffix(line: int): string {
+            const item = named(window.contentItem, "fold:" + line);
+            if (!item)
+                return "";
+            const marker = named(item, "foldEllipsis");
+            const closing = named(item, "foldClosing");
+            return JSON.stringify({marker: marker.text, closing: closing.text,
+                afterMarker: !closing.visible || closing.x >= marker.x + marker.width,
+                label: named(pane("EditorPane").margin, "structureLabel").visible});
         }
         function clickFold(line: int): bool {
             const item = named(window.contentItem, "fold:" + line);

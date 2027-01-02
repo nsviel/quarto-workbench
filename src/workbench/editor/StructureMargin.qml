@@ -9,7 +9,7 @@ import "../../ui" as Shared
 // on the guide or the name selects or deselects it, a right click lists what to do with it. A guide
 // that can fold starts from a triangle on its first line, pointing down when open and right when
 // folded; the triangle folds, the line under it selects. Folded, the triangle stands alone and the
-// count of hidden lines after the header selects in place of the guide.
+// ellipsis after the header selects in place of the guide.
 // Paragraphs only show under the pointer. The text itself is left to the editor.
 Item {
     id: root
@@ -264,8 +264,8 @@ Item {
     Rectangle {
         id: chip
         objectName: "structureLabel"
-        visible: root.hovered !== null
-        x: root.width + (root.hovered ? Math.max(0, Math.min(root.hovered.endX + (root.hovered.folded ? 90 : 12),
+        visible: root.hovered !== null && !root.hovered.folded
+        x: root.width + (root.hovered ? Math.max(0, Math.min(root.hovered.endX + 12,
             root.view.width - width - 12)) : 0)
         y: root.hovered ? Math.max(0, root.hovered.endY - root.view.contentY) : 0
         width: name.implicitWidth + 10

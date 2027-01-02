@@ -12,7 +12,7 @@ QtObject {
     property var plugin: null           // the Highlight loaded, which hides the lines
     readonly property bool available: plugin?.foldable ?? false
     property var folds: []
-    property var chips: []              // {x, y, first, last, count, error, at}: for the hidden lines
+    property var chips: []              // {x, y, height, at, line, count, error, closing}
     // Folds of the views left, by document: found again by their text, so that a change made
     // meanwhile is never hidden.
     property var kept: ({})
@@ -319,14 +319,33 @@ QtObject {
         plugin.hide(covered.map(span => [span.first + 1, span.last]));
     }
 
+    // Read the closing token from the hidden source, including its original spelling and length.
+    function closingDelimiter(fold, last) {
+        const tail = field.text.slice(editor.lineStarts[last], fold.to).trim();
+        switch (fold.kind) {
+        case "block": return /^<!--[ \t]*\/[ \t]*(?:BLOC|BLOCK)[ \t]*-->$/.test(tail) ? tail : "";
+        case "front": return /^(---|\.\.\.)$/.test(tail) ? tail : "";
+        case "div": return /^:{3,}$/.test(tail) ? tail : "";
+        case "comment": return tail.includes("-->") ? "-->" : "";
+        case "math": return tail.includes("$$") ? "$$" : "";
+        case "code": {
+            const opening = field.text.slice(fold.at, headEnd(fold)).match(/`{3,}|~{3,}/)?.[0];
+            return opening && /^(`{3,}|~{3,})$/.test(tail)
+                && tail[0] === opening[0] && tail.length >= opening.length ? tail : "";
+        }
+        default: return "";
+        }
+    }
+
     function place() {
         const unseen = root.hidden();
         chips = folds.filter(fold => !unseen.has(lineOf(fold.at))).map(fold => {
             const rect = field.positionToRectangle(headEnd(fold));
             const first = editor.startLine + lineOf(fold.at);
-            const last = editor.startLine + lineOf(fold.to);
-            return {x: rect.x + 8, y: rect.y, height: rect.height, at: fold.at, error: fold.error, first, last,
-                line: editor.fileLine(first) + 1, count: editor.fileLine(last) - editor.fileLine(first)};
+            const last = lineOf(fold.to);
+            return {x: rect.x + 4, y: rect.y, height: rect.height, at: fold.at, error: fold.error,
+                closing: closingDelimiter(fold, last), line: editor.fileLine(first) + 1,
+                count: editor.fileLine(editor.startLine + last) - editor.fileLine(first)};
         });
     }
 }

@@ -2141,6 +2141,9 @@ def folding_scenario(session, shots=None):
     start = state["folds"][0]
     assert state["chips"] == [{"line": start, "count": 3, "y": state["chips"][0]["y"],
                                "error": False}], state
+    assert json.loads(session.call("foldSuffix", start)) == {
+        "marker": "…", "closing": ":::", "afterMarker": True, "label": False,
+    }
     assert state["numbers"] == [n for n in full["numbers"] if not start < n <= start + 3], (state, full)
     assert state["height"] < full["height"] and state["squares"] == ["#aabbcc"], state
     assert editor()["text"] == source and not editor()["selected"] and session.first.read_text() == on_disk
@@ -2159,10 +2162,9 @@ def folding_scenario(session, shots=None):
     session.call("key", UP)
     assert editor()["cursor"] < position(head + 1), editor()
 
-    # The count of hidden lines selects the whole structure, and a second click leaves it; only the
-    # triangle opens.
+    # The ellipsis selects the whole structure, and a second click leaves it; only the triangle opens.
     assert session.call("clickFold", start).strip() == "true"
-    until(lambda: editor()["selected"] == fragment, "selected from the count")
+    until(lambda: editor()["selected"] == fragment, "selected from the suffix")
     assert editor()["block"] and folding()["folds"] == [start], (editor(), folding())
     if shots:
         session.grab(shots / "selected.png")
@@ -2209,6 +2211,8 @@ def folding_scenario(session, shots=None):
     session.accepted("pick", "Fold all code")
     until(lambda: len(folding()["folds"]) == 4, "all folded")
     assert [chip["count"] for chip in folding()["chips"]] == [7, 3], folding()
+    code_line = folding()["chips"][-1]["line"]
+    assert json.loads(session.call("foldSuffix", code_line))["closing"] == "```"
     assert editor()["text"] == source and editor()["cursor"] < position(3 + 2), editor()
     session.accepted("rightClick", "qmdSource")
     session.accepted("pick", "Unfold all code")
