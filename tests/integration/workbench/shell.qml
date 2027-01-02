@@ -1386,7 +1386,7 @@ ShellRoot {
             const scene = window.contentItem;
             const left = named(named(scene, "tree").pane, "structureGround");
             const work = named(scene, "workSurface");
-            const tools = named(scene, "toolsSurface");
+            const tools = named(scene, window.overview ? "overviewAssistantSurface" : "toolsSurface");
             const rule = named(scene, "workSplitter").children[0];
             const swatch = (item) => item.visible ? String(item.color) : "";
             const within = (item, surface) => {
@@ -1405,7 +1405,7 @@ ShellRoot {
                 thickness: rule.height,
                 previewInWork: within(pane("PreviewPane"), work),
                 workspaceInWork: within(workspace, work),
-                toolsInSide: [pane("ResourcePane"), pane("Dock")]
+                toolsInSide: (window.overview ? [pane("Dock")] : [pane("ResourcePane"), pane("Dock")])
                     .every(item => within(item, tools))
             });
         }
@@ -1438,7 +1438,11 @@ ShellRoot {
             const slide = named(frame, "slideFrame");
             const top = item => item.mapToItem(window.contentItem, 0, 0);
             return {editor: editor.visible ? editor.height : 0, resources: resources.visible ? resources.height : 0,
-                preview: frame.visible ? frame.height : 0, overview: overview.visible ? overview.width : 0,
+                previewWidth: frame.width, preview: frame.visible ? frame.height : 0,
+                dockWidth: pane("Dock").visible ? pane("Dock").width : 0,
+                dockHeight: pane("Dock").visible ? pane("Dock").height : 0,
+                overviewAt: [top(overview).x, top(overview).y],
+                overview: overview.visible ? overview.width : 0,
                 frameWidth: slide.width, frameHeight: slide.height,
                 areaWidth: slide.parent.width, areaHeight: slide.parent.height, ratio: slide.ratio,
                 // Room left above the slide and under its controls.

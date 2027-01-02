@@ -65,10 +65,12 @@ FloatingWindow {
     // The pane taking its whole column for a while: "upper", "lower" or "".
     property string workMaximized: ""
     property bool dockMaximized: false
-    // Those of the slide over the Overview, apart from the ones of Editor.
+    // Layout above Overview, independent of Editor.
     property bool overviewPreviewOpen: true
     property string overviewMaximized: ""
     property real overviewShare: 0
+    property bool overviewAssistantOpen: true
+    property real overviewAssistantShare: 0.28
     property string dockKind: "assistant"
     property string diagnosticsKind: "log"
     // Shares of the window width for the sides, the work taking the rest, then of its column for
@@ -129,7 +131,7 @@ FloatingWindow {
         expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, dockOpen,
         workMaximized, dockMaximized, structureShare, toolsShare, editorShare, dockShare,
         resourceSplit, dockKind, diagnosticsKind, modes, leftOut,
-        overviewPreviewOpen, overviewMaximized, overviewShare, timelineZoom,
+        overviewPreviewOpen, overviewMaximized, overviewShare, overviewAssistantOpen, overviewAssistantShare, timelineZoom,
         visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: anchorSlide(primary)?.hash ?? ""}})
             : visits
     })
@@ -952,11 +954,21 @@ FloatingWindow {
 
     // Brings the dock into view, unfolded.
     function showDock() {
+        if (overview) {
+            overviewAssistantOpen = true;
+            return;
+        }
         toolsOpen = true;
         dockOpen = true;
     }
 
     function toggleDock() {
+        if (overview) {
+            overviewAssistantOpen = !overviewAssistantOpen;
+            if (overviewAssistantOpen)
+                Qt.callLater(dock.focusActive);
+            return;
+        }
         if (!toolsOpen || !dockOpen) {
             showDock();
             Qt.callLater(dock.focusActive);
@@ -1702,8 +1714,13 @@ FloatingWindow {
                         compact: true
                         quiet: true
                         glyph: "\uebf4"
-                        tooltip: "Tools"
-                        onClicked: window.toolsOpen = !window.toolsOpen
+                        tooltip: window.overview ? "Assistant" : "Tools"
+                        onClicked: {
+                            if (window.overview)
+                                window.toggleDock();
+                            else
+                                window.toolsOpen = !window.toolsOpen;
+                        }
                     }
                     Shared.Separator {
                         implicitWidth: Shared.Config.borderWidth
@@ -1740,14 +1757,14 @@ FloatingWindow {
                 }
                 // The left column is that of Editor.
                 readonly property bool structureShown: window.structureOpen && !window.overview
-                function toolsFit(wanted) {
-                    return Math.max(toolsMinimum, Math.min(wanted, width - workMinimum - splitterWidth
+                function toolsFit(wanted, available = width) {
+                    return Math.max(toolsMinimum, Math.min(wanted, available - workMinimum - splitterWidth
                         - (structureShown ? structureWidth + splitterWidth : 0)));
                 }
                 readonly property real structureWidth: Math.round(structureFit(width * window.structureShare))
                 readonly property real toolsWidth: Math.round(toolsFit(width * window.toolsShare))
                 readonly property real workX: structureShown ? structureWidth + splitterWidth : 0
-                readonly property real workWidth: width - workX
+                readonly property real workWidth: window.overview ? width : width - workX
                     - (window.toolsOpen ? toolsWidth + splitterWidth : 0)
 
                 // The left column: the active presentation to edit.
@@ -1780,10 +1797,10 @@ FloatingWindow {
                     name: "workSplitter"
                     contextEnabled: !window.overview
                     onContextRequested: (anchor, point) => window.openEditorMenu(anchor, point)
-                    upper: preview
+                    upper: above
                     lower: below
                     upperHeader: preview.implicitHeight
-                    upperOpen: window.overview ? window.overviewPreviewOpen : window.previewOpen
+                    upperOpen: window.overview ? window.overviewPreviewOpen || window.overviewAssistantOpen : window.previewOpen
                     lowerOpen: window.overview || window.editorOpen
                     maximized: window.overview ? window.overviewMaximized : window.workMaximized
                     share: window.overview ? window.overviewShare : window.editorShare
@@ -1824,23 +1841,51 @@ FloatingWindow {
                             overview: true
                         }
                     }
-                    PreviewPane {
-                        id: preview
-                        open: window.overview ? window.overviewPreviewOpen : window.previewOpen
-                        onToggled: window.foldPane("preview")
-                        maximized: (window.overview ? window.overviewMaximized : window.workMaximized) === "upper"
-                        onMaximizeRequested: window.maximizePane("preview")
-                        detail: slide ? window.shortNames[slide.doc] ?? window.documentTitle(slide.doc) : ""
-                        backend: backend
-                        app: window
-                        slide: window.previewTarget
-                        part: window.previewPart
+                    Item {
+                        id: above
+                        readonly property bool assistantShown: window.overview && window.overviewAssistantOpen
+                        readonly property real assistantWidth: Math.round(
+                            columns.toolsFit(width * window.overviewAssistantShare, width))
+
+                        PreviewPane {
+                            id: preview
+                            width: parent.width - (above.assistantShown ? above.assistantWidth + columns.splitterWidth : 0)
+                            height: open ? parent.height : implicitHeight
+                            open: window.overview ? window.overviewPreviewOpen : window.previewOpen
+                            onToggled: window.foldPane("preview")
+                            maximized: (window.overview ? window.overviewMaximized : window.workMaximized) === "upper"
+                            onMaximizeRequested: window.maximizePane("preview")
+                            detail: slide ? window.shortNames[slide.doc] ?? window.documentTitle(slide.doc) : ""
+                            backend: backend
+                            app: window
+                            slide: window.previewTarget
+                            part: window.previewPart
+                        }
+
+                        Splitter {
+                            objectName: "overviewAssistantSplitter"
+                            visible: above.assistantShown
+                            x: preview.width
+                            width: implicitWidth
+                            height: parent.height
+                            onMoved: delta => window.overviewAssistantShare
+                                = columns.toolsFit(above.assistantWidth - delta, above.width) / above.width
+                        }
+                        Rectangle {
+                            id: overviewAssistant
+                            objectName: "overviewAssistantSurface"
+                            visible: above.assistantShown
+                            x: preview.width + columns.splitterWidth
+                            width: above.assistantWidth
+                            height: parent.height
+                            color: Shared.Config.surfacePanel
+                        }
                     }
                 }
 
                 Splitter {
                     objectName: "toolsSplitter"
-                    visible: window.toolsOpen
+                    visible: !window.overview && window.toolsOpen
                     x: columns.width - columns.toolsWidth - width
                     width: implicitWidth
                     height: parent.height
@@ -1850,7 +1895,7 @@ FloatingWindow {
                 // Resources over the dock of assistants and terminals.
                 Item {
                     id: side
-                    visible: window.toolsOpen
+                    visible: !window.overview && window.toolsOpen
                     x: columns.width - columns.toolsWidth + 4
                     y: 4
                     width: columns.toolsWidth - 8
@@ -1870,7 +1915,7 @@ FloatingWindow {
                         height: parent.height
                         name: "toolsColumnSplitter"
                         upper: resources
-                        lower: dock
+                        lower: editorDock
                         lowerHeader: dock.headerHeight
                         lowerOpen: window.dockOpen
                         maximized: window.dockMaximized ? "lower" : ""
@@ -1885,15 +1930,19 @@ FloatingWindow {
                             backend: backend
                             app: window
                         }
-                        Dock {
-                            id: dock
-                            app: window
-                            backend: backend
-                            service: assistantService
-                            overlay: content
-                            foldedHeight: tools.unfolded
-                        }
+                        Item { id: editorDock }
                     }
+                }
+
+                Dock {
+                    id: dock
+                    parent: window.overview ? overviewAssistant : editorDock
+                    anchors.fill: parent
+                    app: window
+                    backend: backend
+                    service: assistantService
+                    overlay: content
+                    foldedHeight: tools.unfolded
                 }
             }
         }

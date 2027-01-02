@@ -4,8 +4,8 @@ import QtQuick
 import QtQuick.Layouts
 import "../../ui" as Shared
 
-// Assistants and terminals under Resources. Sessions are only hidden when another
-// tab is shown or the dock is folded: conversations and processes go on.
+// The dock hosts assistants in both layouts and terminals in Editor.
+// Changing the visible tab or layout keeps conversations and processes running.
 Item {
     id: root
 
@@ -16,6 +16,9 @@ Item {
     // Height of the body while folded, so that hidden sessions keep a usable size.
     property real foldedHeight: 300
 
+    readonly property bool assistantOnly: app.overview
+    readonly property bool open: assistantOnly ? app.overviewAssistantOpen : app.dockOpen
+    readonly property string kind: assistantOnly ? "assistant" : app.dockKind
     readonly property real headerHeight: header.height
     readonly property var terminals: terminalLoader.item?.service ?? null
     readonly property var terminalSessions: terminals?.sessions ?? []
@@ -37,16 +40,19 @@ Item {
     }
 
     function focusActive() {
-        if (!app.dockOpen)
+        if (!open)
             return;
-        if (app.dockKind === "assistant")
+        if (kind === "assistant")
             panel(assistant)?.focusPrompt();
-        else if (app.dockKind === "terminal")
+        else if (kind === "terminal")
             terminals?.selected?.focusTerminal();
     }
 
     function show(kind, key) {
-        app.dockKind = kind;
+        if (kind === "terminal" && assistantOnly)
+            app.overview = false;
+        if (!assistantOnly)
+            app.dockKind = kind;
         if (kind === "assistant" && key !== undefined)
             assistant = key;
         else if (kind === "terminal" && key)
@@ -137,7 +143,7 @@ Item {
                 id: strip
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                onNewRequested: root.newTerminal()
+                onNewRequested: root.assistantOnly ? root.newAssistant() : root.newTerminal()
                 onWidthChanged: Qt.callLater(root.revealActive)
 
                 Repeater {
@@ -149,7 +155,7 @@ Item {
                         glyph: "󰚩"
                         text: "Assistant " + key
                         height: strip.height
-                        selected: root.app.dockKind === "assistant" && root.assistant === key
+                        selected: root.kind === "assistant" && root.assistant === key
                         statusText: session?.waiting ? "Waiting for an answer" : ""
                         statusColor: Shared.Config.stateWarning
                         onClicked: root.show("assistant", key)
@@ -162,14 +168,14 @@ Item {
                 }
 
                 Repeater {
-                    model: root.terminalSessions
+                    model: root.assistantOnly ? [] : root.terminalSessions
                     delegate: Shared.ClosableTab {
                         id: terminalTab
                         required property var modelData
                         glyph: "󰆍"
                         text: modelData.title
                         height: strip.height
-                        selected: root.app.dockKind === "terminal" && root.terminals.selected === modelData
+                        selected: root.kind === "terminal" && root.terminals.selected === modelData
                         statusText: modelData.finished ? "Session ended" : ""
                         renamable: true
                         renaming: root.renaming === modelData
@@ -203,12 +209,13 @@ Item {
                 hoverColor: Shared.Config.surfaceHover
                 glyph: "+"
                 Accessible.name: "New session"
-                tooltip: "New assistant or terminal"
-                onClicked: menu.openAt(addButton, 0, addButton.height)
+                tooltip: root.assistantOnly ? "New assistant" : "New assistant or terminal"
+                onClicked: root.assistantOnly ? root.newAssistant() : menu.openAt(addButton, 0, addButton.height)
             }
 
             Shared.ExpandButton {
                 objectName: "maximizeDock"
+                visible: !root.assistantOnly
                 expanded: root.app.dockMaximized
                 hoverColor: Shared.Config.surfaceHover
                 onClicked: root.app.maximizePane("dock")
@@ -219,8 +226,8 @@ Item {
                 quiet: true
                 implicitHeight: Shared.Config.controlHeight
                 hoverColor: Shared.Config.surfaceHover
-                glyph: root.app.dockOpen ? "󰅀" : "󰅃"
-                tooltip: (root.app.dockOpen ? "Fold" : "Unfold") + " (Ctrl+`)"
+                glyph: root.open ? "󰅀" : "󰅃"
+                tooltip: (root.assistantOnly ? "Hide Assistant" : root.open ? "Fold" : "Unfold") + " (Ctrl+`)"
                 onClicked: root.app.toggleDock()
             }
         }
@@ -239,8 +246,8 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: header.bottom
-        height: root.app.dockOpen ? Math.max(0, root.height - header.height) : root.foldedHeight
-        visible: root.app.dockOpen
+        height: root.open ? Math.max(0, root.height - header.height) : root.foldedHeight
+        visible: root.open
         clip: true
 
         Repeater {
@@ -249,7 +256,7 @@ Item {
             delegate: WorkbenchAssistant {
                 required property int key
                 anchors.fill: parent
-                visible: root.app.dockKind === "assistant" && root.assistant === key
+                visible: root.kind === "assistant" && root.assistant === key
                 service: root.service
                 app: root.app
             }
@@ -259,7 +266,7 @@ Item {
             id: terminalLoader
             anchors.fill: parent
             anchors.margins: Shared.Config.compactSpacing
-            visible: root.app.dockKind === "terminal"
+            visible: root.kind === "terminal"
             active: false
             source: "TerminalHost.qml"
             onLoaded: item.directory = Qt.binding(() => root.app.documentFolder())
@@ -274,14 +281,14 @@ Item {
         }
         Shared.Caption {
             anchors.centerIn: parent
-            visible: root.app.dockKind === "terminal" && terminalLoader.status === Loader.Error
+            visible: root.kind === "terminal" && terminalLoader.status === Loader.Error
             text: "The terminal backend is not available. Run ./install to build it."
             color: Shared.Config.textSecondary
         }
 
         Shared.Caption {
             anchors.centerIn: parent
-            visible: root.app.dockKind === "assistant" && !assistants.count
+            visible: root.kind === "assistant" && !assistants.count
             text: "No session: + opens one."
             color: Shared.Config.textSecondary
         }

@@ -486,7 +486,7 @@ def main_scenario(session, shots=None):
     press("Overview (Ctrl+Shift+O)")
     shown = session.state()["layout"]
     assert shown["overview"] and not shown["editor"] and shown["preview"], shown
-    assert shown["resources"] and not json.loads(session.call("widths"))["tree"], shown
+    assert not shown["resources"] and shown["dockWidth"] and not json.loads(session.call("widths"))["tree"], shown
     shot("5-overview")
     assert centred() == switch, "the switch stays where it is in both modes"
     assert press("Editor")[0] == edit_widths
@@ -521,7 +521,8 @@ def main_scenario(session, shots=None):
     for expected, actions in (("folded", [("showAssistant", "1"), ("showLog",), ("toggleDock",), ("set", "previewOpen", "false")]),
                               ("maximized", [("maximizeDock", "true")]),
                               ("sides", [("set", "structureOpen", "false"), ("set", "toolsOpen", "false"),
-                                         ("maximizePane", "editor"), ("set", "overview", "true")]),
+                                         ("maximizePane", "editor"), ("set", "overviewAssistantOpen", "false"),
+                                         ("set", "overview", "true")]),
                               ("shared", [("set", "structureOpen", "true"), ("set", "toolsOpen", "true"),
                                           ("set", "overview", "false"), ("maximizePane", "editor"),
                                           ("maximizeDock", "false"),
@@ -4149,6 +4150,50 @@ def modes_scenario(session):
     original = {path: path.read_text() for path in (session.first, session.second, third, long)}
     session.wait(lambda s: True, "window")
     opened(session)
+    def layout():
+        return session.state()["layout"]
+
+    session.call("newAssistant")
+    session.call("compose", "Draft retained across views")
+    session.call("newTerminal")
+    editor_layout = session.stable(layout)
+    editor_dock = session.state()["dock"]
+    assert editor_dock["kind"] == "terminal" and editor_dock["pid"], editor_dock
+    session.call("set", "overview", "true")
+    initial = session.stable(layout)
+    for mode in ("timeline", "sheet"):
+        session.call("mode", mode)
+        current = session.stable(layout)
+        assert current == initial, (mode, current, initial)
+        assert current["resources"] == 0 and current["dockWidth"] > 200, current
+        assert current["dockAt"][1] == current["previewAt"][1], current
+        assert current["dockHeight"] == current["preview"], current
+        assert current["dockAt"][1] + current["dockHeight"] < current["overviewAt"][1], current
+        assert current["overview"] > current["previewWidth"] + current["dockWidth"], current
+        assert current["overview"] == json.loads(session.call("widths"))["window"] - 8, current
+        surfaces = json.loads(session.call("surfaceHierarchy"))
+        assert surfaces["tools"] == "#0c0c0c" and surfaces["work"] == "#141516", surfaces
+    session.call("dragSplitter", "overviewAssistantSplitter", -60, 0)
+    session.call("dragSplitter", "workSplitter", 0, 40)
+    resized = session.stable(layout)
+    assert abs(resized["dockWidth"] - initial["dockWidth"] - 60) <= 2, resized
+    assert abs(resized["preview"] - initial["preview"] - 40) <= 2, resized
+    session.accepted("click", "Hide Assistant (Ctrl+`)")
+    hidden = session.stable(layout)
+    assert hidden["dockWidth"] == 0 and hidden["previewWidth"] == hidden["overview"], hidden
+    assert hidden["preview"] == resized["preview"], hidden
+    session.call("set", "overview", "false")
+    assert session.stable(layout) == editor_layout
+    kept = session.state()["dock"]
+    assert (kept["kind"], kept["pid"], kept["assistant"], kept["draft"]) == (
+        "terminal", editor_dock["pid"], editor_dock["assistant"], "Draft retained across views"), kept
+    session.call("set", "overview", "true")
+    assert session.stable(layout) == hidden
+    session.accepted("click", "Assistant")
+    assert session.stable(layout) == resized
+    session.accepted("click", "Assistant")
+    session.call("mode", "timeline")
+    session.call("set", "overviewShare", "0")
     session.call("set", "toolsOpen", "false")
 
     def unchanged(what):
@@ -4507,6 +4552,10 @@ def modes_scenario(session):
     session.wait(lambda s: s["doc"], "restored")
     until(view, lambda v: v["mode"] == "sheet" and len(v["views"]) == 3, "mode and filter kept")
     assert abs(preview()["boardHeight"] - moved["boardHeight"]) <= 2, (preview(), moved)
+    assert layout()["dockWidth"] == 0, layout()
+    session.accepted("click", "Assistant")
+    assert session.stable(layout)["dockWidth"] == resized["dockWidth"], layout()
+    session.accepted("click", "Assistant")
     session.call("mode", "timeline")
     until(line, lambda t: t["unit"] == 90, "scale kept")
     session.call("mode", "sheet")

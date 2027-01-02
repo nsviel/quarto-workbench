@@ -109,12 +109,12 @@ proposal of the assistant is applied elsewhere than on screen.
 
 ## Layout
 
-Three columns, which first take 20, 52 and 28 % of the window:
+Editor uses three columns, which first take 20, 52 and 28 % of the window:
 
 | Column | Content |
 |---|---|
-| left, navigation | **Structure**, in Editor only |
-| centre, work | **Slide**, and under it the editor or **Overview** |
+| left, navigation | **Structure** |
+| centre, work | **Slide**, with the editor underneath |
 | right, tools | **Resources**, under it the dock (assistant, terminal) |
 
 The two side columns are resized by their splitter and each folds with its
@@ -123,6 +123,13 @@ minimum widths in a small window. In the centre and right columns, the horizonta
 splitter moves and a pane can fold or take its whole column. Restoring it gives
 back the previous layout. Sessions, conversations, processes and scroll
 positions remain.
+
+In Overview, Timeline and Contact Sheet span the workspace below Slide and
+Assistant. The horizontal splitter sets the height of the upper row. The
+vertical splitter within that row sets the width of Assistant, and the
+**Assistant** toolbar button hides or shows it. Editor and Overview remember
+their sizes and visibility independently. Assistant sessions are shared across
+both modes.
 
 - **Structure**: under its header, the tree of the active presentation with
   thumbnails, over the whole height, single or multiple selection, structural
@@ -148,16 +155,17 @@ one on a coloured background:
 Both keep the same selection. In a narrow window, the names are shortened. On the
 right, the icons with tooltips:
 
-- **Structure** (in Editor) and **Tools** show or hide the left column and the
-  right one.
+- In Editor, **Structure** and **Tools** toggle the left and right columns.
+- In Overview, **Assistant** toggles the space to the right of Slide.
 
 Then, after a separator:
 
 - **Present** opens the current presentation at its first slide, in a Chromium
   window (see [Presenting](#presenting)).
 
-A click on the Slide header folds the preview and gives its room to the source
-or Overview. Until their splitters have been moved, the slide takes the width
+A click on the Slide header folds the preview. In Overview, Assistant can stay
+open beside the folded preview. In Editor, until their splitters have been
+moved, the slide takes the width
 of the centre (at most half of the height) and the dock 60 % of the right column;
 afterwards the chosen shares are kept. In Editor, a thin horizontal splitter
 separates the preview from the QMD source. Right-click the splitter to fold or
@@ -401,7 +409,8 @@ documents.
 
 ### Dock
 
-Its tabs are the assistant conversations and the terminals. `+` creates an
+The dock shows conversation tabs in both modes and terminal tabs in Editor.
+In Overview, `+` creates a conversation. In Editor, `+` creates an
 assistant or a terminal (your shell, `$SHELL`, in the folder of the document; else the
 login shell of the account, else `/bin/sh`); `×` or a middle click
 closes a session, and a terminal is renamed in its tab. The dock is resized by its
@@ -459,7 +468,7 @@ tab opens on an empty conversation.
 | Editor | `Ctrl+S`, `Esc` | Save at once, return to the tree |
 | Everywhere (outside text fields and terminals) | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo, redo |
 | Everywhere | `F5` | Recompile, without running code cells |
-| Everywhere | `Ctrl+J` or ``Ctrl+` `` | Fold or unfold the dock |
+| Everywhere | `Ctrl+J` or ``Ctrl+` `` | Fold or unfold the dock in Editor, or toggle Assistant in Overview |
 | Everywhere | `Ctrl+O` | Choose the working folder |
 
 ## Structures in the margin
