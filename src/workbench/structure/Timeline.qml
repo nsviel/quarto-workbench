@@ -1140,7 +1140,6 @@ Item {
             color: Shared.Config.accent
         }
         Shared.StatusTooltip {
-            enabled: false
             delay: 0
             visible: durationHandle.pressed && !!root.resizeDraft
             text: root.resizeDraft ? Logic.clock(root.resizeDraft.seconds) : ""
@@ -1197,8 +1196,6 @@ Item {
         width: 1
         height: 1
         Shared.StatusTooltip {
-            // The popup can overlap the pointer and consume wheel events.
-            enabled: false
             visible: !!hotspot.row && durationHandle.boundary < 0 && !durationHandle.pressed
                 && !root.pane.dragging && text !== ""
             text: {

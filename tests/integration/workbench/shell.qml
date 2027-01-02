@@ -371,7 +371,7 @@ ShellRoot {
             const line = named(named(window.contentItem, "overview"), "timeline");
             mouse.mouseWheel(line, line.headerWidth + x, line.rulerHeight + 30, 0, delta, Qt.NoButton, modifiers);
         }
-        function timelineWheelAt(region: string, modifiers: int): string {
+        function timelinePointerAt(region: string, modifiers: int, click: bool): string {
             const line = named(window.contentItem, "timeline");
             const track = named(line, "track");
             const item = region === "slide" ? named(track, "timelineCell")
@@ -392,6 +392,11 @@ ShellRoot {
             const spot = popup.mapFromItem(line, point.x, point.y);
             const hint = tip.opened;
             const overTooltip = hint && popup.contains(spot);
+            if (click) {
+                const previouslySelected = line.pane.isSelected(row);
+                mouse.mouseClick(line, point.x, point.y);
+                return JSON.stringify({hint, overTooltip, previouslySelected, selected: line.pane.isSelected(row)});
+            }
             const before = line.unit;
             const scroll = line.scrollX;
             mouse.mouseWheel(line, point.x, point.y, 0, modifiers === Qt.ShiftModifier ? -120 : 120,

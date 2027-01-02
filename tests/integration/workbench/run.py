@@ -4087,7 +4087,7 @@ def measure_modes(session, label):
 
 
 def timeline_wheel_scenario(session):
-    """Ctrl+wheel reaches Timeline over content, a visible hover tooltip and the scrollbar."""
+    """Clicks pass through Timeline tooltips and wheel input reaches content and scrollbars."""
     session.second.write_text(session.second.read_text() +
                               "".join(f"\n## Extra {n}\n" for n in range(24)))
     session.wait(lambda s: True, "window")
@@ -4096,11 +4096,15 @@ def timeline_wheel_scenario(session):
     session.call("set", "overview", "true")
     session.call("set", "timelineZoom", "100")
     session.until(lambda: json.loads(session.call("timelineState")), "Timeline")
+    session.call("pressRow", "CM2", "Delta", "false")
+    click = json.loads(session.call("timelinePointerAt", "slide", 0, "true"))
+    assert click["hint"] and click["overTooltip"] and not click["previouslySelected"] and click["selected"], click
+
     for region, title in (("slide", "Welcome"), ("block", "Intro"), ("empty", ""),
                           ("scrollbar", ""), ("ruler", "")):
         session.call("set", "timelineZoom", "100")
         session.call("scrollBoard", 0, 0)
-        state = json.loads(session.call("timelineWheelAt", region, CTRL))
+        state = json.loads(session.call("timelinePointerAt", region, CTRL, "false"))
         if region in ("slide", "block"):
             assert state["row"] == title and state["hint"] and state["overTooltip"], (region, state)
         elif region == "empty":
@@ -4109,9 +4113,9 @@ def timeline_wheel_scenario(session):
             assert state["barShown"], state
         assert abs(state["after"] - state["before"] * 1.2) < 0.001, (region, state)
 
-    ordinary = json.loads(session.call("timelineWheelAt", "slide", 0))
+    ordinary = json.loads(session.call("timelinePointerAt", "slide", 0, "false"))
     assert ordinary["before"] == ordinary["after"], ordinary
-    sideways = json.loads(session.call("timelineWheelAt", "slide", 0x02000000))
+    sideways = json.loads(session.call("timelinePointerAt", "slide", 0x02000000, "false"))
     assert sideways["before"] == sideways["after"] and sideways["afterScroll"] > sideways["scroll"], sideways
 
 

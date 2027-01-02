@@ -14,10 +14,16 @@ import "TooltipLogic.js" as Logic
 //   rows: [{ label, verdict, value, tone, details: [{ text, tone }] }]
 //   observedAt: ms since the epoch of the oldest observation, 0 when unknown.
 // Verdicts and tones: ok, warning, error, unknown, inactive; tones also accept text and muted.
-Controls.ToolTip {
+Item {
     id: root
 
     property Item target: parent
+    property string text: ""
+    property int delay: Shared.Config.tooltipDelay
+    readonly property bool opened: visible && (delay <= 0 || elapsed)
+    readonly property alias contentItem: content
+    readonly property int padding: Shared.Config.tooltipPadding
+    property bool elapsed: false
     property string variant: "text"
     property string title: ""
     property string verdict: "unknown"
@@ -69,20 +75,30 @@ Controls.ToolTip {
         now = Date.now();
     }
 
-    x: placement.x - origin.x
-    y: placement.y - origin.y
+    implicitWidth: Math.min(Shared.Config.tooltipMaxWidth,
+        (states ? statesWidth() : measure.implicitWidth) + 2 * padding)
+    implicitHeight: content.implicitHeight + 2 * padding
     width: Logic.fitWidth(implicitWidth, bounds.width, Shared.Config.tooltipMargin)
     height: placement.height
-    padding: Shared.Config.tooltipPadding
-    margins: 0
-    delay: Shared.Config.tooltipDelay
-    implicitWidth: Math.min(Shared.Config.tooltipMaxWidth,
-        (states ? statesWidth() : measure.implicitWidth) + leftPadding + rightPadding)
-    implicitHeight: content.implicitHeight + topPadding + bottomPadding
 
-    onAboutToShow: refresh()
-    onImplicitHeightChanged: if (visible) refresh()
-    onImplicitWidthChanged: if (visible) refresh()
+    onVisibleChanged: {
+        elapsed = false;
+        if (visible)
+            refresh();
+    }
+    onOpenedChanged: if (opened) refresh()
+
+    Timer {
+        interval: root.delay
+        running: root.visible && root.delay > 0 && !root.elapsed
+        onTriggered: root.elapsed = true
+    }
+
+    Connections {
+        target: root.visible ? root.target : null
+        function onXChanged() { root.refresh(); }
+        function onYChanged() { root.refresh(); }
+    }
 
     Timer {
         interval: 100
@@ -101,20 +117,32 @@ Controls.ToolTip {
         readonly property real screenRatio: Screen.devicePixelRatio
     }
 
-    enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Shared.Config.tooltipFadeDuration
-            easing.type: Shared.Config.effectsEasing }
-    }
-    exit: Transition {
-        NumberAnimation { property: "opacity"; to: 0; duration: Shared.Config.tooltipFadeDuration
-            easing.type: Shared.Config.effectsEasing }
-    }
-
-    background: Rectangle {
+    // A Popup receives presses in its bounds even with enabled set to false.
+    // Paint in the overlay with an Item that has no input handlers.
+    Rectangle {
+        id: bubble
+        parent: root.target?.Controls.Overlay.overlay ?? probe.Window.window?.contentItem ?? null
+        readonly property point position: parent
+            ? parent.mapFromItem(null, root.placement.x, root.placement.y) : Qt.point(0, 0)
+        x: position.x
+        y: position.y
+        width: root.width
+        height: root.height
+        enabled: false
+        visible: opacity > 0
+        opacity: root.opened ? 1 : 0
+        z: 1100
         color: Shared.Config.surfaceRaised
         border.width: Shared.Config.borderWidth
         border.color: Shared.Config.border
         radius: Shared.Config.controlRadius
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Shared.Config.tooltipFadeDuration
+                easing.type: Shared.Config.effectsEasing
+            }
+        }
     }
 
     FontMetrics {
@@ -133,8 +161,11 @@ Controls.ToolTip {
         font: measure.font
     }
 
-    contentItem: Item {
+    Item {
         id: content
+        parent: bubble
+        anchors.fill: parent
+        anchors.margins: root.padding
         implicitHeight: root.states ? statesColumn.implicitHeight : label.implicitHeight
         clip: true
 
