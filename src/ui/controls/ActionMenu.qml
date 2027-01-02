@@ -7,13 +7,25 @@ import ".." as Shared
 import ".."
 
 // Contextual menu of the panels. Entries are ActionMenuItem children, or `entries`:
-// [{ text, glyph, shortcut, danger, run }] and { separator: true }.
+// [{ text, glyph, shortcut, danger, selected, run }] and { separator: true }.
 Menu {
     id: menu
     popupType: Popup.Item
     modal: false
     property var entries: []
+    property bool selectionMenu: false
+
     implicitWidth: 200
+
+    readonly property real preferredEntriesWidth: {
+        let widest = 0;
+        for (let index = 0; index < count; index++) {
+            const item = itemAt(index);
+            if (item)
+                widest = Math.max(widest, item.implicitContentWidth + item.leftPadding + item.rightPadding);
+        }
+        return widest + leftPadding + rightPadding;
+    }
 
     function openAt(anchor, x, y, alignRight = false) {
         const point = anchor.mapToItem(menu.parent, x, y);
@@ -22,12 +34,19 @@ Menu {
         popup(Math.max(0, Math.min(left, menu.parent.width - implicitWidth)), Math.max(0, top));
     }
     dim: false
-    padding: Shared.Config.borderWidth
+    padding: selectionMenu ? Shared.Config.controlSpacing : Shared.Config.borderWidth
     background: Rectangle {
         color: Shared.Config.surfaceRaised
         border.color: Shared.Config.border
         border.width: Shared.Config.borderWidth
         radius: Shared.Config.controlRadius
+    }
+
+    Binding {
+        target: menu.contentItem
+        property: "spacing"
+        value: Shared.Config.compactSpacing
+        when: menu.selectionMenu
     }
 
     Instantiator {
@@ -39,6 +58,8 @@ Menu {
             glyph: entry.glyph ?? ""
             shortcut: entry.shortcut ?? ""
             danger: entry.danger === true
+            selectionRow: menu.selectionMenu
+            selected: entry.selected === true
             separator: entry.separator === true
             enabled: !separator
             // Once the menu has given the focus back, so that the action may take it.

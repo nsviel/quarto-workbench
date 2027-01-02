@@ -1981,7 +1981,8 @@ FloatingWindow {
 
         Shared.ActionMenu {
             id: presentationMenu
-            implicitWidth: Math.min(440, content.width)
+            selectionMenu: true
+            implicitWidth: Math.min(440, content.width, preferredEntriesWidth)
             height: Math.min(implicitHeight, content.height)
             // The short name is only added to tell apart presentations titled alike.
             readonly property var titles: window.presentations.map(item => window.documentTitle(item.path))
@@ -1989,6 +1990,7 @@ FloatingWindow {
                 shortcut: titles.indexOf(titles[at]) === titles.lastIndexOf(titles[at]) ? ""
                     : window.shortNames[item.path] ?? "",
                 glyph: item.path === window.doc ? "\ueab2" : " ",
+                selected: item.path === window.doc,
                 run: () => window.switchPresentation(item.path)}))
         }
 

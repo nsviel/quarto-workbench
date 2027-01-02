@@ -30,6 +30,7 @@ Singleton {
     readonly property int diagnosticsPopupHeight: 360
     readonly property int previewCompactWidth: 480
     readonly property int controlHeight: 28
+    readonly property int selectionRowHeight: 42
     readonly property int actionHeight: 34
     readonly property int tabHeight: 36
     readonly property int secondaryTabHeight: 28

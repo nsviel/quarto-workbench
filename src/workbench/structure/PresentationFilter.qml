@@ -61,7 +61,7 @@ Shared.PopupActionButton {
             ListView {
                 id: list
                 width: parent.width
-                height: Math.min(8, root.entries.length) * 42
+                height: Math.min(8, root.entries.length) * Shared.Config.selectionRowHeight
                     + Math.max(0, Math.min(8, root.entries.length) - 1) * spacing
                 spacing: Shared.Config.compactSpacing
                 clip: true
@@ -78,7 +78,7 @@ Shared.PopupActionButton {
                     readonly property bool current: entry.path === root.app.doc
                     objectName: "filterEntry"
                     width: list.width
-                    height: 42
+                    height: Shared.Config.selectionRowHeight
                     padding: 0
                     hoverEnabled: true
                     Accessible.name: entry.label
@@ -87,16 +87,17 @@ Shared.PopupActionButton {
                     Accessible.checked: entry.shown
                     onClicked: root.app.toggleDisplayed(entry.path)
 
-                    background: Rectangle {
-                        radius: Shared.Config.controlRadius
-                        color: line.entry.shown ? Shared.Config.accentSurface : "transparent"
+                    background: Shared.RowBackground {
+                        selected: line.entry.shown
+                        highlighted: line.hovered
+                        selectionHover: true
                         border.width: line.visualFocus ? Shared.Config.borderWidth : 0
                         border.color: Shared.Config.textPrimary
                     }
                     contentItem: Item {
                         Shared.Caption {
                             objectName: "displayToggle"
-                            x: 2
+                            x: Shared.Config.controlSpacing
                             width: Shared.Config.controlHeight
                             height: parent.height
                             horizontalAlignment: Text.AlignHCenter
@@ -105,7 +106,7 @@ Shared.PopupActionButton {
                             color: line.entry.shown ? Shared.Config.textPrimary : Shared.Config.textMuted
                         }
                         Shared.Caption {
-                            x: 34
+                            x: 2 * Shared.Config.controlSpacing + Shared.Config.controlHeight
                             height: parent.height
                             width: parent.width - x - Shared.Config.controlSpacing
                             text: line.entry.label
