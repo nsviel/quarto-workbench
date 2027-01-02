@@ -5785,7 +5785,9 @@ def assistant_contexts_scenario(session):
         elif name == "ordinary":
             (project / "_extensions").mkdir()
             (project / "_extensions/notes.md").write_text("Ordinary extension notes\n")
-    originals = {path: path.read_bytes() for path in documents.values()}
+    companion = course / "alpha/companion.qmd"
+    companion.write_text("---\nformat: revealjs\n---\n\n## Companion\n\nOther slides.\n")
+    originals = {path: path.read_bytes() for path in (*documents.values(), companion)}
     (course / "alpha/unsafe.txt").symlink_to(outside)
 
     # Stand in at the existing request boundary. A release file controls when
@@ -5803,7 +5805,8 @@ import time
 request = json.loads(sys.stdin.readline())
 for kind in ("models", "quota"):
     if request.get(kind):
-        print(json.dumps({{kind: []}}), flush=True)
+        rows = [{{"id": "test-model", "label": "Test Model", "efforts": ["low", "high"]}}] if kind == "models" else []
+        print(json.dumps({{kind: rows}}), flush=True)
         sys.exit()
 target = Path({str(request_file)!r})
 target.with_suffix(".tmp").write_text(json.dumps(request))
@@ -5833,10 +5836,17 @@ esac
     def wait_state(test, what):
         return session.until(lambda: (current if test(current := state()) else None), what, 15, state)
 
-    def mode(name):
+    def context(name):
+        scope = {"Lecture": "document"}.get(name, name.lower())
         session.accepted("click", "Assistant context")
         session.accepted("pick", name)
-        return wait_state(lambda s: s["mode"] == name.lower(), name)
+        return wait_state(lambda s: s["activeScope"] == scope, name)
+
+    def geometry(name):
+        return json.loads(session.call("controlGeometry", name) or "null")
+
+    def below(upper, lower):
+        return upper[1] + upper[3] <= lower[1] + 1
 
     def show(name):
         choose(session, f"{name}/{name}.qmd")
@@ -5870,17 +5880,23 @@ esac
     session.call("showAssistant", 1)
     first = state()
     assert first["execution"]["directory"] == str(course / "alpha") and first["scope"] == "slide", first
-    if session.call("controlGeometry", "Lecture").strip():
-        session.accepted("click", "Lecture")
-    else:
-        session.accepted("click", "Scope of the question")
-        session.accepted("pick", "Lecture")
+    assert [entry["label"] for entry in first["scopes"]] == [
+        "Slide", "Selection", "Block", "Lecture", "Project", "Extensions"]
+    context("Lecture")
     session.call("compose", "Alpha draft")
-    ext = mode("Extensions")
+    session.accepted("click", "Model")
+    session.accepted("pick", "Test Model")
+    session.until(lambda: geometry("Reasoning"), "model enables reasoning")
+    provider, quota, choice, prompt, effort, model, send = map(geometry,
+        ("Provider", "Usage —", "Assistant context", "Message", "Reasoning", "Model", "Send message"))
+    assert provider[0] < quota[0] and abs(provider[1] - quota[1]) < provider[3]
+    assert below(choice, prompt) and below(prompt, effort) and below(prompt, model)
+    assert prompt[0] <= effort[0] < model[0] < send[0] <= prompt[0] + prompt[2] - send[2] + 1
+    assert send[2:] == [34, 34] and state()["sendRadius"] == 17, send
+    ext = context("Extensions")
     assert ext["execution"]["directory"] == str(shared)
     assert ext["execution"]["logical"] == str(course / "alpha/_extensions")
     assert ext["execution"]["gitRoot"] == str(shared)
-    assert not session.call("controlGeometry", "Scope of the question").strip()
     wait_state(lambda s: s["files"] == ["proof/_extension.yml", "proof/proof.lua", "second/style.css"],
                "approved extension sources")
     session.accepted("click", "Extension source")
@@ -5892,25 +5908,29 @@ esac
     show("beta")
     assert state()["waiting"] and state()["execution"]["identity"] == ext["execution"]["identity"]
     beta = page("beta", "SharedOne")
-    mode("Project")
+    context("Project")
     assert state()["draft"] == "" and state()["history"] == []
     show("ordinary")
-    ordinary = mode("Extensions")
+    ordinary = context("Extensions")
     assert ordinary["execution"]["gitRoot"] == "" and ordinary["execution"]["directory"].endswith("/ordinary/_extensions")
     assert not ordinary["waiting"]
     show("missing")
-    assert not state()["extensions"] and state()["mode"] == "project"
+    unavailable = state()
+    assert not unavailable["extensions"] and unavailable["mode"] == "project"
+    assert not next(entry["enabled"] for entry in unavailable["scopes"] if entry["id"] == "extensions")
     reply("The shared shortcode returns text.")
     show("beta")
     wait_state(lambda s: s["mode"] == "extensions" and any(
         turn["reply"] == "The shared shortcode returns text." for turn in s["history"]), "response in shared session")
-    mode("Project")
+    context("Project")
     show("alpha")
     wait_state(lambda s: s["draft"] == "Alpha draft" and s["scope"] == "document", "original project session")
 
-    project_request = ask("Explain this lecture.")
+    context("Project")
+    project_request = ask("Compare the presentations.")
     assert project_request["executionContext"]["directory"] == str(course / "alpha")
-    assert project_request["context"]["scope"] == "Whole lecture"
+    assert project_request["context"]["scope"] == "Whole project"
+    assert {row["path"] for row in project_request["context"]["presentations"]} == {"alpha.qmd", "companion.qmd"}
     show("beta")
     assert not state()["waiting"] and state()["history"] == []
     reply("Answer for Alpha only.")
@@ -5921,9 +5941,10 @@ esac
     def shared_invalidations():
         def events():
             return json.loads(session.call("extensionInvalidations"))
-        actual = session.until(lambda: (rows if len(rows := events()) >= 2 else None),
+        expected = sorted(map(str, (documents["alpha"], documents["beta"], companion)))
+        actual = session.until(lambda: (rows if len(rows := events()) >= len(expected) else None),
                                "invalidation in both projects", detail=events)
-        assert sorted(actual) == sorted(str(documents[name]) for name in ("alpha", "beta")), actual
+        assert sorted(actual) == expected, actual
 
     # A checkout-style replacement invalidates only the presentations using this folder.
     before_alpha, before_beta = alpha.stat().st_mtime_ns, beta.stat().st_mtime_ns
@@ -5939,7 +5960,7 @@ esac
     page("beta", "SharedTwo", before_beta)
     assert local_page.stat().st_mtime_ns == local_stamp
 
-    mode("Extensions")
+    context("Extensions")
     session.call("watchExtensionInvalidations")
     new_source = shared / "second/new.css"
     new_source.write_text("/* new extension source */")

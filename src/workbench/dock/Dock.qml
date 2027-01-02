@@ -51,6 +51,14 @@ Item {
         sessions.mode = next;
     }
 
+    function selectProjectScope(scope) {
+        selectMode("project");
+        synchronize();
+        const item = panel(assistant);
+        if (item)
+            item.scope = scope;
+    }
+
     function synchronize() {
         sessions.load();
         const identity = execution?.identity ?? "";

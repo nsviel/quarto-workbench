@@ -6,3 +6,4 @@ DocumentReview 1.0 ui/DocumentReview.qml
 internal ProviderChoice ui/ProviderChoice.qml
 internal ProviderUsage ui/ProviderUsage.qml
 internal ConversationText ui/ConversationText.qml
+ComposerChoice 1.0 ui/ComposerChoice.qml

@@ -11,6 +11,7 @@ Button {
     property bool iconOnly: glyph.length > 0
     property bool quiet: false
     property bool compact: false
+    property real cornerRadius: Shared.Config.controlRadius
     property color foreground: danger ? Shared.Config.buttonDangerText
         : Shared.Config.textPrimary
     property string tooltip: ""
@@ -46,7 +47,7 @@ Button {
     }
 
     background: Rectangle {
-        radius: Shared.Config.controlRadius
+        radius: button.cornerRadius
         color: button.danger && (button.down || button.hovered)
             ? Shared.Config.buttonDangerHover
             : button.down ? button.pressedColor

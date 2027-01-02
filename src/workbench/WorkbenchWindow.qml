@@ -1343,6 +1343,65 @@ FloatingWindow {
         }
     }
 
+    function assistantNode(scope) {
+        const tree = backend.trees[doc]?.tree;
+        if (!tree)
+            return null;
+        let node = Logic.find(tree, primary);
+        if (scope === "slide")
+            return node?.kind === "slide" ? node : node ? Logic.slidesOf(node)[0] : null;
+        const line = node?.start ?? -1;
+        node = null;
+        Logic.walk(tree, item => {
+            if (item.kind === "block" && item.start <= line && line < item.end)
+                node = item;
+        });
+        return node;
+    }
+
+    function assistantScopeAvailable(scope) {
+        const data = backend.trees[doc];
+        if (!data)
+            return false;
+        if (scope === "document")
+            return true;
+        if (scope === "selection")
+            return (editor.doc === doc && editor.hasSelection()) || !!Logic.editorRange(data, selection, primary);
+        return !!assistantNode(scope);
+    }
+
+    function assistantProjectContext(execution) {
+        const current = backend.presentations.find(item => item.path === doc)?.contexts?.project
+            ?? backend.courseContexts ?? backend.presentations[0]?.contexts?.project;
+        if (!execution || current?.identity !== execution.identity)
+            return null;
+        const presentations = backend.presentations.filter(item => item.contexts?.project.identity === execution.identity);
+        const outlines = [];
+        let remaining = 12000;
+        let truncated = false;
+        for (const item of presentations) {
+            const tree = backend.trees[item.path];
+            const slides = tree ? Logic.slidesOf(tree.tree) : [];
+            const outline = {path: item.path.slice(execution.logical.length + 1),
+                title: (tree?.title || item.label).slice(0, 160),
+                slides: slides.slice(0, 40).map(slide => Logic.label(slide).slice(0, 160))};
+            const budget = Math.min(remaining, Math.floor(12000 / Math.max(1, presentations.length)) + 320);
+            let size = encodeURIComponent(JSON.stringify(outline)).length;
+            while (outline.slides.length && size > budget) {
+                outline.slides.pop();
+                size = encodeURIComponent(JSON.stringify(outline)).length;
+            }
+            truncated = truncated || outline.slides.length < slides.length;
+            if (size > remaining) {
+                truncated = true;
+                break;
+            }
+            remaining -= size;
+            outlines.push(outline);
+        }
+        return {scope: "Whole project", presentations: outlines, presentationCount: presentations.length, truncated};
+    }
+
     function assistantContext(scope, reply, identity) {
         const path = doc;
         const generation = backend.course?.generation;
@@ -1386,16 +1445,7 @@ FloatingWindow {
                 range = {start: 0, end: data.lineCount};
                 title = "Whole lecture";
             } else if (scope === "slide" || scope === "block") {
-                let node = Logic.find(data.tree, primary);
-                if (scope === "slide" && node && node.kind !== "slide")
-                    node = Logic.slidesOf(node)[0];
-                if (scope === "block") {
-                    const line = node?.start ?? -1;
-                    Logic.walk(data.tree, item => {
-                        if (item.kind === "block" && item.start <= line && line < item.end)
-                            node = item;
-                    });
-                }
+                const node = assistantNode(scope);
                 range = node ? {start: node.start, end: node.textEnd} : null;
                 title = node ? Logic.label(node) : "";
             }

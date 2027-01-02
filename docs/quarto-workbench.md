@@ -958,8 +958,11 @@ image or a style modified alone does not make the render stale: recompile with
 
 ## Assistant
 
-**Project** uses the current Quarto compilation root. **Slide**, **Selection**,
-**Block** and **Lecture** choose the QMD sent with the request, together with the
+The context menu above the prompt shows the active scope. **Project** uses the
+current Quarto compilation root and sends a bounded outline of its presentations
+for comparisons and planning. Choose a narrower scope to request a reviewable
+edit. **Slide**, **Selection**, **Block** and **Lecture** choose the QMD sent with
+the request, together with the
 names of the selected resources (a single image is attached). **Review changes**
 uses the same guarded write as typing. Non-contiguous selections and excerpts
 over approximately 15 KB can be discussed without offering a replacement.

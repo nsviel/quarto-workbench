@@ -1,9 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Layouts
 import "../../ui"
-import "../Logic.js" as Logic
 import "../../assistant"
 
 // The session assistant applied to a part of the deck. Changes are proposed, reviewed, then applied
@@ -12,6 +10,7 @@ AssistantPanel {
     id: root
 
     contextual: true
+    contextAvailable: scopes.some(choice => choice.id === activeScope && choice.enabled)
     tooltipsEnabled: false
 
     required property var app
@@ -47,7 +46,7 @@ AssistantPanel {
     function restore(record) {
         sessionProvider = record.provider === "codex" || record.provider === "claude"
             ? record.provider : service.provider;
-        scope = ["slide", "selection", "block", "document"].includes(record.scope) ? record.scope : "slide";
+        scope = ["slide", "selection", "block", "document", "project"].includes(record.scope) ? record.scope : "slide";
         extensionFile = record.extensionFile || "";
         restoreDraft(record.draft || "");
         restoreTurns(Array.isArray(record.turns) ? record.turns : []);
@@ -110,37 +109,59 @@ AssistantPanel {
 
     newConversationVisible: false
     framed: false
+    readonly property var scopes: [
+        {id: "slide", label: "Slide", glyph: "󰐨", enabled: app.assistantScopeAvailable("slide")},
+        {id: "selection", label: "Selection", glyph: "󰒇", enabled: app.assistantScopeAvailable("selection")},
+        {id: "block", label: "Block", glyph: "󰆧", enabled: app.assistantScopeAvailable("block")},
+        {id: "document", label: "Lecture", glyph: "󰈙", enabled: app.assistantScopeAvailable("document")},
+        {id: "project", label: "Project", glyph: "󰉋", enabled: !!modeHost.contexts?.project},
+        {id: "extensions", label: "Extensions", glyph: "󰘦", enabled: modeHost.extensionsAvailable}
+    ]
+    readonly property string activeScope: extensions ? "extensions"
+        : scopes.find(choice => choice.id === scope && choice.enabled)?.id
+            ?? scopes.find(choice => choice.enabled && choice.id !== "extensions")?.id ?? "project"
+
     contextContent: Component {
-        PreferenceChoice {
-            id: modeChoice
-            width: Math.min(104, Math.max(70, root.width * 0.26))
-            implicitHeight: Config.controlHeight
+        ComposerChoice {
+            id: contextChoice
+            width: Math.min(110, implicitWidth)
             panelWidth: root.width
             popupViewport: root
             Accessible.name: "Assistant context"
-            model: [{id: "project", label: "Project"},
-                {id: "extensions", label: "Extensions", enabled: root.modeHost.extensionsAvailable}]
-            selectedValue: root.modeHost.mode
-            onActivated: root.modeHost.selectMode(currentValue)
+            model: root.scopes
+            selectedValue: root.activeScope
+            displayText: selectedChoice?.label ?? ""
+            glyph: selectedChoice?.glyph ?? ""
+            enabled: model.some(choice => choice.enabled)
+            readonly property var selectedChoice: model.find(choice => choice.id === selectedValue)
+            onActivated: {
+                const choice = model[currentIndex];
+                if (!choice?.enabled)
+                    return;
+                if (choice.id === "extensions")
+                    root.modeHost.selectMode("extensions");
+                else
+                    root.modeHost.selectProjectScope(choice.id);
+            }
 
-            HoverHandler { id: modeHover }
+            HoverHandler { id: contextHover }
             StatusTooltip {
-                visible: modeHover.hovered && !modeChoice.popup.visible
+                visible: contextHover.hovered && !contextChoice.popup.visible
                 readonly property var activeContext: root.modeHost.execution ?? root.execution
                 text: activeContext
                     ? activeContext.logical + (activeContext.logical !== activeContext.directory
                         ? "\n→ " + activeContext.directory : "")
                         + (activeContext.gitRoot ? "\nGit · " + activeContext.gitRoot : "")
-                    : "Open a Quarto presentation."
+                    : "Open a Quarto project."
             }
         }
     }
 
-    headerContent: extensions ? extensionHeader : projectHeader
+    contextOptions: extensions ? extensionSources : null
 
     Component {
-        id: extensionHeader
-        PreferenceChoice {
+        id: extensionSources
+        ComposerChoice {
             panelWidth: root.width
             popupViewport: root
             Accessible.name: "Extension source"
@@ -148,49 +169,6 @@ AssistantPanel {
             model: [{id: "", label: "Choose source…"}].concat(root.extensionFiles.map(name => ({id: name, label: name})))
             selectedValue: root.extensionFile
             onActivated: root.extensionFile = currentValue
-        }
-    }
-
-    Component {
-        id: projectHeader
-        Item {
-            id: scopes
-            readonly property var choices: [{id: "slide", label: "Slide"}, {id: "selection", label: "Selection"},
-                {id: "block", label: "Block"}, {id: "document", label: "Lecture"}]
-            // Tabs where they can be read, a selector in a narrow column.
-            readonly property bool narrow: width < 300
-            implicitHeight: narrow ? selector.implicitHeight : tabs.implicitHeight
-
-            PanelTabBar {
-                id: tabs
-                visible: !scopes.narrow
-                width: parent.width
-                background: null
-                variant: PanelTab.Secondary
-                Repeater {
-                    model: scopes.choices
-                    delegate: PanelTab {
-                        required property var modelData
-                        glyph: ""
-                        text: modelData.label
-                        selected: root.scope === modelData.id
-                        onClicked: root.scope = modelData.id
-                    }
-                }
-            }
-            PreferenceChoice {
-                id: selector
-                visible: scopes.narrow
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(parent.width, implicitWidth)
-                panelWidth: root.width
-                popupViewport: root
-                Accessible.name: "Scope of the question"
-                model: scopes.choices
-                selectedValue: root.scope
-                onActivated: root.scope = currentValue
-            }
         }
     }
 
@@ -240,8 +218,24 @@ AssistantPanel {
             }
             return;
         }
+        const scope = root.activeScope;
+        if (scope === "project") {
+            const context = root.app.assistantProjectContext(root.execution);
+            if (!context) {
+                root.complete("Open a Quarto project before asking.", true);
+                return;
+            }
+            root.submit({
+                version: 1, instruction, file: String(file), executionContext: root.execution, context,
+                instructions: "Work across the current Quarto project using its presentation outlines. "
+                    + "Use an empty replacement. For an edit, ask the user to choose a specific scope.",
+                schema: {type: "object", properties: {answer: {type: "string"}, replacement: {type: "string"}},
+                    required: ["answer", "replacement"], additionalProperties: false}
+            });
+            return;
+        }
         const serial = ++root.requestSerial;
-        root.app.assistantContext(root.scope, context => {
+        root.app.assistantContext(scope, context => {
             if (serial !== root.requestSerial)
                 return;
             if (!context || context.error) {

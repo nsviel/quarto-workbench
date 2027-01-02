@@ -1594,10 +1594,12 @@ ShellRoot {
         function assistantContextState(): var {
             const dock = pane("Dock");
             const panel = dock.panel(dock.assistant);
+            const send = panel ? control(panel, "Send message") : null;
             return {mode: dock.mode, extensions: dock.extensionsAvailable, execution: dock.execution,
-                scope: panel?.scope, history: panel?.snapshotTurns(), waiting: panel?.waiting,
+                scope: panel?.scope, activeScope: panel?.activeScope, scopes: panel?.scopes,
+                history: panel?.snapshotTurns(), waiting: panel?.waiting,
                 draft: panel?.draft, files: panel?.extensionFiles, file: panel?.extensionFile,
-                proposal: !!panel?.proposal};
+                proposal: !!panel?.proposal, sendRadius: send?.background?.radius};
         }
 
         function compose(text: string): void {

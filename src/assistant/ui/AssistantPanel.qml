@@ -12,13 +12,12 @@ Item {
 
     required property var service
     property bool contextual: false
+    property bool contextAvailable: true
     property bool retainDocument: false
     property bool tooltipsEnabled: true
     property Component proposalContent
-    // For hosts that keep several conversations: their own choice beside the provider, no rule
-    // on the side, and no "new conversation" button since each session has its tab.
-    property Component headerContent
     property Component contextContent
+    property Component contextOptions
     property bool newConversationVisible: true
     property bool framed: true
     // Typed and not sent yet.
@@ -91,7 +90,7 @@ Item {
     readonly property bool waiting: activeTurn >= 0
     readonly property bool preferencesEnabled: !!service && !service.busy && !waiting && !locked
     readonly property bool canAttach: !waiting && !locked
-    readonly property bool canSend: service && !service.busy && !waiting && !locked
+    readonly property bool canSend: contextAvailable && service && !service.busy && !waiting && !locked
         && service.provider === provider && !service.selectionError && instruction.length <= 6000
         && (instruction.text.trim().length > 0 || references.length > 0
             || (!!String(attachment) && (!retainDocument || !cachedAttachment(String(attachment), documentSelection))))
@@ -392,7 +391,7 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 2 * Shared.Config.controlSpacing
+        anchors.leftMargin: Shared.Config.controlSpacing
         anchors.rightMargin: anchors.leftMargin
         anchors.bottomMargin: root.bottomInset
         spacing: Shared.Config.compactSpacing
@@ -401,12 +400,6 @@ Item {
             Layout.fillWidth: true
             spacing: Shared.Config.compactSpacing
 
-            Loader {
-                active: root.contextContent !== null
-                visible: active
-                sourceComponent: root.contextContent
-            }
-
             ProviderChoice {
                 panelWidth: root.width
                 selectedValue: root.provider
@@ -414,7 +407,14 @@ Item {
                 onActivated: root.service.selectProvider(currentValue)
             }
 
-            Item { Layout.fillWidth: true }
+            ProviderUsage {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: root.provider.length > 0
+                provider: root.provider
+                windows: root.quotaWindows
+                tooltipsEnabled: root.tooltipsEnabled
+            }
 
             Shared.PopupActionButton {
                 visible: root.newConversationVisible
@@ -426,28 +426,6 @@ Item {
                 enabled: !root.waiting && !root.locked && (turns.count > 0
                     || instruction.length > 0 || root.attachments.length > 0)
                 onClicked: root.newConversation()
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Shared.Config.controlSpacing
-
-            Loader {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                active: root.headerContent !== null
-                visible: active
-                sourceComponent: root.headerContent
-            }
-
-            ProviderUsage {
-                Layout.fillWidth: root.headerContent === null
-                Layout.preferredWidth: Math.min(root.width * 0.42, implicitWidth)
-                visible: root.provider.length > 0
-                provider: root.provider
-                windows: root.quotaWindows
-                tooltipsEnabled: root.tooltipsEnabled
             }
         }
 
@@ -468,8 +446,6 @@ Item {
             login: root.service?.login
             provider: root.provider
         }
-
-        Shared.Separator { Layout.fillWidth: true }
 
         Flickable {
             id: viewport
@@ -601,22 +577,41 @@ Item {
             id: composer
             Layout.fillWidth: true
             Layout.preferredHeight: controls.height + promptView.height + 2 * Shared.Config.compactSpacing
+                + (contextRow.visible ? contextRow.height : 0)
                 + (chips.visible ? chips.height + Shared.Config.compactSpacing : 0)
 
-            Rectangle {
-                anchors.fill: parent
-                radius: Shared.Config.secondaryTabRadius ?? Shared.Config.controlRadius
-                color: Shared.Config.surfacePanel
-                border.width: Shared.Config.borderWidth
-                border.color: Shared.Config.border
+            RowLayout {
+                id: contextRow
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                visible: contextPicker.active || optionsPicker.active
+                height: visible ? implicitHeight : 0
+                spacing: Shared.Config.compactSpacing
+
+                Loader {
+                    id: contextPicker
+                    active: root.contextContent !== null
+                    visible: active
+                    sourceComponent: root.contextContent
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Loader {
+                    id: optionsPicker
+                    Layout.maximumWidth: contextRow.width * 0.55
+                    active: root.contextOptions !== null
+                    visible: active
+                    sourceComponent: root.contextOptions
+                }
             }
 
             Flow {
                 id: chips
-                anchors.top: parent.top
+                anchors.top: contextRow.bottom
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.margins: Shared.Config.compactSpacing
                 height: implicitHeight
                 spacing: Shared.Config.compactSpacing
                 visible: root.attachments.length > 0
@@ -692,9 +687,9 @@ Item {
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.topMargin: Shared.Config.compactSpacing
+                anchors.topMargin: contextRow.height + Shared.Config.compactSpacing
                     + (chips.visible ? chips.height + Shared.Config.compactSpacing : 0)
-                height: Math.max(48, Math.min(instruction.implicitHeight, Shared.Config.controlHeight * 3))
+                height: Math.max(66, Math.min(instruction.implicitHeight, Shared.Config.controlHeight * 3))
                 contentWidth: availableWidth
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 clip: true
@@ -711,7 +706,8 @@ Item {
                     textFormat: TextEdit.PlainText
                     verticalAlignment: TextEdit.AlignTop
                     rightPadding: Shared.Config.controlSpacing
-                    leftPadding: Shared.Config.controlSpacing
+                    leftPadding: 7
+                    topPadding: 5
                     background: null
 
                     function submitOnEnter(event) {
@@ -732,9 +728,25 @@ Item {
                 anchors.bottom: parent.bottom
                 anchors.margins: Shared.Config.compactSpacing
                 height: implicitHeight
-                spacing: Shared.Config.controlSpacing
+                spacing: 3
 
-                Shared.PreferenceChoice {
+                ComposerChoice {
+                    panelWidth: composer.width
+                    popupViewport: root
+                    Accessible.name: "Reasoning"
+                    glyph: "󰧑"
+                    visible: !!root.service?.effortOptions
+                    model: root.service?.effortOptions ?? []
+                    selectedValue: root.service?.selectedEffort || ""
+                    loadingText: selectedValue ? "" : "Effort"
+                    enabled: root.preferencesEnabled
+                        && (model.length > 1 || selectedValue.length > 0) && !!root.service.selectedCatalogModel
+                    onActivated: root.service.selectEffort(currentValue)
+                }
+
+                Item { Layout.fillWidth: true }
+
+                ComposerChoice {
                     panelWidth: composer.width
                     popupViewport: root
                     Accessible.name: "Model"
@@ -746,26 +758,18 @@ Item {
                     onActivated: root.service.selectModel(currentValue)
                 }
 
-                Shared.PreferenceChoice {
-                    panelWidth: composer.width
-                    popupViewport: root
-                    Accessible.name: "Reasoning"
-                    visible: !!root.service?.effortOptions
-                    model: root.service?.effortOptions ?? []
-                    selectedValue: root.service?.selectedEffort || ""
-                    loadingText: selectedValue ? "" : "Reasoning"
-                    enabled: root.preferencesEnabled
-                        && (model.length > 1 || selectedValue.length > 0) && !!root.service.selectedCatalogModel
-                    onActivated: root.service.selectEffort(currentValue)
-                }
-
-                Item { Layout.fillWidth: true }
-
                 Shared.PopupActionButton {
                     glyph: root.waiting ? "󰓛" : "󰁝"
                     Accessible.name: root.waiting ? "Stop generation" : "Send message"
                     primary: true
                     compact: true
+                    implicitHeight: 34
+                    implicitWidth: implicitHeight
+                    cornerRadius: height / 2
+                    foreground: Shared.Config.surfacePanel
+                    buttonColor: Shared.Config.textPrimary
+                    hoverColor: Shared.Config.text
+                    pressedColor: Shared.Config.textSecondary
                     tooltip: root.tooltipsEnabled
                         ? root.waiting ? "Stop generation" : "Send (Enter) · New line (Shift+Enter)"
                         : ""
