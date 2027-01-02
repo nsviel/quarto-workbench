@@ -5886,6 +5886,10 @@ esac
     assert first["execution"]["directory"] == str(course / "alpha") and first["scope"] == "slide", first
     assert [entry["label"] for entry in first["scopes"]] == [
         "Slide", "Selection", "Block", "Lecture", "Project", "Extensions"]
+    for provider, label in (("codex", "Codex"), ("claude", "Claude Code")):
+        session.accepted("click", "Provider")
+        session.accepted("pick", label)
+        wait_state(lambda s: s["provider"] == provider, label + " selected")
     context("Lecture")
     session.call("compose", "Alpha draft")
     session.accepted("click", "Model")

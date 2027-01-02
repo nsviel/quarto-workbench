@@ -1,45 +1,63 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import "../../ui" as Shared
 
-// Adapted from the provider selector in Organide's ProviderUsage.qml.
-Shared.PreferenceChoice {
+Shared.PopupActionButton {
     id: selector
-    Accessible.name: "Provider"
-    Layout.preferredWidth: providerLabel.implicitWidth + leftPadding + rightPadding
-    leftPadding: Shared.Config.compactSpacing
-    model: [
+    required property string selectedValue
+    signal providerChosen(string provider)
+
+    readonly property var providers: [
         {id: "claude", label: "Claude Code", icon: "󰓏"},
         {id: "codex", label: "Codex", icon: "󰘦"}
     ]
+    readonly property var currentProvider: providers.find(provider => provider.id === selectedValue)
 
-    background: Rectangle {
-        radius: Shared.Config.controlRadius
-        color: selector.hovered || selector.visualFocus || selector.popup.visible
-            ? Shared.Config.surfaceHover : "transparent"
-        Behavior on color { ColorAnimation { duration: Shared.Config.feedbackDuration } }
-    }
+    Accessible.name: "Provider"
+    compact: true
+    quiet: true
+    implicitWidth: chosen.implicitWidth + 2 * Shared.Config.controlSpacing
+    buttonColor: providerMenu.opened ? Shared.Config.surfaceHover : "transparent"
+    onClicked: providerMenu.visible ? providerMenu.close() : providerMenu.open()
 
-    contentItem: Row {
-        id: providerLabel
-        spacing: Shared.Config.controlSpacing
+    contentItem: RowLayout {
+        id: chosen
+        spacing: Shared.Config.compactSpacing
 
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            text: selector.model[selector.currentIndex]?.icon ?? ""
+        Shared.Caption {
+            text: selector.currentProvider?.icon ?? ""
             font.family: Shared.Config.iconFontFamily
             font.pixelSize: Shared.Config.iconSize
-            color: Shared.Config.textPrimary
         }
 
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            text: selector.displayText
-            font: selector.font
-            color: Shared.Config.textPrimary
-            textFormat: Text.PlainText
+        Shared.Caption {
+            Layout.fillWidth: true
+            text: selector.currentProvider?.label ?? ""
+            font.bold: true
         }
+
+        Shared.Caption {
+            text: "\ueab4"
+            font.family: Shared.Config.iconFontFamily
+            color: Shared.Config.textSecondary
+        }
+    }
+
+    Shared.ActionMenu {
+        id: providerMenu
+        parent: selector
+        y: selector.height
+        closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
+        selectionMenu: true
+        implicitWidth: preferredEntriesWidth
+        entries: selector.providers.map(provider => ({
+            text: provider.label,
+            glyph: provider.id === selector.selectedValue ? "\ueab2" : " ",
+            selected: provider.id === selector.selectedValue,
+            run: () => selector.providerChosen(provider.id)
+        }))
     }
 }

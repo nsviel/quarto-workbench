@@ -1596,7 +1596,7 @@ ShellRoot {
             const panel = dock.panel(dock.assistant);
             const send = panel ? control(panel, "Send message") : null;
             return {mode: dock.mode, extensions: dock.extensionsAvailable, execution: dock.execution,
-                scope: panel?.scope, activeScope: panel?.activeScope, scopes: panel?.scopes,
+                scope: panel?.scope, activeScope: panel?.activeScope, scopes: panel?.scopes, provider: panel?.provider,
                 history: panel?.snapshotTurns(), waiting: panel?.waiting,
                 draft: panel?.draft,
                 proposal: !!panel?.proposal, sendRadius: send?.background?.radius};

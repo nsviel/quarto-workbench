@@ -400,10 +400,9 @@ Item {
             spacing: Shared.Config.compactSpacing
 
             ProviderChoice {
-                panelWidth: root.width
                 selectedValue: root.provider
                 enabled: root.preferencesEnabled
-                onActivated: root.service.selectProvider(currentValue)
+                onProviderChosen: provider => root.service.selectProvider(provider)
             }
 
             ProviderUsage {
