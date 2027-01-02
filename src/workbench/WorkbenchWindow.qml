@@ -1609,7 +1609,7 @@ FloatingWindow {
                         Layout.minimumWidth: 2 * Shared.Config.controlHeight
                         Layout.maximumWidth: implicitWidth
                         Accessible.name: "Presentation"
-                        onClicked: presentationMenu.openAt(presentationButton, 0, presentationButton.height)
+                        onClicked: presentationMenu.visible ? presentationMenu.close() : presentationMenu.open()
                         contentItem: RowLayout {
                             id: chosen
                             spacing: Shared.Config.compactSpacing
@@ -2006,6 +2006,9 @@ FloatingWindow {
 
         Shared.ActionMenu {
             id: presentationMenu
+            parent: presentationButton
+            y: presentationButton.height
+            closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
             selectionMenu: true
             implicitWidth: Math.min(440, content.width, preferredEntriesWidth)
             height: Math.min(implicitHeight, content.height)

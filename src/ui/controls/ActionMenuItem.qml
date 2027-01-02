@@ -18,7 +18,9 @@ MenuItem {
     height: !visible ? 0 : separator ? Shared.Config.controlSpacing + Shared.Config.borderWidth
         : selectionRow ? Shared.Config.selectionRowHeight : Shared.Config.controlHeight
     leftPadding: Shared.Config.controlSpacing
+    // Balance the leading glyph and its gap on selection rows.
     rightPadding: Shared.Config.controlSpacing
+        + (selectionRow ? Shared.Config.controlHeight + Shared.Config.controlSpacing : 0)
 
     hoverEnabled: true
 
