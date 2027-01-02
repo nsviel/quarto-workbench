@@ -320,7 +320,7 @@ def smoke_scenario(session):
     session.call("resize", 720)
     session.until(lambda: json.loads(session.call("qmdAppearance"))["controlsFit"],
                   "preview controls fit at minimum width", 5, lambda: session.call("qmdAppearance"))
-    assert json.loads(session.call("qmdAppearance"))["renderControls"]
+    assert not appearance["renderControls"] and not appearance["expandPreview"], appearance
     session.call("resize", 1500)
     session.accepted("click", "qmdSource")
     session.call("keyWith", ord("F"), 0x04000000)
@@ -730,10 +730,6 @@ def pointer(session, shot):
     session.accepted("rightClick", "qmdSource")
     session.accepted("pick", "Restore split")
     when(lambda s: s["layout"]["preview"] > 60, "split restored from the editor menu")
-    click("maximizePreview")
-    when(lambda s: not s["layout"]["editor"], "preview maximized")
-    click("maximizePreview")
-    when(lambda s: s["layout"]["editor"] and s["layout"]["preview"], "preview split restored")
     click("maximizeDock")
     when(lambda s: s["dock"]["maximized"], "maximised by its button")
     click("maximizeDock")
@@ -3146,8 +3142,6 @@ exec "{shutil.which('q2')}" "$@"
         assert set(renders()[before:]) == {expected}, (what, renders()[before:])
 
     assert set(renders()) == {"skip"}, renders()
-    button = "Render with execution: run the code cells, this once (Ctrl+F5)"
-    after(lambda: session.accepted("click", button), "asked with execution", "run")
     after(lambda: session.call("keyWith", 0x01000034, 0x04000000), "Ctrl+F5", "run")
     after(lambda: session.call("key", 0x01000034), "F5")
     after(lambda: session.call("type", "typed "), "saved after typing")
@@ -3164,7 +3158,7 @@ exec "{shutil.which('q2')}" "$@"
     pictured(session)
     session.quiet(1)
     session.call("set", "overview", "false")
-    assert renders().count("run") == 2, renders()
+    assert renders().count("run") == 1, renders()
     session.persisted()
     assert "runs" not in json.loads(session.call("persisted"))
     after(session.restart, "resumed")

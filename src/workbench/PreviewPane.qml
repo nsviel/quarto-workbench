@@ -21,7 +21,6 @@ ColumnLayout {
     property bool maximized: false
     property string detail: ""      // which slide of which presentation, where the panes around do not say
     signal toggled()
-    signal maximizeRequested()
     readonly property var images: slide ? backend.thumbs[slide.doc]?.[slide.hash] ?? [] : []
     readonly property string image: exact ? exact.path : images[Math.min(step, images.length - 1)] ?? ""
 
@@ -127,14 +126,6 @@ ColumnLayout {
         detail: root.detail
         open: root.open
         onToggled: root.toggled()
-        actions: [
-            Shared.ExpandButton {
-                objectName: "maximizePreview"
-                compact: true
-                expanded: root.maximized
-                onClicked: root.maximizeRequested()
-            }
-        ]
     }
 
     // The largest frame of the slide's ratio that fits, its controls right under it, centred together.
@@ -270,21 +261,6 @@ ColumnLayout {
                 anchors.right: parent.right
                 height: parent.height
 
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "󰑐"
-                    tooltip: "Render again, without running code cells (F5)"
-                    onClicked: root.app.render()
-                }
-                Shared.PopupActionButton {
-                    compact: true
-                    quiet: true
-                    glyph: "\ueb2c"
-                    tooltip: "Render with execution: run the code cells, this once (Ctrl+F5)"
-                    enabled: root.app.doc !== ""
-                    onClicked: root.app.renderWithExecution()
-                }
                 Shared.Caption {
                     visible: !controls.narrow
                     height: parent.height

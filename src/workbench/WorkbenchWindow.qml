@@ -1854,7 +1854,6 @@ FloatingWindow {
                             open: window.overview ? window.overviewPreviewOpen : window.previewOpen
                             onToggled: window.foldPane("preview")
                             maximized: (window.overview ? window.overviewMaximized : window.workMaximized) === "upper"
-                            onMaximizeRequested: window.maximizePane("preview")
                             detail: slide ? window.shortNames[slide.doc] ?? window.documentTitle(slide.doc) : ""
                             backend: backend
                             app: window

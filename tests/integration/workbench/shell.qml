@@ -1417,7 +1417,7 @@ ShellRoot {
             const controls = named(window.contentItem, "slideControls");
             const number = named(controls, "slideNumber");
             const navigation = number.parent;
-            const render = control(controls, "Render again, without running code cells (F5)");
+            const playback = control(controls, "Previous fragment").parent;
             return JSON.stringify({
                 sourceTop: source.mapToItem(editor, 0, 0).y,
                 sourceBackground: String(named(editor, "qmdSurface").color),
@@ -1425,8 +1425,10 @@ ShellRoot {
                 status: status.text,
                 statusFont: status.font.family,
                 headerPresent: !!named(editor, "slideName"),
-                renderControls: !!render,
-                controlsFit: navigation.x + navigation.width <= render?.parent.x + 1
+                renderControls: !!control(controls, "Render again, without running code cells (F5)")
+                    || !!control(controls, "Render with execution: run the code cells, this once (Ctrl+F5)"),
+                expandPreview: !!control(pane("PreviewPane"), "maximizePreview"),
+                controlsFit: navigation.x + navigation.width <= playback.x + 1
             });
         }
 
