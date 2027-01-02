@@ -7,7 +7,7 @@ import ".." as Shared
 import ".."
 
 // Contextual menu of the panels. Entries are ActionMenuItem children, or `entries`:
-// [{ text, glyph, shortcut, danger, selected, run }] and { separator: true }.
+// [{ text, glyph, shortcut, danger, selected, enabled, run }] and { separator: true }.
 Menu {
     id: menu
     popupType: Popup.Item
@@ -61,7 +61,7 @@ Menu {
             selectionRow: menu.selectionMenu
             selected: entry.selected === true
             separator: entry.separator === true
-            enabled: !separator
+            enabled: !separator && entry.enabled !== false
             // Once the menu has given the focus back, so that the action may take it.
             onTriggered: Qt.callLater(entry.run)
         }

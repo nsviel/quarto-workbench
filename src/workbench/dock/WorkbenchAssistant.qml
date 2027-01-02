@@ -1,6 +1,8 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
 import "../../ui"
 import "../../assistant"
 
@@ -110,43 +112,77 @@ AssistantPanel {
     newConversationVisible: false
     framed: false
     readonly property var scopes: [
-        {id: "slide", label: "Slide", glyph: "󰐨", enabled: app.assistantScopeAvailable("slide")},
-        {id: "selection", label: "Selection", glyph: "󰒇", enabled: app.assistantScopeAvailable("selection")},
-        {id: "block", label: "Block", glyph: "󰆧", enabled: app.assistantScopeAvailable("block")},
-        {id: "document", label: "Lecture", glyph: "󰈙", enabled: app.assistantScopeAvailable("document")},
-        {id: "project", label: "Project", glyph: "󰉋", enabled: !!modeHost.contexts?.project},
-        {id: "extensions", label: "Extensions", glyph: "󰘦", enabled: modeHost.extensionsAvailable}
+        {id: "slide", label: "Slide", glyph: "󰐨", color: Config.accent, enabled: app.assistantScopeAvailable("slide")},
+        {id: "selection", label: "Selection", glyph: "󰒇", color: Config.stateGood, enabled: app.assistantScopeAvailable("selection")},
+        {id: "block", label: "Block", glyph: "󰆧", color: Config.structureBlock, enabled: app.assistantScopeAvailable("block")},
+        {id: "document", label: "Lecture", glyph: "󰈙", color: Config.accent, enabled: app.assistantScopeAvailable("document")},
+        {id: "project", label: "Project", glyph: "󰉋", color: Config.archive, enabled: !!modeHost.contexts?.project},
+        {id: "extensions", label: "Extensions", glyph: "󰘦", color: Config.code, enabled: modeHost.extensionsAvailable}
     ]
     readonly property string activeScope: extensions ? "extensions"
         : scopes.find(choice => choice.id === scope && choice.enabled)?.id
             ?? scopes.find(choice => choice.enabled && choice.id !== "extensions")?.id ?? "project"
 
     contextContent: Component {
-        ComposerChoice {
+        PopupActionButton {
             id: contextChoice
-            width: Math.min(110, implicitWidth)
-            panelWidth: root.width
-            popupViewport: root
+            compact: true
+            quiet: true
+            implicitWidth: chosen.implicitWidth + 2 * Config.controlSpacing
+            buttonColor: contextMenu.opened ? Config.surfaceHover : "transparent"
             Accessible.name: "Assistant context"
-            model: root.scopes
-            selectedValue: root.activeScope
-            displayText: selectedChoice?.label ?? ""
-            glyph: selectedChoice?.glyph ?? ""
-            enabled: model.some(choice => choice.enabled)
-            readonly property var selectedChoice: model.find(choice => choice.id === selectedValue)
-            onActivated: {
-                const choice = model[currentIndex];
-                if (!choice?.enabled)
-                    return;
-                if (choice.id === "extensions")
-                    root.modeHost.selectMode("extensions");
-                else
-                    root.modeHost.selectProjectScope(choice.id);
+            enabled: root.contextAvailable
+            readonly property var selectedChoice: root.scopes.find(choice => choice.id === root.activeScope)
+            onClicked: contextMenu.visible ? contextMenu.close() : contextMenu.open()
+
+            contentItem: RowLayout {
+                id: chosen
+                spacing: Config.compactSpacing
+
+                Caption {
+                    objectName: "assistantContextGlyph"
+                    text: contextChoice.selectedChoice?.glyph ?? ""
+                    color: contextChoice.selectedChoice?.color ?? Config.textMuted
+                    font.family: Config.iconFontFamily
+                    font.pixelSize: Config.iconSize
+                }
+
+                Caption {
+                    Layout.fillWidth: true
+                    text: contextChoice.selectedChoice?.label ?? ""
+                    font.bold: true
+                }
+
+                Caption {
+                    text: "\ueab4"
+                    font.family: Config.iconFontFamily
+                    color: Config.textSecondary
+                }
+            }
+
+            ActionMenu {
+                id: contextMenu
+                parent: contextChoice
+                y: -height
+                closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
+                selectionMenu: true
+                implicitWidth: preferredEntriesWidth
+                entries: root.scopes.map(choice => ({
+                    text: choice.label, enabled: choice.enabled,
+                    glyph: choice.id === root.activeScope ? "\ueab2" : " ",
+                    selected: choice.id === root.activeScope,
+                    run: () => {
+                        if (choice.id === "extensions")
+                            root.modeHost.selectMode("extensions");
+                        else
+                            root.modeHost.selectProjectScope(choice.id);
+                    }
+                }))
             }
 
             HoverHandler { id: contextHover }
             StatusTooltip {
-                visible: contextHover.hovered && !contextChoice.popup.visible
+                visible: contextHover.hovered && !contextMenu.visible
                 readonly property var activeContext: root.modeHost.execution ?? root.execution
                 text: activeContext
                     ? activeContext.logical + (activeContext.logical !== activeContext.directory

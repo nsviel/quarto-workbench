@@ -5889,6 +5889,10 @@ esac
     session.until(lambda: geometry("Reasoning"), "model enables reasoning")
     provider, quota, choice, prompt, effort, model, send = map(geometry,
         ("Provider", "Usage —", "Assistant context", "Message", "Reasoning", "Model", "Send message"))
+    provider_rule = geometry("assistantProviderSeparator")
+    composer_rule = geometry("assistantComposerSeparator")
+    assert below(provider, provider_rule) and below(provider_rule, composer_rule) and below(composer_rule, choice)
+    assert provider_rule[0] == composer_rule[0] and provider_rule[2] == composer_rule[2] >= prompt[2]
     assert provider[0] < quota[0] and abs(provider[1] - quota[1]) < provider[3]
     assert below(choice, prompt) and below(prompt, effort) and below(prompt, model)
     assert prompt[0] <= effort[0] < model[0] < send[0] <= prompt[0] + prompt[2] - send[2] + 1

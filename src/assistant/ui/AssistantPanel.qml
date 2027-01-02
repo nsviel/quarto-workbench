@@ -429,6 +429,13 @@ Item {
             }
         }
 
+        Shared.Separator {
+            objectName: "assistantProviderSeparator"
+            Layout.fillWidth: true
+            Layout.leftMargin: -Shared.Config.controlSpacing
+            Layout.rightMargin: -Shared.Config.controlSpacing
+        }
+
         Text {
             Layout.fillWidth: true
             visible: text.length > 0
@@ -571,6 +578,14 @@ Item {
             color: Shared.Config.danger
             font.family: Shared.Config.fontFamily
             font.pixelSize: Shared.Config.popupFontCaption
+        }
+
+        Shared.Separator {
+            objectName: "assistantComposerSeparator"
+            visible: root.contextContent !== null
+            Layout.fillWidth: true
+            Layout.leftMargin: -Shared.Config.controlSpacing
+            Layout.rightMargin: -Shared.Config.controlSpacing
         }
 
         Item {
