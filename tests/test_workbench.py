@@ -1015,7 +1015,7 @@ Text
         removed, _ = qmd.set_duration(qmd.parse(fixed), "s4", "")
         self.assertNotIn("duration: 0:12", removed)
         self.assertIn("duration: soon", removed)
-        with self.assertRaisesRegex(qmd.EditError, "positive duration"):
+        with self.assertRaisesRegex(qmd.EditError, "non-negative duration"):
             qmd.set_duration(doc, "s2", "-1min")
 
     def test_serialization_preserves_content_and_line_endings(self):

@@ -12,7 +12,7 @@ python -B tests/benchmarks/zoom/analyze.py /tmp/qwb-zoom-run --out /tmp/qwb-zoom
 ```
 
 The import path consists of the existing plugin build's `terminal-resources`
-and `qml` directories separated by a colon. Use `--courses`, `--axes` and
+and `qml` directories separated by a colon. Use `--courses` and
 `--scenarios` to select cases. Use `--control` for the same driver with detailed
 instrumentation disabled. The control retains dispatch timestamps, the GUI
 heartbeat and swap signal timestamps. Run one case at a time for attribution.

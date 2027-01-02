@@ -424,6 +424,8 @@ Item {
         const data = backend.trees[app.doc];
         const nodes = data ? Logic.outermost(data.tree, app.selection) : [];
         const one = app.selection.length === 1 && nodes.length === 1 ? nodes[0] : null;
+        const timedNode = one?.kind === "section" ? one.children[0]
+            : ["block", "slide"].includes(one?.kind) ? one : null;
         const many = nodes.length > 0;
         const held = app.clipboard !== null;
         const groups = [
@@ -443,12 +445,12 @@ Item {
             ] : [], many ? [
                 {text: "Group into a block", glyph: "󰉗", shortcut: "Ctrl+G", run: () => app.group()},
                 renamable(one) && {text: "Rename", glyph: "󰑕", shortcut: "F2", run: () => root.editName()},
-                root.timelined && ["block", "slide", "section"].includes(one?.kind)
+                root.timelined && timedNode
                     && {text: "Edit planned duration…", glyph: "󰔛",
-                        run: () => app.editDuration(app.doc, one.kind === "section" ? one.children[0].id : one.id)},
-                one?.kind === "block" && (one.duration != null || one.durationProblem)
+                        run: () => app.editDuration(app.doc, timedNode.id)},
+                timedNode && (timedNode.duration != null || timedNode.durationProblem)
                     && {text: "Reset duration", run: () => app.operate("duration",
-                        {target: one.id, value: "", rev: data.rev})},
+                        {target: timedNode.id, value: "", rev: data.rev})},
                 one?.kind === "block"
                     && {text: "Edit description…", glyph: "󰦨", run: () => app.describeBlock(app.doc, one.id)},
                 one?.kind === "block"
@@ -722,15 +724,6 @@ Item {
             title: root.timelined ? "" : root.overview ? "Overview" : "Structure"
             glyph: ""
             actions: [
-                Shared.PopupActionButton {
-                    objectName: "timelineAxis"
-                    visible: root.timelined
-                    compact: true
-                    quiet: true
-                    text: timeline.item?.timed ? "Time" : "Source"
-                    tooltip: timeline.item?.timed ? "Switch to slide positions" : "Switch to planned time"
-                    onClicked: root.app.timelineTime = !timeline.item?.timed
-                },
                 Shared.Caption {
                     visible: root.timelined
                     anchors.verticalCenter: parent.verticalCenter
@@ -747,7 +740,7 @@ Item {
                     from: Math.log(3)
                     to: Math.log(240)
                     stepSize: 0
-                    value: Math.log(timeline.item?.timed ? root.app.timelineTimeZoom : root.app.timelineZoom)
+                    value: Math.log(root.app.timelineZoom)
                     Accessible.name: "Horizontal zoom"
                     onMoved: {
                         timeline.item?.deferZoom();

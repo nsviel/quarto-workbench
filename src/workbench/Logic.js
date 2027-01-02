@@ -257,7 +257,7 @@ function blockCount(node, render) {
     return slidesText(render && (!source || rendered) ? rendered : null, hidden, source);
 }
 
-// Source positions also drive the Timeline layout. Only these labels use the rendered order.
+// These labels use rendered page order. Structural rows keep their source positions.
 function slideNumber(row, render) {
     if (!row?.slide)
         return "";
@@ -473,20 +473,13 @@ function tracks(rows) {
     return result;
 }
 
-// The slides between two marks of the ruler, for marks at least `room` pixels apart.
-function rulerStep(unit, room) {
-    return [1, 2, 5, 10, 20, 50, 100, 200, 500].find(step => step * unit >= room) ?? 1000;
-}
-
 // Resolve budgets from the innermost block out. Each scope passes its unassigned slides up
 // unless it has its own budget. Hidden slides and rendered quiz parts never enter the pool.
 function timePlan(tree, draft) {
     const slides = {};
     const blocks = {};
     const issues = [];
-    let configured = !!draft;
     function allocate(node) {
-        configured = configured || node.duration != null || !!node.durationProblem;
         const label = node.kind === "document" ? "Presentation" : durationLabel(node);
         if (node.durationProblem)
             issues.push(label + " · " + node.durationProblem);
@@ -508,8 +501,8 @@ function timePlan(tree, draft) {
         }
         const duration = draft?.id === node.id ? draft.seconds : node.duration;
         if (node.kind === "block")
-            blocks[node.id] = {fixed: total, slack: 0, duration};
-        if (duration != null) {
+            blocks[node.id] = {slack: 0};
+        if (node.kind === "block" && duration != null) {
             const remaining = duration - total;
             if (remaining < 0)
                 issues.push(label + " · over by " + clock(-remaining));
@@ -521,7 +514,7 @@ function timePlan(tree, draft) {
                 }
                 total = duration;
                 pending = [];
-            } else if (node.kind === "block") {
+            } else {
                 if (pending.length)
                     issues.push(label + " · " + pending.length + " slides without a duration");
                 else if (remaining > 0) {
@@ -539,10 +532,17 @@ function timePlan(tree, draft) {
         return node.title || (node.kind === "slide" ? "Slide " : "Block ") + node.id.slice(1);
     }
     if (!tree)
-        return {slides, blocks, total: 0, target: null, issues, configured, unresolved: 0};
+        return {slides, blocks, total: 0, target: null, issues, unresolved: 0};
     const plan = allocate(tree);
+    for (const slide of plan.pending) {
+        slide.seconds = 60;
+        slide.status = "default";
+        plan.total += slide.seconds;
+    }
+    if (tree.duration != null && plan.total > tree.duration)
+        issues.push("Presentation · over by " + clock(plan.total - tree.duration));
     const unresolved = Object.values(slides).filter(slide => slide.status === "unresolved").length;
-    return {slides, blocks, total: plan.total, target: tree.duration, issues, configured, unresolved};
+    return {slides, blocks, total: plan.total, target: tree.duration, issues, unresolved};
 }
 
 function clock(seconds) {

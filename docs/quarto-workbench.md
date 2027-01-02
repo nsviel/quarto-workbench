@@ -183,33 +183,29 @@ editor on it.
 
 | Mode | Shows |
 |---|---|
-| **Timeline** (default) | one horizontal track per presentation on a shared slide or time axis |
+| **Timeline** (default) | one horizontal track per presentation on a shared elapsed-time ruler |
 | **Contact Sheet** | one column per presentation: every slide, block by block |
 
 #### Timeline
 
-- All tracks start together on one scale and scroll together. **Time** shows
-  elapsed planned minutes and seconds. When the displayed presentations have no
-  time plans, Timeline opens on **Slides**, which counts source slides, including
-  the title slide and hidden slides. Use the axis button to choose either view.
-- The displayed tracks share the space below the ruler at the default height.
-  Use the **Height** slider to change track and thumbnail height independently
-  of the horizontal scale. Taller tracks or deeper block stacks can require
-  vertical scrolling. Pictures fit the available space in their native proportions.
+- All tracks share a ruler in elapsed planned minutes and seconds and scroll
+  together. The displayed tracks share the available height below the ruler.
+  Deep block stacks and rows of zero-time markers can require vertical
+  scrolling. Pictures fit their cells in their native proportions.
 - The header of a track stays in place: it gives the presentation, its slides,
   hidden slides and quizzes, marks the active one with an accented bar, and stands
   for the document (select it, its menu, drop on it to append).
 - Each block has a coloured header above its slides, which sit on neutral dark surfaces. Its width represents
-  the source slide count or the allocated duration on the selected axis. It
+  its allocated duration. It
   shows the title, slide count and, where there is room, its description.
   Slides in no block are under a neutral band. A block without slides keeps a thin
   mark.
-- The scale goes from 3 to 240 pixels per slide in Slides or per minute in Time.
-  Zoom with `Ctrl`+wheel, the slider of the
-  header, or the button beside it, which shows the longest presentation whole. It
-  is kept around the selected slide when that one is in sight. Slides under
-  48 pixels wide use muted block colors. At 48 pixels and above they show their
-  pictures. The display switches after interactive zoom settles.
+- The horizontal **Zoom** ranges from 3 to 240 pixels per planned minute.
+  The graduation adapts to the scale. `Ctrl`+wheel zooms around the pointer.
+  The slider zooms around the visible selection or the middle of the viewport.
+  The fit button starts at the beginning and fits the longest presentation
+  within the zoom range. Cells under 48 pixels wide use muted block colors.
+  At 48 pixels and above they show pictures after interactive zoom settles.
 - A section is told by its title slide, marked at its left, which selects and
   moves the whole of it.
 - The wheel scrolls the tracks; with `Shift`, or when they all fit, it goes along
@@ -243,49 +239,50 @@ from any preceding block metadata.
 <!-- /BLOC -->
 ```
 
-Durations accept positive whole seconds (`90s` or `90sec`), minutes (`20min`),
+Durations accept non-negative whole seconds (`90s` or `90sec`), minutes (`20min`),
 hours (`1h`), or a minutes and seconds clock (`1:30`). A number alone is in
 minutes. Each scope takes one
 duration. Invalid or repeated values are flagged in the track header tooltip.
 The example allocates 15 minutes explicitly and estimates 5 minutes for the
 correction.
 
-1. Reserve the duration of every visible source slide with an explicit value.
-   A quiz is one source slide even when it renders a question and several
-   answers. Hidden slides contribute zero and retain their metadata when
-   hidden or shown. The generated Quarto title page contributes zero.
+1. Reserve the duration of each visible source slide with an explicit value.
+   A quiz is one source slide even when it renders several pages. Hidden
+   slides contribute zero and retain their metadata when hidden or shown.
+   The generated Quarto title page contributes zero.
 2. Resolve block budgets from the innermost block out. Subtract the time
    already assigned inside each block and divide any positive remainder
-   equally among its eligible unassigned slides. An inner block with its own
-   budget handles its own unassigned slides. For a block without a budget, its
-   unassigned slides are eligible in the enclosing scope.
-3. At presentation level, subtract all allocated time from the target and
-   divide any positive remainder equally among the remaining eligible slides.
-   Start times accumulate in source order. The geometry uses the full
-   allocation and displayed clock values round to the nearest second.
+   equally among eligible slides without an explicit duration. An explicit
+   inner budget settles its own allocation. A block without a budget passes
+   unassigned slides to its enclosing block and takes the sum of its contents.
+3. Give each remaining unassigned slide one minute. The presentation target
+   is used to report the remaining time or overrun. Start times accumulate in
+   source order. The geometry uses the full allocation and the displayed
+   clock rounds to the nearest second.
 
-Explicit slide durations retain their full value when a budget is exceeded.
-The Timeline shows the resulting overrun. Unallocated time within an explicit
-block budget remains reserved at the end of that block. Track headers report planned and target time, remaining time or overrun, and
-any unplanned slides. Hover over the header for block budget warnings. Hidden
-and unplanned slides take no time. A thin mark represents zero-time slides
-at a shared position, and Slides mode gives each source slide its own cell.
+Explicit durations retain their full value when a budget is exceeded.
+Unallocated time within an explicit block budget remains reserved at the end
+of the block. The track header shows planned time, target, remaining time or
+overrun, and the number of unplanned slides. Hover over the header for
+warnings, including invalid metadata. Invalid durations use automatic
+allocation until corrected. An exhausted block budget leaves its unassigned
+slides at zero. Each zero-time slide has its own selectable marker below the
+timed cells, including slides at the same instant.
 
-In Time mode, drag a block header’s right boundary to adjust its budget in
-whole seconds. The header and the duration tooltip update during the drag.
-Release to write the duration comment or press Escape to cancel. Double-click
-the duration in the header or choose **Edit planned duration…** for precise
-input. **Reset duration** removes the block comment and restores automatic
+Drag the right edge of a block header or slide to adjust its duration in
+whole seconds, at either thumbnail density. The boundary highlights under the
+pointer and a tooltip shows the draft duration. Release to write the duration
+comment or press Escape to cancel. The body of a slide or block header remains
+available for structural dragging. Double-click the duration in a block header
+or choose **Edit planned duration…** for precise input. **Reset duration**
+removes the explicit duration from a block or slide and restores automatic
 allocation.
 
-The right edge of a detailed slide adjusts the slide’s duration. The
-selected slide’s header shows its start and duration, with `≈` for an
-estimated allocation. **Edit planned duration…** in the slide’s context menu
-also accepts precise input. Clear that value to return the slide to budget
-allocation. Duration edits use the same undo and redo history as structural
-edits. The QMD stores the slide durations and the block and presentation
-budgets. Moving or copying a slide or block
-carries its authored metadata.
+The selected slide’s track header shows its start and duration, with `≈` for
+a budget estimate. Duration edits use the same undo and redo history as
+structural edits. Implicit durations are calculated from the QMD and never
+written automatically. Moving or copying a slide or block carries its authored
+metadata.
 
 #### Contact Sheet
 
@@ -332,8 +329,8 @@ has `visibility="hidden"`. Hidden slides are counted separately.
 Structure, Timeline and Contact Sheet label each slide with its rendered page
 number. A quiz occupies one structural row or cell and shows a range, such as
 `19–21`. A block counts the rendered pages mapped to its slides and lists any
-source-only slides separately. Timeline's shared position ruler still follows
-the structure, including hidden slides. When the current source has no valid
+source-only slides separately. Timeline's ruler indicates elapsed planned time.
+When the current source has no valid
 render, its numbered rows are marked `Source` and its counters say
 `source slides`. Pages produced by includes or filters contribute to the deck
 total even when they have no corresponding structural row.
@@ -1275,7 +1272,7 @@ slide and back. `execution` records what `q2` is asked: code cells run for
 Render with execution alone. `modes` covers the Timeline and the Contact Sheet:
 alignment and scale, the shared selection and preview, block descriptions,
 operations across tracks, the presentations shown, the splitter. `time` covers
-adaptive track heights, native thumbnail proportions, both axes, budget
+adaptive track heights, native thumbnail proportions, zero-time markers, budget
 allocation and live duration editing with undo and redo. `sheet` covers the
 blocks of the Contact Sheet and the rendered and source numbers in the tree;
 `numbering` covers a 92-page deck with a three-page quiz and a failed render;
@@ -1292,6 +1289,8 @@ project then counts as one more scenario in the total. The folder given is only
 read.
 
 ### Timeline responsiveness (O.11.P)
+
+These historical measurements refer to the former Slides and Time views.
 
 The native offscreen window used Qt Quick's software renderer on a Ryzen 9
 9950X. The driver scheduled input at 16 ms intervals for 17 seconds per pass.
@@ -1489,7 +1488,7 @@ trace_overview cold
 
 Open Timeline and immediately zoom through the picture threshold in both
 directions. Pause three seconds, repeat in the same window and note the
-approximate time and axis of any stall. Close the window and run
+approximate time and position of any stall. Close the window and run
 `trace_overview disk` from the same shell for the disk-warm repeat.
 Share the logs. The application-only trace uses `QWB_THUMB_TRACE=1`
 with the Qt logging rules omitted if logging volume changes the symptom.

@@ -249,13 +249,13 @@ def unescaped(text):
 
 
 def duration_seconds(value):
-    """Positive whole seconds, from minutes by default, a suffix or a minutes:seconds clock."""
+    """Non-negative whole seconds, from minutes by default, a suffix or a minutes:seconds clock."""
     found = re.fullmatch(r"([0-9]{1,9})(?:\s*(s|sec|min|h))?|([0-9]{1,11}):([0-5][0-9])", value.strip())
     if not found:
         return None
     if found[3] is not None:
-        return (int(found[3]) * 60 + int(found[4])) or None
-    return (int(found[1]) * {"s": 1, "sec": 1, "min": 60, "h": 3600}[found[2] or "min"]) or None
+        return int(found[3]) * 60 + int(found[4])
+    return int(found[1]) * {"s": 1, "sec": 1, "min": 60, "h": 3600}[found[2] or "min"]
 
 
 def read_duration(node, values):
@@ -1104,7 +1104,7 @@ def set_duration(document, identifier, value):
     value = value.strip()
     seconds = duration_seconds(value) if value else None
     if value and seconds is None:
-        raise EditError("Enter a positive duration such as 90s, 2min or 1:30, or leave it empty.")
+        raise EditError("Enter a non-negative duration such as 90s, 2min or 1:30, or leave it empty.")
     newline = newline_of(document.text)
     block = node.kind == "block"
     if block:

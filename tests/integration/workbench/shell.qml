@@ -222,8 +222,9 @@ ShellRoot {
         // A double click on the block itself: on its segment, or on the description under its title.
         function doubleDescription(document: string, title: string): void {
             const item = rowItem(document, title).item;
-            const at = item.mapToItem(window.contentItem, Math.min(60, item.width / 2),
-                named(window.contentItem, "overview").timelined ? item.height / 2 : item.height - 6);
+            const timeline = named(window.contentItem, "overview").timelined;
+            const at = item.mapToItem(window.contentItem, Math.min(timeline ? 12 : 60, item.width / 2),
+                timeline ? item.height / 2 : item.height - 6);
             mouse.mouseDoubleClickSequence(window.contentItem, at.x, at.y);
         }
         // What is written of the blocks on screen.
@@ -252,7 +253,7 @@ ShellRoot {
             const tracks = [], marks = [];
             const visit = item => {
                 if (item.objectName === "rulerLabel" && item.parent.visible)
-                    marks.push([line.timed ? item.text : Number(item.text), x(item.parent)]);
+                    marks.push([item.text, x(item.parent)]);
                 if (item.objectName === "track") {
                     const cells = [], blocks = [], insertions = [];
                     const inside = child => {
@@ -262,6 +263,7 @@ ShellRoot {
                             const image = named(child, "thumbnail");
                             cells.push({title: child.row.title, number: child.row.number,
                                 label: named(child, "slidePlace").text, x: x(child),
+                                y: Math.round(child.mapToItem(line, 0, 0).y),
                                 width: child.width, height: child.height, border: child.border.width, ground: String(child.ground),
                                 separator: named(child, "slideSeparator").width, selected: child.selected, hidden: !!child.row.node?.hidden,
                                 quiz: !!child.row.node?.quiz,
@@ -290,7 +292,7 @@ ShellRoot {
             visit(line);
             return JSON.stringify({unit: line.unit, scrollX: line.scrollX, scrollY: line.scrollY,
                 headerWidth: line.headerWidth, width: line.width, content: line.contentWidth,
-                bodyHeight: line.bodyHeight, contentHeight: line.contentHeight, timed: line.timed,
+                bodyHeight: line.bodyHeight, contentHeight: line.contentHeight,
                 draft: line.resizeDraft?.seconds ?? null, dragging: board.dragging,
                 tracks: tracks.sort((a, b) => a.y - b.y), marks: marks.sort((a, b) => a[1] - b[1])});
         }
@@ -353,7 +355,7 @@ ShellRoot {
             const header = rowItem(document, title).item;
             if (!header)
                 return "";
-            const at = header.mapToItem(window.contentItem, header.width + 2, header.height / 2);
+            const at = header.mapToItem(window.contentItem, header.width, header.height / 2);
             mouse.mouseMove(window.contentItem, at.x, at.y);
             const handle = named(line, "durationHandle");
             const target = handle.visible && handle.block ? line.pane.rows[handle.at].title : "";
@@ -365,12 +367,19 @@ ShellRoot {
             return target;
         }
 
-        function resizeSlideHold(dx: real): void {
+        function resizeSlideHold(document: string, title: string, dx: real): bool {
+            const cell = rowItem(document, title).item;
+            if (!cell)
+                return false;
+            const at = cell.mapToItem(window.contentItem, cell.width - 1, cell.height / 2);
+            mouse.mouseMove(window.contentItem, at.x, at.y);
             const handle = named(window.contentItem, "durationHandle");
-            const at = handle.mapToItem(window.contentItem, handle.width / 2, handle.height / 2);
+            if (!handle.visible || handle.block || handle.at !== cell.at)
+                return false;
             mouse.mousePress(window.contentItem, at.x, at.y);
             shell.held = Qt.point(at.x + dx, at.y);
             mouse.mouseMove(window.contentItem, held.x, held.y, -1, Qt.LeftButton);
+            return true;
         }
 
         // A wheel notch over the lane of the timeline.

@@ -51,7 +51,7 @@ def patch(code):
         }
 """ + s[close:]
         for name, signature, event in (("zoomTo", "value, x", "geometry"), ("wheel", "event", "handler"),
-                                       ("windowOf", "number, axis", "range")):
+                                       ("windowOf", "axis", "range")):
             marker = f"    function {name}({signature}) {{"
             if marker not in s and name == "windowOf":
                 continue
@@ -116,10 +116,9 @@ IPC = """
             return JSON.stringify({visible: !!line?.visible, height: line?.height ?? 0,
                 tracks: line?.tracks.length ?? 0, unit: line?.unit ?? 0});
         }
-        function zoomStart(scenario: string, axis: string, seconds: int): void {
+        function zoomStart(scenario: string, seconds: int): void {
             Zoom.Probe.mark("pass_begin");
             zoomBench.tick = 0;
-            window.timelineTime = axis === "Time";
             if (!window.overview) {
                 Zoom.Probe.mark("overview_open");
                 mouse.keyClick(Qt.Key_O, Qt.ControlModifier | Qt.ShiftModifier, 0);
@@ -166,8 +165,8 @@ class Session(test.Session):
         super().start()
 
 
-def run_case(root, plugins, shell, course, axis, scenario, seconds, detail, project):
-    key = f"{course}-{axis}-{scenario}" + ("" if detail else "-control")
+def run_case(root, plugins, shell, course, scenario, seconds, detail, project):
+    key = f"{course}-{scenario}" + ("" if detail else "-control")
     target = root / key
     target.mkdir()
     session = Session(target, plugins, shell, detail)
@@ -177,11 +176,6 @@ def run_case(root, plugins, shell, course, axis, scenario, seconds, detail, proj
             test.large_project(session.course)
         else:
             shutil.copytree(project, session.course, ignore=shutil.ignore_patterns(*test.CACHES))
-        if axis == "Time" and course == "BigData":
-            for path in session.course.rglob("*.qmd"):
-                text = path.read_text()
-                if "format: revealjs\n" in text:
-                    path.write_text(text.replace("format: revealjs\n", "format: revealjs\nduration: 90min\n", 1))
         meta = {}
         for cache in ("cold", "memory", "disk"):
             if cache == "cold":
@@ -202,7 +196,7 @@ def run_case(root, plugins, shell, course, axis, scenario, seconds, detail, proj
             else:
                 session.call("set", "overview", "false")
             files = test.cached(session)[0]
-            session.call("zoomStart", scenario, axis, seconds)
+            session.call("zoomStart", scenario, seconds)
             session.until(lambda: session.call("zoomDone").strip() == "true", cache, seconds + 25)
             meta[cache] = [files, test.cached(session)[0], json.loads(session.call("zoomStatus"))]
             (target / "metadata.json").write_text(json.dumps(meta, indent=2))
@@ -232,12 +226,12 @@ def benchmark_shell():
     shell = shell.replace("import QtTest", "import QtTest\nimport QwbZoom 1.0 as Zoom", 1)
     shell = shell.replace("    IpcHandler {", (HERE / "driver.qml.txt").read_text() + "\n    IpcHandler {", 1)
     shell = shell.replace("        function watchGaps()", IPC + "\n        function watchGaps()", 1)
-    test.SIGNATURES.update(zoomAttach=[], zoomStatus=[], zoomStart=["string", "string", "int"], zoomDone=[])
+    test.SIGNATURES.update(zoomAttach=[], zoomStatus=[], zoomStart=["string", "int"], zoomDone=[])
     return shell
 
 
-def recover_disk(root, plugins, shell, course, axis, scenario, seconds):
-    target = root / f"{course}-{axis}-{scenario}"
+def recover_disk(root, plugins, shell, course, scenario, seconds):
+    target = root / f"{course}-{scenario}"
     metadata = target / "metadata.json"
     if not metadata.is_file():
         return
@@ -261,7 +255,7 @@ def recover_disk(root, plugins, shell, course, axis, scenario, seconds):
             session.call("set", "overview", "false")
         cache = target / "xdg/cache/quarto-workbench/thumbs"
         files = len(list(cache.glob("*.*")))
-        session.call("zoomStart", scenario, axis, seconds)
+        session.call("zoomStart", scenario, seconds)
         session.until(lambda: session.call("zoomDone").strip() == "true", "disk", seconds + 25)
         meta["disk"] = [files, len(list(cache.glob("*.*"))), json.loads(session.call("zoomStatus"))]
         print(target.name, "disk", meta["disk"], flush=True)
@@ -282,7 +276,6 @@ def main():
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--courses", nargs="+", default=["BigData", "Large"])
-    parser.add_argument("--axes", nargs="+", default=["Slides", "Time"])
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=SCENARIOS)
     parser.add_argument("--control", action="store_true", help="Run the minimal instrumentation control")
     parser.add_argument("--recover-disk", action="store_true", help="Retry unfinished disk passes after a stopped run")
@@ -299,9 +292,9 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         action = recover_disk if args.recover_disk else run_case
         trailing = () if args.recover_disk else (not args.control, args.project)
-        cases = {pool.submit(action, root, plugins, shell, course, axis, scenario, args.seconds,
-                             *trailing): (course, axis, scenario)
-                 for course in args.courses for axis in args.axes for scenario in args.scenarios}
+        cases = {pool.submit(action, root, plugins, shell, course, scenario, args.seconds,
+                             *trailing): (course, scenario)
+                 for course in args.courses for scenario in args.scenarios}
         for item in concurrent.futures.as_completed(cases):
             try:
                 item.result()
