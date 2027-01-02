@@ -744,11 +744,13 @@ class History:
 
 # --- Resources -----------------------------------------------------------------------------------
 
-def resource_tree(directory, limit=2000):
+def resource_tree(directory, limit=2000, folders=None):
     count = 0
 
     def visit(folder):
         nonlocal count
+        if folders is not None:
+            folders.append(folder)
         result = []
         try:
             entries = sorted(folder.iterdir(), key=lambda item: (item.is_file(), natural(item.name)))

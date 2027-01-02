@@ -18,10 +18,6 @@ ColumnLayout {
     property var selected: []
     property string current: ""
     property real split: 0.45      // Share of the width taken by the tree.
-    property bool open: true
-    property bool maximized: false
-    signal toggled()
-    signal maximizeRequested()
     signal splitMoved(real share)
     readonly property var rows: flatten(backend.resources.items, 0, expanded)
     readonly property var entry: find(backend.resources.items, current)
@@ -86,12 +82,9 @@ ColumnLayout {
         }));
     }
 
-    // The whole opened folder rather than the files beside the document.
-    property bool wide: false
-
     function refresh() {
         if (app.doc)
-            backend.send("resources", {doc: app.doc, wide});
+            backend.send("resources", {doc: app.doc});
     }
 
     function choose(path, modifiers) {
@@ -156,7 +149,9 @@ ColumnLayout {
         const groups = item ? [[
             files && chosen.length === 1 && action("Insert in the editor", "󰁍",
                 () => app.insertResource(chosen[0].path)),
-            files && chosen.length === 1 && action("Open", "󰝰", () => openExternally(chosen[0].path))
+            files && chosen.length === 1 && action("Open", "󰝰", () => openExternally(chosen[0].path)),
+            chosen.length === 1 && chosen[0].kind === "directory"
+                && action("Open in File Manager", "󰝰", () => openExternally(chosen[0].path))
         ], offered, [
             provider.canCopy && action("Copy", "󰆏", () => provider.copy(entries.map(one => one.id), false)),
             provider.canRename && entries.length === 1 && action("Rename", "󰏫",
@@ -165,7 +160,8 @@ ColumnLayout {
         ], [
             provider.canTrash && action("Trash", "󰩺",
                 () => provider.trash(entries.map(one => one.id)), {danger: true})
-        ]] : [offered, [action("Refresh", "󰑐", () => root.refresh())]];
+        ]] : [[backend.resources.root && action("Open in File Manager", "󰝰",
+            () => openExternally(backend.resources.root))], offered];
         const result = [];
         for (const group of groups.map(items => items.filter(Boolean)).filter(items => items.length))
             result.push(...(result.length ? [{separator: true}] : []), ...group);
@@ -244,7 +240,7 @@ ColumnLayout {
     property Item focusBefore: null
     HoverHandler {
         onHoveredChanged: {
-            if (hovered && root.open && !list.activeFocus && !root.Window.activeFocusItem?.keepsKeyboard) {
+            if (hovered && !list.activeFocus && !root.Window.activeFocusItem?.keepsKeyboard) {
                 root.focusBefore = root.Window.activeFocusItem;
                 list.forceActiveFocus();
             } else if (!hovered && list.activeFocus) {
@@ -254,49 +250,23 @@ ColumnLayout {
         }
     }
 
-    PaneHeader {
+    Shared.PanelHeader {
+        id: header
         Layout.fillWidth: true
+        implicitHeight: Shared.Config.tabHeight
         objectName: "resourcesHeader"
+        glyph: ""
         title: "Resources"
         detail: root.app.shortNames[root.app.doc] ?? ""
-        summary: root.backend.resources.root.split("/").pop() || ""
-        open: root.open
-        onToggled: root.toggled()
-        actions: [
-            Shared.PopupActionButton {
-                compact: true
-                quiet: true
-                glyph: root.wide ? "󰈔" : "󰙅"
-                tooltip: root.wide ? "Show the files of the document" : "Show the whole project"
-                onClicked: {
-                    root.wide = !root.wide;
-                    root.refresh();
-                }
-            },
-            Shared.PopupActionButton {
-                compact: true; quiet: true; glyph: "󰑐"; tooltip: "Refresh"
-                onClicked: root.refresh()
-            },
-            Shared.PopupActionButton {
-                compact: true
-                quiet: true
-                glyph: "󰝰"
-                tooltip: "Open the folder"
-                enabled: !!root.backend.resources.root
-                onClicked: root.openExternally(root.backend.resources.root)
-            },
-            Shared.ExpandButton {
-                objectName: "maximizeResources"
-                compact: true
-                expanded: root.maximized
-                onClicked: root.maximizeRequested()
-            }
-        ]
+
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: point => root.openMenu(header, point.position.x, point.position.y, null)
+        }
     }
 
     Item {
         id: body
-        visible: root.open
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true

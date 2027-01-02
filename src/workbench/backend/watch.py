@@ -19,9 +19,10 @@ LIMIT = 4096
 
 
 class Watcher:
-    def __init__(self, ignored):
+    def __init__(self, ignored, all_files=False):
         """`ignored` are the names of the folders that hold nothing listed."""
         self.ignored = ignored
+        self.all_files = all_files
         self.library = ctypes.CDLL(None, use_errno=True)
         self.descriptor = self.library.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
         self.folders = {}           # watch -> (folder, whether it belongs to the project)
@@ -75,6 +76,10 @@ class Watcher:
     def note(self, folder, belongs, mask, cookie, name):
         if mask & (DELETE_SELF | MOVE_SELF):
             if belongs:
+                self.mark()
+            return
+        if self.all_files:
+            if belongs and not name.startswith(".") and name not in self.ignored:
                 self.mark()
             return
         path = os.path.join(folder, name)

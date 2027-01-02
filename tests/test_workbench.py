@@ -630,8 +630,6 @@ class Files(unittest.TestCase):
             self.assertNotIn("shared", events[-1][1]["classes"])
             workbench.command_resources(str(second))
             self.assertEqual(events[-1][1]["root"], str(second.parent / "content"))
-            workbench.command_resources(str(second), wide=True)
-            self.assertEqual(events[-1][1]["root"], str(self.root))
 
     def test_dependencies_within_a_shared_context(self):
         configuration = self.put("_quarto.yml", "resources:\n  - src/CM1/content/a.svg\n")

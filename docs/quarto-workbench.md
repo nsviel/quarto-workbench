@@ -156,8 +156,8 @@ Then, after a separator:
 - **Present** opens the current presentation at its first slide, in a Chromium
   window (see [Presenting](#presenting)).
 
-A click on the header folds Slide or Resources, the other pane of the column
-taking the room. Until their splitters have been moved, the slide takes the width
+A click on the Slide header folds the preview and gives its room to the source
+or Overview. Until their splitters have been moved, the slide takes the width
 of the centre (at most half of the height) and the dock 60 % of the right column;
 afterwards the chosen shares are kept. In Editor, a thin horizontal splitter
 separates the preview from the QMD source. Right-click the splitter to fold or
@@ -369,8 +369,9 @@ The **Diagnostics** button remains available when Slide or Tools is folded.
 ### Resources
 
 On the left, the tree of the `content/` folder beside the document (else that of
-its context, else the document folder; a header button shows the **whole
-project** instead, and back), in compact rows with the icons of **Files**;
+its context, else the document folder), in compact rows with the icons of
+**Files**. The header shows Resources and the active presentation. The list
+follows changes in the watched folders;
 on the right, the preview of the designated resource. Their splitter is
 remembered. A click designates (`Ctrl`+click for several), the arrows move and
 fold, `Enter` or a double click opens the file externally. While the mouse is
@@ -392,8 +393,9 @@ the hovered folder (the one holding the hovered file), else into `content/image`
 the pane is then framed, the target folder highlighted, and the imported files
 unfolded and selected. Folders themselves are not imported.
 
-The right click offers **Insert in the editor**, **Open**, then the actions and
-operations of Files: Zed, terminal, copy of the path or of the file, **Rename**
+Right-click the header or empty space and choose **Open in File Manager** for
+the resource folder. The menu on a directory can open that directory. The menu
+on a file offers **Insert in the editor**, **Open**, and the actions of Files: Zed, terminal, copy of the path or of the file, **Rename**
 and **Trash**. Renaming or trashing does not rewrite the references of the
 documents.
 

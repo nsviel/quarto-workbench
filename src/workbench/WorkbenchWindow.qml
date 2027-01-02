@@ -61,16 +61,14 @@ FloatingWindow {
     property var closedGroups: ({})
     property bool editorOpen: true
     property bool previewOpen: true
-    property bool resourcesOpen: true
     property bool dockOpen: true
     // The pane taking its whole column for a while: "upper", "lower" or "".
     property string workMaximized: ""
-    property string toolsMaximized: ""
+    property bool dockMaximized: false
     // Those of the slide over the Overview, apart from the ones of Editor.
     property bool overviewPreviewOpen: true
     property string overviewMaximized: ""
     property real overviewShare: 0
-    readonly property bool dockMaximized: toolsMaximized === "lower"
     property string dockKind: "assistant"
     property string diagnosticsKind: "log"
     // Shares of the window width for the sides, the work taking the rest, then of its column for
@@ -128,8 +126,8 @@ FloatingWindow {
         doc: backend.course ? doc : saved.doc ?? "",
         primary: backend.course ? primary : saved.primary ?? "",
         hash: backend.course ? anchorSlide(primary)?.hash ?? "" : saved.hash ?? "",
-        expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, resourcesOpen, dockOpen,
-        workMaximized, toolsMaximized, structureShare, toolsShare, editorShare, dockShare,
+        expanded, structureOpen, toolsOpen, overview, editorOpen, previewOpen, dockOpen,
+        workMaximized, dockMaximized, structureShare, toolsShare, editorShare, dockShare,
         resourceSplit, dockKind, diagnosticsKind, modes, leftOut,
         overviewPreviewOpen, overviewMaximized, overviewShare, timelineZoom,
         visits: doc ? Object.assign({}, visits, {[doc]: {id: primary, hash: anchorSlide(primary)?.hash ?? ""}})
@@ -162,6 +160,8 @@ FloatingWindow {
         for (const name in persisted)
             if (!["course", "doc", "primary", "hash"].includes(name) && saved[name] !== undefined)
                 window[name] = saved[name];
+        if (saved.dockMaximized === undefined)
+            dockMaximized = saved.toolsMaximized === "lower";
         // The render log was once a tab of the dock.
         if (dockKind === "log")
             dockKind = "assistant";
@@ -904,7 +904,7 @@ FloatingWindow {
         if (name === "editor" || name === "preview")
             workMaximized = "";
         else
-            toolsMaximized = "";
+            dockMaximized = false;
     }
 
     // The pane takes its column, or gives it back.
@@ -914,10 +914,15 @@ FloatingWindow {
             overviewPreviewOpen = true;
             return;
         }
-        const column = name === "editor" || name === "preview" ? "workMaximized" : "toolsMaximized";
-        const side = name === "preview" || name === "resources" ? "upper" : "lower";
-        window[column] = window[column] === side ? "" : side;
-        if (window[column])
+        if (name === "dock") {
+            dockMaximized = !dockMaximized;
+            if (dockMaximized)
+                dockOpen = true;
+            return;
+        }
+        const side = name === "preview" ? "upper" : "lower";
+        workMaximized = workMaximized === side ? "" : side;
+        if (workMaximized)
             window[name + "Open"] = true;
     }
 
@@ -949,12 +954,10 @@ FloatingWindow {
     function showDock() {
         toolsOpen = true;
         dockOpen = true;
-        if (toolsMaximized === "upper")
-            toolsMaximized = "";
     }
 
     function toggleDock() {
-        if (!toolsOpen || toolsMaximized === "upper" || !dockOpen) {
+        if (!toolsOpen || !dockOpen) {
             showDock();
             Qt.callLater(dock.focusActive);
         } else {
@@ -1868,21 +1871,15 @@ FloatingWindow {
                         name: "toolsColumnSplitter"
                         upper: resources
                         lower: dock
-                        upperHeader: resources.implicitHeight
                         lowerHeader: dock.headerHeight
-                        upperOpen: window.resourcesOpen
                         lowerOpen: window.dockOpen
-                        maximized: window.toolsMaximized
+                        maximized: window.dockMaximized ? "lower" : ""
                         share: window.dockShare
                         preferred: height * 0.6
                         onShareChosen: share => window.dockShare = share
 
                         ResourcePane {
                             id: resources
-                            open: window.resourcesOpen
-                            onToggled: window.foldPane("resources")
-                            maximized: window.toolsMaximized === "upper"
-                            onMaximizeRequested: window.maximizePane("resources")
                             split: window.resourceSplit
                             onSplitMoved: share => window.resourceSplit = share
                             backend: backend

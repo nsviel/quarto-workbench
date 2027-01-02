@@ -614,7 +614,10 @@ ShellRoot {
         function resources(): string {
             const pane_ = pane("ResourcePane");
             const viewer = named(pane_, "resourceViewer");
+            const header = named(pane_, "resourcesHeader");
             return JSON.stringify({current: pane_.current, selected: pane_.selected, details: viewer.details,
+                header: [header.title, header.detail, header.summary, header.actions.length],
+                rows: pane_.rows.map(row => row.path),
                 shown: viewer.shown, textual: viewer.textual, width: viewer.width, height: viewer.height,
                 tree: named(pane_, "resourceTree").width, split: window.resourceSplit});
         }

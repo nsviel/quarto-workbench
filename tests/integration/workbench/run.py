@@ -503,7 +503,6 @@ def main_scenario(session, shots=None):
     session.wait(lambda s: s["editor"].startswith("## Gamma"), "last selection")
     session.call("showTerminal", "0")
     session.call("set", "dockShare", "0.4")
-    session.call("set", "resourcesOpen", "false")
     session.call("set", "structureShare", "0.25")
     session.call("set", "toolsShare", "0.3")
     session.call("set", "editorShare", "0.3")
@@ -515,8 +514,7 @@ def main_scenario(session, shots=None):
                          and s["dock"]["terminals"] == 1, "restored session")
     assert state["dock"]["kind"] == "terminal" and state["dock"]["open"] and not state["dock"]["maximized"], state["dock"]
     assert json.loads(session.call("widths")) == kept, (kept, session.call("widths"))
-    assert state["layout"]["resources"] < 60 < state["layout"]["preview"], state["layout"]
-    assert state["dock"]["height"] > 550, "the dock takes the room of the folded Resources"
+    assert state["layout"]["resources"] > 60 and state["layout"]["preview"] > 60, state["layout"]
     shot("7-restored")
 
     # Folded and on the log, then maximised: both come back too.
@@ -526,7 +524,7 @@ def main_scenario(session, shots=None):
                                          ("maximizePane", "editor"), ("set", "overview", "true")]),
                               ("shared", [("set", "structureOpen", "true"), ("set", "toolsOpen", "true"),
                                           ("set", "overview", "false"), ("maximizePane", "editor"),
-                                          ("maximizeDock", "false"), ("set", "resourcesOpen", "true"),
+                                          ("maximizeDock", "false"),
                                           ("set", "dockOpen", "true"), ("set", "previewOpen", "true"),
                                           ("set", "dockShare", "0.5")])):
         for action in actions:
@@ -539,7 +537,7 @@ def main_scenario(session, shots=None):
         assert state["diagnostics"]["kind"] == "log", state["diagnostics"]
         if expected == "folded":
             assert not state["dock"]["open"] and state["dock"]["height"] == state["dock"]["header"], state["dock"]
-            assert state["layout"]["preview"] < 60 and state["layout"]["resources"] < 60, state["layout"]
+            assert state["layout"]["preview"] < 60 and state["layout"]["resources"] > 60, state["layout"]
             shot("8-folded")
         elif expected == "maximized":
             assert state["dock"]["maximized"] and not state["layout"]["resources"], (state["dock"], state["layout"])
@@ -695,14 +693,11 @@ def pointer(session, shot):
     session.accepted("pick", "Trash")
     session.wait(lambda s: not (content / "table.csv").exists(), "trash", 15)
 
-    # Headers fold their panes.
-    click("Resources")
-    when(lambda s: s["layout"]["resources"] < 60, "resources folded")
+    # The Slide header folds the preview.
     click("Slide")
     when(lambda s: s["layout"]["preview"] < 60, "preview folded")
-    click("Resources")
     click("Slide")
-    when(lambda s: s["layout"]["resources"] > 60 and s["layout"]["preview"] > 60, "both unfolded")
+    when(lambda s: s["layout"]["preview"] > 60, "preview unfolded")
     session.accepted("rightClick", "workSplitter")
     session.accepted("pick", "Fold the editor")
     state = when(lambda s: s["layout"]["editor"] < 60, "editor folded")
@@ -712,12 +707,11 @@ def pointer(session, shot):
     when(lambda s: s["layout"]["editor"] > 60, "editor unfolded")
     # Each pane takes its column for a while, then gives the same layout back.
     before = session.wait(lambda s: True, "layout")["layout"]
-    for pane, hidden in (("editor", "preview"), ("preview", "editor"), ("resources", "dock"), ("dock", "resources")):
+    for pane, hidden in (("editor", "preview"), ("preview", "editor"), ("dock", "resources")):
         session.call("maximizePane", pane)
         session.settle()
         layout = session.state()["layout"]
-        if hidden != "dock":
-            assert not layout[hidden], (pane, layout)
+        assert not layout[hidden], (pane, layout)
         if pane == "preview":
             fits(layout)
         session.call("maximizePane", pane)
@@ -735,14 +729,10 @@ def pointer(session, shot):
     session.accepted("rightClick", "qmdSource")
     session.accepted("pick", "Restore split")
     when(lambda s: s["layout"]["preview"] > 60, "split restored from the editor menu")
-    for name, hidden in (("maximizePreview", "editor"), ("maximizeResources", None)):
-        click(name)
-        session.settle()
-        layout = session.state()["layout"]
-        assert not hidden or not layout[hidden], (name, layout)
-        click(name)
-        session.settle()
-        assert session.state()["layout"]["editor"] and session.state()["layout"]["preview"], name
+    click("maximizePreview")
+    when(lambda s: not s["layout"]["editor"], "preview maximized")
+    click("maximizePreview")
+    when(lambda s: s["layout"]["editor"] and s["layout"]["preview"], "preview split restored")
     click("maximizeDock")
     when(lambda s: s["dock"]["maximized"], "maximised by its button")
     click("maximizeDock")
@@ -1880,7 +1870,18 @@ def interruptions_scenario(session):
 
 
 def resources_scenario(session):
-    """The wheel scrolls the tree of Resources and the text it shows."""
+    """Resources watches files, opens folders from its menu and scrolls both views."""
+    tools = session.directory / "resource-tools"
+    tools.mkdir()
+    opened_folder = tools / "opened"
+    (tools / "xdg-open").write_text(f'#!/bin/sh\nprintf "%s\\n" "$1" > "{opened_folder}"\n')
+    (tools / "xdg-open").chmod(0o755)
+    session.env["PATH"] = f"{tools}{os.pathsep}{session.env['PATH']}"
+    session.restart()
+
+    def resources():
+        return json.loads(session.call("resources"))
+
     content = session.first.parent / "content"
     content.mkdir(parents=True, exist_ok=True)
     (content / "0.txt").write_text("".join(f"line {n}\n" for n in range(120)))
@@ -1889,6 +1890,12 @@ def resources_scenario(session):
     session.wait(lambda s: True, "window")
     session.call("openFolder", session.course)
     session.wait(lambda s: s["render"] == "ok", "course open")
+    assert resources()["header"] == ["Resources", "CM1", "", 0], resources()["header"]
+    session.accepted("rightClick", "resourcesHeader")
+    session.accepted("pick", "Open in File Manager")
+    session.until(lambda: opened_folder.is_file() and opened_folder.read_text().strip() == str(content),
+                  "open the resource folder in the file manager", 5)
+
     end = time.monotonic() + 15
     while session.call("click", "0.txt").strip() != "true":
         assert time.monotonic() < end, "text file listed"
@@ -1904,7 +1911,17 @@ def resources_scenario(session):
     (content / "data").mkdir()
     outside = session.first.parent / "dropped file.csv"
     outside.write_text("a\n")
-    session.call("click", "Refresh")
+    nested = content / "data" / "outside.txt"
+    session.until(lambda: str(content / "data") in resources()["rows"], "new directory watched", 10, resources)
+    nested.write_text("external\n")
+    session.until(lambda: str(nested) in resources()["rows"], "new file watched", 10, resources)
+    renamed = nested.with_name("renamed.txt")
+    nested.rename(renamed)
+    session.until(lambda: str(renamed) in resources()["rows"] and str(nested) not in resources()["rows"],
+                  "file renamed outside", 10, resources)
+    renamed.unlink()
+    session.until(lambda: str(renamed) not in resources()["rows"], "file removed outside", 10, resources)
+    session.call("resourceKey", 0x01000010)     # Home
     end = time.monotonic() + 15
     while session.call("click", "data").strip() != "true":     # folds it
         assert time.monotonic() < end, "folder listed"
@@ -3671,12 +3688,6 @@ def central_scenario(session):
     until(lambda v: v["resources"] == str(course / "src/CM2/content"), "its own")
     session.call("select", "Epsilon", "single")
     session.wait(lambda s: s["editor"].startswith("## Epsilon"), "a slide of the second")
-
-    # The whole project stays at hand, and the files of the document come back.
-    assert session.call("click", "Show the whole project").strip() == "true"
-    until(lambda v: v["resources"] == str(course), "whole project")
-    assert session.call("click", "Show the files of the document").strip() == "true"
-    until(lambda v: v["resources"] == str(course / "src/CM2/content"), "local again")
 
     # Each is left on its slide.
     show(en, "Gamma")

@@ -409,8 +409,8 @@ class Workbench:
         self.files = {}             # path -> [stat signature, text]
         self.seen = {}              # path -> revision the editor's lines were last taken from
         self.current = None
-        self.wide = False          # the scope of the resources last listed
         self.watcher = watch.Watcher(project.EXCLUDED)
+        self.resource_watcher = watch.Watcher(project.EXCLUDED, all_files=True)
         self.listed = []            # what the window was told the presentations are
         self.detached = None        # the open document, listed though no longer a presentation
         self.clipboard = None       # {doc, cut, items} taken from a presentation by the structure
@@ -584,6 +584,8 @@ class Workbench:
         self.renderer.reset()
         self.current = self.detached = self.clipboard = None
         self.watcher.take()
+        self.resource_watcher.take()
+        self.resource_watcher.watch([])
         self.observe()
         documents = project.presentations(project.documents(directory, DOCUMENT_LIMIT))
         self.listed = self.listing(documents)
@@ -952,7 +954,7 @@ class Workbench:
 
     def relist_resources(self):
         if self.current in self.files:
-            self.command_resources(self.current, self.wide)
+            self.command_resources(self.current)
 
     def command_undo(self, redo=False, generation=None):
         if generation is not None and generation != self.course_generation:
@@ -979,17 +981,20 @@ class Workbench:
         roots = {project.project_root(Path(path)) for path in texts}
         return resources.used(documents) | resources.mentioned(roots, copies, configuration, set(documents))
 
-    def command_resources(self, doc, wide=False):
-        """The files beside the document, or with `wide` those of the whole opened folder."""
-        self.wide = bool(wide)
-        directory = Path(doc).parent / "content"
-        if wide and self.course:
-            directory = self.course
-        elif not directory.is_dir():
-            shared = project.project_root(Path(doc)) / "content"
-            directory = shared if shared.is_dir() else Path(doc).parent
-        emit("resources", doc=doc, root=str(directory),
-             items=project.resource_tree(directory))
+    def command_resources(self, doc):
+        """List the resources beside the document and watch their folders for changes."""
+        local = Path(doc).parent
+        context = project.project_root(Path(doc))
+        directory = local / "content"
+        if not directory.is_dir():
+            shared = context / "content"
+            directory = shared if shared.is_dir() else local
+
+        # The parents also signal when the preferred content folder appears or is replaced.
+        folders = list(dict.fromkeys((local, context)))
+        items = project.resource_tree(directory, folders=folders)
+        self.resource_watcher.watch(list(dict.fromkeys(folders)))
+        emit("resources", doc=doc, root=str(directory), items=items)
 
     def command_import(self, doc, files, directory="", token=0):
         self.history.verify_paths([doc])
@@ -1000,7 +1005,7 @@ class Workbench:
             root = self.course
         self.history.verify_paths([target])
         imported = project.import_files(files, target, root)
-        self.command_resources(doc, self.wide)
+        self.command_resources(doc)
         if token:
             emit("markup", doc=doc, token=token,
                  text="\n\n".join(project.markup(Path(doc), path) for path in imported))
@@ -1098,10 +1103,12 @@ def main():
     buffer = b""
     try:
         while True:
-            watched = [sys.stdin.fileno()] + [workbench.watcher.fileno()] * (workbench.watcher.fileno() >= 0)
-            ready = select.select(watched, [], [], workbench.watcher.timeout(1.0))[0]
-            if workbench.watcher.fileno() in ready:
-                workbench.watcher.read()
+            watchers = (workbench.watcher, workbench.resource_watcher)
+            watched = [sys.stdin.fileno()] + [watcher.fileno() for watcher in watchers if watcher.fileno() >= 0]
+            ready = select.select(watched, [], [], min(watcher.timeout(1.0) for watcher in watchers))[0]
+            for watcher in watchers:
+                if watcher.fileno() in ready:
+                    watcher.read()
             if sys.stdin.fileno() in ready:
                 data = os.read(sys.stdin.fileno(), 1 << 16)
                 if not data:
@@ -1115,6 +1122,8 @@ def main():
                 moves = workbench.watcher.take()
                 if moves is not None:
                     workbench.rescan(moves)
+                if workbench.resource_watcher.take() is not None:
+                    workbench.relist_resources()
             except Exception:
                 traceback.print_exc()
     finally:
